@@ -1141,10 +1141,7 @@ var (
 // ── 대조 요약 (`/survey-next`) ──────────────────────────────────────────────
 var (
 	tNextSurveyEyebrow = T{KO: "02 · 대조", EN: "02 · Reconciliation"}
-	tNextSurveyHead    = T{
-		KO: "선언과 관측을 대조한 결과입니다",
-		EN: "The declaration reconciled with the observation"}
-	tNextSurveyLede = T{
+	tNextSurveyLede    = T{
 		KO: "관측이 부족한지, 선언이 빠진 것인지 먼저 가른 뒤 판정으로 보냅니다.",
 		EN: "Sort out whether the observation fell short or the declaration is missing, " +
 			"then send it on to judgment."}
@@ -1178,9 +1175,6 @@ var (
 	tSurveyCountHelp = T{
 		KO: "위의 세 수는 암호 자산을 센 것입니다. 「필수 판정 대상」은 선언과 어긋난 자산(UNDECLARED · UNOBSERVED) 가운데 암호 자산 스코프 정책이 빼지 않은 것입니다. 03 판정은 그 가운데 결론이 아직 없는 것을 「남은 필수 판정」으로 세므로, 결론을 저장하면 03의 수만 줄어듭니다. 통신 엣지의 상태는 아래 「통신 엣지」 표에 있습니다.",
 		EN: "The three numbers above count crypto assets. The items for required judgment are the assets that diverge from the declaration (UNDECLARED, UNOBSERVED) and are not excluded by the crypto asset scope policy. 03 Judgment counts those still without a conclusion as the required judgments left, so saving a conclusion lowers only the number in 03. The states of communication edges are in the table below."}
-	tNextSurveyExcludedShort = T{
-		KO: "정책이 뺀 자산 %d개는 판정 큐에 오르지 않습니다.",
-		EN: "Assets excluded by the policy, which do not go to the review queue: %d."}
 	tNextSurveyDetailLede = T{
 		KO: "위의 숫자가 어느 줄에서 나왔는지 여기서 봅니다.",
 		EN: "This is where the numbers above come from."}
@@ -1286,10 +1280,7 @@ var (
 // ── 01 관측 ─────────────────────────────────────────────────────────────────
 var (
 	tObserveEyebrow = T{KO: "01 · 관측", EN: "01 · Observation"}
-	tObserveHead    = T{
-		KO: "대상 노드와 기대 상태를 정하고 관측을 실행합니다.",
-		EN: "Set the target nodes and expected state, then run the observation."}
-	tObserveLede = T{
+	tObserveLede    = T{
 		KO: "관측은 접속 정보가 있는 대상 노드에 SSH나 WinRM으로 접속해 수집기를 실행합니다. 결과는 작업 폴더의 results에 들어오고 02 대조로 이어집니다.",
 		EN: "Observation reaches each target node that has access details over SSH or WinRM and runs the collectors there. " +
 			"The results land in the workspace's results folder and go on to 02 Reconciliation."}

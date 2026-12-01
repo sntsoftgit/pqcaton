@@ -180,6 +180,10 @@ body.wb .topbar { display: flex; align-items: center; justify-content: space-bet
                   min-height: 72px; gap: 20px; }
 body.wb .brand { font-weight: 760; letter-spacing: -.02em; font-size: 1.1rem; }
 body.wb .brand span { color: var(--blue); }
+/* 설명 문장 없이 「01 · 관측」만 제목으로 쓰는 화면. 모양은 다른 화면의 작은 머리글과 같다. */
+.ui-next h2.eyebrow { margin: 1em 0; }
+.ui-next .survey-reading { margin: .2rem 0 1rem; }
+.ui-next .survey-reading .hint { margin: 0 0 .35rem; }
 /* 구역 도움말: 제목 옆의 ?. 제목을 왼쪽에 띄우고 ?를 그 옆에 두면, 펼친 설명은 제목 아래 온 너비로 온다(?는 제자리에 있다). */
 .ui-next .helped { margin: 1.3rem 0 .6rem; }
 .ui-next .helped::after { content: ""; display: block; clear: both; }

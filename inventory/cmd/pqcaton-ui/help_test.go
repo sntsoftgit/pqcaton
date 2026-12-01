@@ -59,25 +59,28 @@ func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
 	}
 }
 
-// IC-U263 — **02 대조의 설명은 접혀 있고, 수 · 상태 · 판정 큐로 가는 길은 접힌 채로 보인다.** 화면 제목과 상자 넷(관측 · 암호
-// 자산 · 통신 엣지 · 토폴로지)의 도움말은 처음에 모두 닫혀 있고 이름이 전달된다(「암호 자산 도움말」). 상태 낱말의 뜻과 수를
-// 세는 방식은 도움말 안에만 있다. 접힌 것을 걷어 낸 화면에 세 상태의 수, 자산 표의 행별 상태, 상단의 전체 펼치기 단추(hidden)가
-// 남아 있다.
-func TestSurveyHelpIsFoldedAndNamed(t *testing.T) {
+// IC-U263 — **02 대조는 상태 낱말의 뜻과 수를 세는 방식을 머리에 바로 보이고, 상자의 설명은 접어 둔다.** 화면의 제목은
+// 「02 · 대조」 하나이고 화면을 설명하는 제목 문장은 없다. 상태 낱말의 뜻은 접힌 것 밖에 한 번 적힌다. 상자 넷(관측 · 암호 자산 ·
+// 통신 엣지 · 토폴로지)의 도움말은 처음에 모두 닫혀 있고 이름이 전달된다(「암호 자산 도움말」). 접힌 것을 걷어 낸 화면에 세
+// 상태의 수, 자산 표의 행별 상태, 상단의 전체 펼치기 단추(hidden)가 남아 있다.
+func TestSurveyShowsHowToReadAndFoldsTheBoxes(t *testing.T) {
 	s := everyScreen(t)
-	for _, c := range []struct{ lang, page, assets, states string }{
-		{"ko", `aria-label="대조 도움말"`, `aria-label="암호 자산 도움말"`, "선언했고 관측된 것"},
-		{"en", `aria-label="Help: Reconciliation"`, `aria-label="Help: Crypto assets"`, "is declared and observed"},
+	for _, c := range []struct{ lang, head, gone, assets, states string }{
+		{"ko", `<h2 class="eyebrow">02 · 대조</h2>`, "선언과 관측을 대조한 결과입니다", `aria-label="암호 자산 도움말"`, "선언했고 관측된 것"},
+		{"en", `<h2 class="eyebrow">02 · Reconciliation</h2>`, "The declaration reconciled with the observation", `aria-label="Help: Crypto assets"`, "is declared and observed"},
 	} {
 		body := get(t, s, ui.ScreenSurvey+"?lang="+c.lang).Body.String()
-		for _, want := range []string{c.page, c.assets, `data-help-all hidden`, c.states, `data-survey-box="edges"`, `data-survey-box="topology"`} {
+		for _, want := range []string{c.head, c.assets, `data-help-all hidden`, `data-survey-reading`, `data-survey-box="edges"`, `data-survey-box="topology"`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: 02 lacks %s", c.lang, want)
 			}
 		}
+		if strings.Contains(body, c.gone) {
+			t.Errorf("%s: 02 still has a title sentence that only describes the screen", c.lang)
+		}
 		tags := helpOpenTag.FindAllString(body, -1)
-		if len(tags) < 6 {
-			t.Errorf("%s: 02 has %d help blocks, want the title, the detail heading and the four boxes", c.lang, len(tags))
+		if len(tags) < 5 {
+			t.Errorf("%s: 02 has %d help blocks, want the detail heading and the four boxes", c.lang, len(tags))
 		}
 		for _, tag := range tags {
 			if strings.Contains(tag, " open") {
@@ -85,8 +88,8 @@ func TestSurveyHelpIsFoldedAndNamed(t *testing.T) {
 			}
 		}
 		closed := detailsBlocks.ReplaceAllString(body, "")
-		if strings.Contains(closed, c.states) {
-			t.Errorf("%s: the meaning of the states is shown outside the help", c.lang)
+		if n := strings.Count(closed, c.states); n != 1 || strings.Count(body, c.states) != 1 {
+			t.Errorf("%s: the meaning of the states is shown %d times outside the help, want once and nowhere else", c.lang, n)
 		}
 		for _, want := range []string{`class="metrics"`, "UNDECLARED", "UNOBSERVED", "CONFIRMED", `data-survey-box="assets"`, `data-survey-dot`} {
 			if !strings.Contains(closed, want) {

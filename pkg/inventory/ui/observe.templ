@@ -8,8 +8,8 @@ import "strconv"
 templ observePage(v ObserveView) {
 	@nextShell(v.Page.withHelpAll()) {
 		<div class="ui-next">
-			<p class="eyebrow">{ tObserveEyebrow.In(v.Page.Lang) }</p>
-			<h2>{ tObserveHead.In(v.Page.Lang) }</h2>
+			// 화면의 제목은 「01 · 관측」 하나다. 무엇을 하는 화면인지 설명하는 문장은 두지 않는다(구역 제목이 할 일을 말한다).
+			<h2 class="eyebrow">{ tObserveEyebrow.In(v.Page.Lang) }</h2>
 			// 세 구역: 대상 노드와 기대 상태 → 접속 준비와 관측 → 자산 스코프와 이력 적재.
 			if v.Decl != nil {
 				<div class="section-label helped" id="observe-decl">
