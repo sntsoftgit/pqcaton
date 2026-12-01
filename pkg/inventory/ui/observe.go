@@ -210,6 +210,14 @@ func (c RunCheck) Missing(l Lang) string {
 	return ""
 }
 
+// Short — 빠졌을 때 바로 할 일 한 줄. 비어 있으면 Missing이 이미 한 줄이다.
+func (c RunCheck) Short(l Lang) string {
+	if t, ok := runItemShort[c.Item]; ok {
+		return t.In(l)
+	}
+	return ""
+}
+
 // Line — 「선언된 판: … · 실제 소스: … · 상태」. 수집기 자신은 맞고 의존만 replace 면
 // 「수집기 소스 v0.10.7 확인 · replace 의존 소스 확인 불가」다.
 func (f CollectorFile) Line(l Lang) string {

@@ -1,0 +1,63 @@
+// SPDX-FileCopyrightText: 2026 SNT Soft Co., Ltd.
+// SPDX-License-Identifier: BUSL-1.1
+
+package main
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/ui"
+)
+
+var (
+	helpOpenTag   = regexp.MustCompile(`<details[^>]*data-help[^>]*>`)
+	helpBodies    = regexp.MustCompile(`(?s)<details class="help" data-help>.*?</details>`)
+	detailsBlocks = regexp.MustCompile(`(?s)<details[^>]*>.*?</details>`)
+)
+
+// IC-U261 — **01 관측의 개념 설명은 접혀 있고, 제목 · 지금 상태 · 다음 동작은 접힌 채로 보인다.** 구역 제목 옆의 도움말은
+// details라 스크립트 없이 열리고, 처음에는 모두 닫혀 있으며, 화면 낭독기에 「접속 준비와 관측 도움말」처럼 구역 이름까지 전한다
+// (앞 번호는 뺀다). 구역 설명은 도움말 안에만 있다. 도움말을 모두 걷어 낸 화면에 대상 노드 수, 관측할 노드 수, 접근 정보 양식과
+// 저장 단추, 「대상 노드와 기대 상태 고치기」가 남아 있다. 상단의 「이 화면 도움말 펼치기」는 01에만 있고 hidden으로 그려진다
+// (스크립트가 돌 때만 보인다). 02에는 그 단추가 없다.
+func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
+	s, _ := fullServer(t)
+	for _, c := range []struct{ lang, access, hosts, lede, toggle, edit string }{
+		{"ko", `aria-label="접속 준비와 관측 도움말"`, `aria-label="접근 정보 도움말"`, "작업 폴더의 hosts.csv에 저장합니다", "이 화면 도움말 펼치기", "대상 노드와 기대 상태 고치기"},
+		{"en", `aria-label="Help: Access and observation"`, `aria-label="Help: Access"`, "This is saved to hosts.csv in the workspace", "Show this screen&#39;s help", "Edit the target nodes and expected state"},
+	} {
+		body := get(t, s, ui.ScreenObserve+"?lang="+c.lang).Body.String()
+		for _, want := range []string{c.access, c.hosts, `data-help-all hidden`, c.toggle} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: 01 lacks %s", c.lang, want)
+			}
+		}
+		tags := helpOpenTag.FindAllString(body, -1)
+		if len(tags) < 5 {
+			t.Errorf("%s: 01 has %d help blocks, want the sections' help", c.lang, len(tags))
+		}
+		for _, tag := range tags {
+			if strings.Contains(tag, " open") {
+				t.Errorf("%s: a help block is drawn open: %s", c.lang, tag)
+			}
+		}
+		if n := len(helpBodies.FindAllString(body, -1)); n < 5 {
+			t.Errorf("%s: %d section helps next to a title, want at least 5", c.lang, n)
+		}
+		// 접힌 것을 모두 걷어 낸 화면: 설명은 없고 상태와 동작은 있다.
+		closed := detailsBlocks.ReplaceAllString(body, "")
+		if strings.Contains(closed, c.lede) {
+			t.Errorf("%s: the section explanation is shown outside the help", c.lang)
+		}
+		for _, want := range []string{"data-decl-counts", "data-decl-edit", c.edit, `class="metric`, `action="` + ui.HostsSavePath + `"`, `data-targets="rows"`} {
+			if !strings.Contains(closed, want) {
+				t.Errorf("%s: with every help closed, 01 lacks %s", c.lang, want)
+			}
+		}
+	}
+	if body := get(t, s, ui.ScreenSurvey+"?lang=ko").Body.String(); strings.Contains(body, "data-help-all") {
+		t.Error("02 has the button that opens every help; it belongs to 01 only for now")
+	}
+}

@@ -9,6 +9,32 @@ templ tip(l Lang, body string) {
 	}
 }
 
+// help — 구역 제목 옆의 ?. 누르면 그 구역 아래에 설명이 펼쳐진다. JavaScript 없이 열린다(details).
+templ help(l Lang, title string) {
+	<details class="help" data-help>
+		<summary aria-label={ helpLabel(l, title) } title={ helpLabel(l, title) }><span aria-hidden="true">?</span></summary>
+		<div class="help-body">
+			{ children... }
+		</div>
+	</details>
+}
+
+// tipFor — 단추 옆의 「도움말」. 화면 낭독기에는 무엇의 도움말인지까지 전한다.
+templ tipFor(l Lang, title string) {
+	<details class="tip" data-help>
+		<summary aria-label={ helpLabel(l, title) }>{ tTip.In(l) }</summary>
+		{ children... }
+	</details>
+}
+
+// fix — 막힌 자리의 긴 절차. 까닭과 바로 할 일 한 줄은 밖에 두고 이것만 접는다. 전체 펼치기의 대상이 아니다.
+templ fix(l Lang) {
+	<details class="tip fix" data-fix>
+		<summary>{ tFix.In(l) }</summary>
+		{ children... }
+	</details>
+}
+
 templ tipBlock(label string) {
 	<details class="tip">
 		<summary>{ label }</summary>

@@ -300,3 +300,54 @@
     }
   });
 })();
+
+// 화면의 도움말을 한꺼번에 여닫는 단추(상단의 [data-help-all]).
+//
+// 대상은 개념 · 배경 설명(details[data-help])뿐이다. 상세 로그, 접어 둔 적재 구역, 「해결 방법」은 건드리지 않는다.
+// 하나라도 닫혀 있으면 모두 열고, 모두 열려 있으면 닫는다. 단추는 스크립트가 돌 때만 보인다(서버는 hidden으로 그린다).
+(function () {
+  "use strict";
+
+  var button = document.querySelector("[data-help-all]");
+  if (!button) {
+    return;
+  }
+
+  function helps() {
+    return document.querySelectorAll("details[data-help]");
+  }
+
+  function allOpen(list) {
+    for (var i = 0; i < list.length; i++) {
+      if (!list[i].open) {
+        return false;
+      }
+    }
+    return list.length > 0;
+  }
+
+  function sync() {
+    var list = helps();
+    var open = allOpen(list);
+    button.hidden = list.length === 0;
+    button.textContent = button.getAttribute(open ? "data-close-text" : "data-open-text");
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  button.addEventListener("click", function () {
+    var list = helps();
+    var open = !allOpen(list);
+    for (var i = 0; i < list.length; i++) {
+      list[i].open = open;
+    }
+    sync();
+  });
+
+  document.addEventListener("toggle", function (evt) {
+    if (evt.target.hasAttribute && evt.target.hasAttribute("data-help")) {
+      sync();
+    }
+  }, true);
+  document.addEventListener("htmx:afterSettle", sync);
+  sync();
+})();

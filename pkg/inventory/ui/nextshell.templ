@@ -47,6 +47,10 @@ templ nextShell(p Page) {
 					}
 				}
 				<div class="topnav">
+					// 스크립트가 꺼져 있으면 감춘 채로 둔다(hidden). 구역 도움말은 스크립트 없이도 하나씩 열린다.
+					if p.HelpAll {
+						<button type="button" class="langbtn" data-help-all hidden aria-expanded="false" data-open-text={ tHelpAllOpen.In(p.Lang) } data-close-text={ tHelpAllClose.In(p.Lang) }>{ tHelpAllOpen.In(p.Lang) }</button>
+					}
 					if p.SettingsHref != "" {
 						<a class="langbtn" href={ templ.SafeURL(p.SettingsHref) } data-settings-link { ariaCurrent(p.Title == tTitleSettings.In(p.Lang), "page")... }>{ tTitleSettings.In(p.Lang) }</a>
 					}

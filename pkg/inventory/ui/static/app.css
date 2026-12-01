@@ -180,6 +180,24 @@ body.wb .topbar { display: flex; align-items: center; justify-content: space-bet
                   min-height: 72px; gap: 20px; }
 body.wb .brand { font-weight: 760; letter-spacing: -.02em; font-size: 1.1rem; }
 body.wb .brand span { color: var(--blue); }
+/* 구역 도움말: 제목 옆의 ?. 제목을 왼쪽에 띄우고 ?를 그 옆에 두면, 펼친 설명은 제목 아래 온 너비로 온다(?는 제자리에 있다). */
+.ui-next .helped { margin: 1.3rem 0 .6rem; }
+.ui-next .helped::after { content: ""; display: block; clear: both; }
+.ui-next .section-label.helped { display: block; }
+.ui-next .helped > h3 { float: left; margin: 0 .5rem 0 0; line-height: 1.7rem; }
+.ui-next .help > summary { display: inline-flex; align-items: center; justify-content: center; width: 1.7rem; height: 1.7rem;
+  box-sizing: border-box; border: 1px solid var(--line); border-radius: 50%; color: var(--muted); font-size: .85rem;
+  font-weight: 700; cursor: pointer; list-style: none; user-select: none; }
+.ui-next .help > summary::-webkit-details-marker { display: none; }
+.ui-next .help > summary:hover, .ui-next .help[open] > summary { color: var(--blue); border-color: var(--blue); }
+.ui-next .help-body { clear: both; margin-top: .5rem; padding: .6rem .9rem; border-radius: 8px; background: var(--blue-soft);
+  overflow-wrap: anywhere; }
+.ui-next .help-body .hint { margin: 0; color: var(--ink); }
+.ui-next .help-body .hint + .hint { margin-top: .5rem; }
+.ui-next .checks .fix { margin: .2rem 0 0; }
+/* 정책 지문처럼 끊을 자리가 없는 긴 값은 좁은 화면에서 줄을 넘긴다(375px에서 가로로 넘쳤다). */
+.ui-next p > code { overflow-wrap: anywhere; }
+body.wb button.langbtn { background: transparent; cursor: pointer; font-family: inherit; }
 body.wb .brand-mark { vertical-align: -7px; margin-right: 8px; }
 /* 경로는 길다. **줄을 먹게 두면 절차 카드가 아래로 밀린다** — 한 줄로 자르고 전체는
    마우스를 올려 본다(title 속성). 좁은 화면에서 머리가 세로로 쌓이면 줄바꿈하지 않는 글이

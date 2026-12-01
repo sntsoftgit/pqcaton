@@ -14,8 +14,12 @@ templ observeIngest(v ObserveView) {
 			@observeIngestBody(v, true)
 		</details>
 	} else {
-		<h3 id="observe-ingest">{ tIngestHead.In(v.Page.Lang) }</h3>
-		<p class="lede">{ tIngestLede.In(v.Page.Lang) }</p>
+		<div class="helped">
+			<h3 id="observe-ingest">{ tIngestHead.In(v.Page.Lang) }</h3>
+			@help(v.Page.Lang, tIngestHead.In(v.Page.Lang)) {
+				<p class="hint">{ tIngestLede.In(v.Page.Lang) }</p>
+			}
+		</div>
 		@observeIngestBody(v, false)
 	}
 	@observeIngestLast(v)
@@ -29,7 +33,11 @@ templ observeIngestBody(v ObserveView, folded bool) {
 		<div class="msg" data-ingest="not-configured">
 			<p>{ tIngestNotConfigured.In(v.Page.Lang) }</p>
 		</div>
-		@tip(v.Page.Lang, tIngestTerminal.In(v.Page.Lang))
+		@fix(v.Page.Lang) {
+			<p class="hint">
+				@templ.Raw(tIngestTerminal.In(v.Page.Lang))
+			</p>
+		}
 	} else if v.Ingest.Block != "" {
 		<p class="msg bad" data-ingest-block={ v.Ingest.Block }>{ v.Ingest.BlockText(v.Page.Lang) }</p>
 	} else if len(v.Ingest.Problems) > 0 {
@@ -72,7 +80,9 @@ templ observeIngestBody(v ObserveView, folded bool) {
 					} else {
 						<button class="primary" data-ingest-go>{ tIngestGo.In(v.Page.Lang) }</button>
 					}
-					@tip(v.Page.Lang, tIngestGoHint.In(v.Page.Lang))
+					@tipFor(v.Page.Lang, tIngestGo.In(v.Page.Lang)) {
+						<p class="hint">{ tIngestGoHint.In(v.Page.Lang) }</p>
+					}
 				</div>
 			</form>
 		}
@@ -113,8 +123,12 @@ templ observeIngestLast(v ObserveView) {
 // 활성화할 확정 정책으로 재적재 → 정책 활성화. **둘은 따로다.** 재적재가 끝나도 활성 정책은 그대로이고, 활성화 단추는 모든 노드의
 // 최신 참조가 활성화할 확정 정책의 것일 때만 나오며 확인 페이지를 거친다.
 templ observePolicy(p Page, v ObservePolicy) {
-	<h3 id={ scopeActivateAnchor }>{ tPolicyHead.In(p.Lang) }</h3>
-	<p class="lede">{ tPolicyLede.In(p.Lang) }</p>
+	<div class="helped">
+		<h3 id={ scopeActivateAnchor }>{ tPolicyHead.In(p.Lang) }</h3>
+		@help(p.Lang, tPolicyHead.In(p.Lang)) {
+			<p class="hint">{ tPolicyLede.In(p.Lang) }</p>
+		}
+	</div>
 	<div class="table-wrap">
 		<table class="provrun" data-policy-pair>
 			<tr>
@@ -166,14 +180,18 @@ templ observePolicy(p Page, v ObservePolicy) {
 						<input type="hidden" name={ IngestPolicyField } value={ IngestPolicyCandidate }/>
 						<div class="actions">
 							<button class="primary" data-policy-go>{ tPolicyGo.In(p.Lang) }</button>
-							@tip(p.Lang, tIngestGoHint.In(p.Lang))
+							@tipFor(p.Lang, tPolicyGo.In(p.Lang)) {
+								<p class="hint">{ tIngestGoHint.In(p.Lang) }</p>
+							}
 						</div>
 					</form>
 				} else if !v.Ingest.Configured && !v.Ingest.AllCurrent {
 					<p class="msg" data-policy-terminal>{ tPolicyTerminal.In(p.Lang) }</p>
 					<code>{ v.Offer.VerifyCommand() }</code>
 					<code>{ v.Offer.IngestCommand() }</code>
-					<span class="hint">{ tActivateStep1Body.In(p.Lang) } { tActivateStep1Hint.In(p.Lang) }</span>
+					@tipFor(p.Lang, tPolicyStep1.In(p.Lang)) {
+						<p class="hint">{ tActivateStep1Body.In(p.Lang) } { tActivateStep1Hint.In(p.Lang) }</p>
+					}
 				}
 			}
 		</li>

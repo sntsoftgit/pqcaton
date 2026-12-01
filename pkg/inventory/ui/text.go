@@ -218,6 +218,11 @@ var (
 	// **설명은 접어 둔다.** 이 화면은 날마다 쓰는 자리지 읽는 자리가 아니다 — 문장을
 	// 늘어놓으면 적을 칸이 밀린다. 필요한 사람만 「도움말」을 펴서 본다.
 	tTip = T{KO: "도움말", EN: "Help"}
+	// 구역 도움말(제목 옆의 ?)이 화면 낭독기에 전하는 이름, 막힌 자리의 긴 절차, 화면의 도움말을 한꺼번에 여닫는 단추.
+	tHelpFor      = T{KO: "%s 도움말", EN: "Help: %s"}
+	tFix          = T{KO: "해결 방법", EN: "How to fix"}
+	tHelpAllOpen  = T{KO: "이 화면 도움말 펼치기", EN: "Show this screen's help"}
+	tHelpAllClose = T{KO: "이 화면 도움말 접기", EN: "Hide this screen's help"}
 
 	tDeclOrg     = T{KO: "조직", EN: "Organization"}
 	tDeclOrgHint = T{
@@ -1273,7 +1278,8 @@ var (
 		KO: "관측은 접속 정보가 있는 대상 노드에 SSH나 WinRM으로 접속해 수집기를 실행합니다. 결과는 작업 폴더의 results에 들어오고 02 대조로 이어집니다.",
 		EN: "Observation reaches each target node that has access details over SSH or WinRM and runs the collectors there. " +
 			"The results land in the workspace's results folder and go on to 02 Reconciliation."}
-	tObserveMetricHosts = T{KO: "관측할 노드", EN: "nodes to observe"}
+	tObserveMetricHosts   = T{KO: "관측할 노드", EN: "nodes to observe"}
+	tObserveMetricUnready = T{KO: "접속 정보 없는 노드", EN: "nodes without access details"}
 
 	tHostsHead = T{KO: "접근 정보", EN: "Access"}
 	tHostsLede = T{
@@ -1331,8 +1337,8 @@ var (
 	tObsDeclCounts = T{KO: "대상 노드 %d곳 · 기대 자산 %d개 · 기대 통신 %d개", EN: "%d target nodes · %d expected assets · %d expected communications"}
 	tObsDeclEdit   = T{KO: "대상 노드와 기대 상태 고치기", EN: "Edit the target nodes and expected state"}
 	tObsNoRemote   = T{
-		KO: "접속 정보를 입력하고 관측하려면 작업 폴더로 시작하십시오(pqcaton-ui -workspace <폴더>).",
-		EN: "To enter access details and observe, start with a workspace (pqcaton-ui -workspace <folder>)."}
+		KO: "접속 정보를 입력하고 관측하려면 작업 폴더로 시작하십시오: pqcaton-ui -workspace '<폴더>' (<폴더>는 실제 작업 폴더의 경로로 바꿔 실행합니다).",
+		EN: "To enter access details and observe, start with a workspace: pqcaton-ui -workspace '<folder>' (replace <folder> with the path of your workspace folder)."}
 	tStepObserveHosts   = T{KO: "관측할 노드 %d대", EN: "%d nodes to observe"}
 	tStepObserveRunning = T{KO: "관측 중", EN: "observing now"}
 )
@@ -1390,6 +1396,9 @@ var (
 	tOrphansLede           = T{
 		KO: "접근 정보(hosts.csv)에는 있고 지금 선언에는 없는 노드 ID입니다. 이 행이 있는 동안에는 관측과 04의 원격 실행을 시작하지 않습니다. 선언에서 노드 이름을 바꿨다면 옛 ID의 행을 새 이름의 노드로 옮길 수 있습니다. 옮길 대상은 직접 고르고, 「저장」을 눌러야 파일이 바뀝니다.",
 		EN: "These node IDs are in the access details (hosts.csv) but not in the current declaration. While such a row exists, no observation and no remote run of 04 is started. If you renamed a node in the declaration, you can move the row with the old ID to the node with the new name. You choose the target yourself, and the file changes only when you press Save."}
+	tOrphansShort = T{
+		KO: "이 행이 있는 동안에는 관측을 시작하지 않습니다. 행마다 어떻게 할지 고르고 저장하십시오.",
+		EN: "No observation starts while these rows exist. Choose what to do with each row, then save."}
 	tOrphanLine          = T{KO: "접속 정보 %d행: 선언에 없는 노드", EN: "Access details, line %d: a node that is not in the declaration,"}
 	tOrphanNoLine        = T{KO: "접속 정보: 선언에 없는 노드", EN: "Access details: a node that is not in the declaration,"}
 	tOrphanWhat          = T{KO: "주소 %s · 계정 %s", EN: "address %s · account %s"}
@@ -1538,6 +1547,31 @@ var runItemMissing = map[RunItem]T{
 	RunJarAllowed: {
 		KO: "-allow-unverified-collectors로 시작해, 확인하지 못한 collector.jar로 관측합니다. 이 허용은 화면을 끄면 사라지고 작업 폴더에 남지 않습니다",
 		EN: "Started with -allow-unverified-collectors: the observation uses a collector.jar that is not verified. The allowance ends with the screen and is not kept in the workspace"},
+}
+
+// runItemShort — 빠졌을 때 바로 할 일 한 줄. 여기 있는 항목은 이 한 줄을 보이고 긴 절차(runItemMissing)는 「해결 방법」에 접는다.
+var runItemShort = map[RunItem]T{
+	RunHostsDeclared: {
+		KO: "선언에 없는 접근 정보 행을 옮기거나 지워 저장하십시오",
+		EN: "Move or remove the access rows that are not in the declaration, then save"},
+	RunCollectorMismatch: {
+		KO: "옆에 적힌 판의 상류 릴리스 자산으로 바꾸십시오",
+		EN: "Replace them with the upstream release assets of the version shown"},
+	RunCollectorUnverified: {
+		KO: "옆에 적힌 판의 상류 릴리스 자산을 두십시오",
+		EN: "Put the upstream release assets of the version shown"},
+	RunJarUnverified: {
+		KO: "옆에 적힌 판의 상류 릴리스 collector.jar로 바꾸십시오",
+		EN: "Replace it with the upstream release collector.jar of the version shown"},
+	RunWindowsUnsupported: {
+		KO: "옆에 적힌 Windows 노드를 접근 정보에서 빼십시오",
+		EN: "Remove the Windows nodes shown from the access details"},
+	RunCollectorKeys: {
+		KO: "빠진 수집기 ID의 서명 키를 옆에 적힌 폴더에 두십시오",
+		EN: "Put a signing key for each missing collector ID in the folder shown"},
+	RunCollectorVerify: {
+		KO: "신뢰할 공개 키 파일(verify.pub)에 PQCOTA_VERIFY_KEY 한 줄을 두십시오",
+		EN: "Put the PQCOTA_VERIFY_KEY line in the trusted public key file (verify.pub)"},
 }
 
 // 「회수 필요」 프로세스 정보(01).

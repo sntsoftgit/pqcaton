@@ -6,20 +6,25 @@ import "strconv"
 //
 // **비밀번호 칸은 없다.** 파일에 있으면 「있음」만 보이고 저장해도 그대로 남는다(observe.go).
 templ observePage(v ObserveView) {
-	@nextShell(v.Page) {
+	@nextShell(v.Page.withHelpAll()) {
 		<div class="ui-next">
 			<p class="eyebrow">{ tObserveEyebrow.In(v.Page.Lang) }</p>
 			<h2>{ tObserveHead.In(v.Page.Lang) }</h2>
-			<p class="lede">{ tObserveLede.In(v.Page.Lang) }</p>
 			// 세 구역: 대상 노드와 기대 상태 → 접속 준비와 관측 → 자산 스코프와 이력 적재.
 			if v.Decl != nil {
-				<div class="section-label" id="observe-decl">
+				<div class="section-label helped" id="observe-decl">
 					<h3>{ tObsPartDecl.In(v.Page.Lang) }</h3>
+					@help(v.Page.Lang, tObsPartDecl.In(v.Page.Lang)) {
+						<p class="hint">{ tObsDeclLede.In(v.Page.Lang) }</p>
+					}
 				</div>
 				@observeDecl(v.Page, *v.Decl)
 			}
-			<div class="section-label" id="observe-access">
+			<div class="section-label helped" id="observe-access">
 				<h3>{ tObsPartAccess.In(v.Page.Lang) }</h3>
+				@help(v.Page.Lang, tObsPartAccess.In(v.Page.Lang)) {
+					<p class="hint">{ tObserveLede.In(v.Page.Lang) }</p>
+				}
 			</div>
 			if v.Remote {
 				@hostProblemList(v)
@@ -28,13 +33,30 @@ templ observePage(v ObserveView) {
 						<b>{ strconv.Itoa(v.WithAccess()) }</b>
 						<span>{ tObserveMetricHosts.In(v.Page.Lang) }</span>
 					</div>
+					if len(v.Targets.Unready()) > 0 {
+						<div class="metric" data-metric="unready">
+							<b>{ strconv.Itoa(len(v.Targets.Unready())) }</b>
+							<span>{ tObserveMetricUnready.In(v.Page.Lang) }</span>
+						</div>
+					}
 				</div>
-				<h3>{ tHostsHead.In(v.Page.Lang) }</h3>
-				<p class="lede">{ tHostsLede.In(v.Page.Lang) }</p>
+				<div class="helped">
+					<h3>{ tHostsHead.In(v.Page.Lang) }</h3>
+					@help(v.Page.Lang, tHostsHead.In(v.Page.Lang)) {
+						<p class="hint">{ tHostsLede.In(v.Page.Lang) }</p>
+						<p class="hint">
+							@templ.Raw(tHostsHint.In(v.Page.Lang))
+						</p>
+					}
+				</div>
 				@hostsForm(v)
 				@observeTargets(v.Page.Lang, v.Targets)
-				<h3 id="observe-run">{ tRunHead.In(v.Page.Lang) }</h3>
-				<p class="lede">{ tRunLede.In(v.Page.Lang) }</p>
+				<div class="helped">
+					<h3 id="observe-run">{ tRunHead.In(v.Page.Lang) }</h3>
+					@help(v.Page.Lang, tRunHead.In(v.Page.Lang)) {
+						<p class="hint">{ tRunLede.In(v.Page.Lang) }</p>
+					}
+				</div>
 				// 실행 상태가 시작 전 점검보다 위다. 시작하면 이 자리(#observe-run)로 오는데, 점검 목록이 길어 좁은 화면에서는
 				// 그 아래에 둔 상태와 중지 버튼이 화면 밖에 있었다.
 				@runStatus(v.Page.Lang, v.Page.CSRF, v.Run.Status)
@@ -52,7 +74,11 @@ templ observePage(v ObserveView) {
 						}
 						<div class="actions">
 							<button class="primary">{ tRunStart.In(v.Page.Lang) }</button>
-							@tip(v.Page.Lang, tRunStartHint.In(v.Page.Lang))
+							@tipFor(v.Page.Lang, tRunStart.In(v.Page.Lang)) {
+								<p class="hint">
+									@templ.Raw(tRunStartHint.In(v.Page.Lang))
+								</p>
+							}
 						</div>
 					</form>
 				}
@@ -100,9 +126,17 @@ templ runChecks(l Lang, r ObserveRun) {
 					{ " " }
 					<code>{ c.Detail }</code>
 				}
+				// 막힌 까닭과 바로 할 일은 한 줄로 보이고, 긴 절차는 「해결 방법」에 접는다.
 				if !c.OK {
 					<br/>
-					<span>{ c.Missing(l) }</span>
+					if c.Short(l) != "" {
+						<span data-check-short>{ c.Short(l) }</span>
+						@fix(l) {
+							<p class="hint">{ c.Missing(l) }</p>
+						}
+					} else {
+						<span>{ c.Missing(l) }</span>
+					}
 				}
 				if len(c.Procs) > 0 {
 					@runProcs(l, c.Procs)
@@ -197,7 +231,11 @@ templ runAfter(l Lang, csrf string, st *RunStatus) {
 		<form method="post" action={ templ.SafeURL(RunStopPath) }>
 			<input type="hidden" name={ CSRFField } value={ csrf }/>
 			<button type="submit">{ tRunStop.In(l) }</button>
-			@tip(l, tRunStopHint.In(l))
+			@tipFor(l, tRunStop.In(l)) {
+				<p class="hint">
+					@templ.Raw(tRunStopHint.In(l))
+				</p>
+			}
 		</form>
 	} else if st.State == RunDone {
 		<p><a class="primary" href={ templ.SafeURL(ScreenSurvey + "?" + LangParam + "=" + string(l)) }>{ tRunGoSurvey.In(l) }</a></p>
@@ -255,7 +293,6 @@ templ hostsForm(v ObserveView) {
 		@csrfField(v.Page)
 		<fieldset>
 			<legend>{ tHostsLegend.In(v.Page.Lang) }</legend>
-			@tip(v.Page.Lang, tHostsHint.In(v.Page.Lang))
 			<div class="table-wrap">
 				<table class="editable" role="table">
 					<thead role="rowgroup">
@@ -342,7 +379,10 @@ templ hostRow(l Lang, i int, h HostRow) {
 templ hostOrphans(v ObserveView) {
 	<section class="problems" data-targets="orphans">
 		<h3>{ tOrphansHead.F(v.Page.Lang, v.Orphans()) }</h3>
-		<p class="lede">{ tOrphansLede.In(v.Page.Lang) }</p>
+		<p data-orphans-short>{ tOrphansShort.In(v.Page.Lang) }</p>
+		@fix(v.Page.Lang) {
+			<p class="hint">{ tOrphansLede.In(v.Page.Lang) }</p>
+		}
 		for i, h := range v.Hosts {
 			if h.Orphan {
 				{{ n := strconv.Itoa(i) }}
@@ -420,14 +460,22 @@ templ runProcs(l Lang, procs []ProcInfo) {
 		}
 	</ul>
 	<p><a href={ templ.SafeURL(ScreenObserve + "?" + LangParam + "=" + string(l) + "#run-procs") }>{ tProcRecheck.In(l) }</a></p>
-	@tip(l, tProcRecheckHint.In(l))
+	@tipFor(l, tProcRecheck.In(l)) {
+		<p class="hint">
+			@templ.Raw(tProcRecheckHint.In(l))
+		</p>
+	}
 }
 
 // observeScope — 01 관측의 「자산 스코프」. 현재 활성 정책의 지문을 여기서 보이고(아래 적재 구역과 지난 적재 기록이 이 값에
 // 견줘 읽힌다), 규칙 편집 · 서명 · 확정은 자산 스코프 화면에서 한다.
 templ observeScope(p Page, v ObserveScope) {
-	<h3 id="observe-scope">{ tObsScopeHead.In(p.Lang) }</h3>
-	<p class="lede">{ tObsScopeLede.In(p.Lang) }</p>
+	<div class="helped">
+		<h3 id="observe-scope">{ tObsScopeHead.In(p.Lang) }</h3>
+		@help(p.Lang, tObsScopeHead.In(p.Lang)) {
+			<p class="hint">{ tObsScopeLede.In(p.Lang) }</p>
+		}
+	</div>
 	if v.PolicyUnknown {
 		<p class="msg bad" data-active-policy="unknown">{ tObsScopeUnknown.In(p.Lang) }</p>
 	} else {
@@ -450,8 +498,12 @@ templ observeScope(p Page, v ObserveScope) {
 // observeTargets — 선언의 노드별 접속 준비와 관측 상태, 그리고 선언에 없는 접근 정보 행. **줄은 선언의 노드다**: 접속 정보가
 // 없는 노드도 줄로 남고(아직 관측하지 않는 노드), 접근 정보에만 있는 ID는 따로 보이며 그것이 있는 동안 관측을 시작하지 않는다.
 templ observeTargets(l Lang, t ObserveTargets) {
-	<h3 id="observe-targets">{ tTargetsHead.In(l) }</h3>
-	<p class="lede">{ tTargetsLede.In(l) }</p>
+	<div class="helped">
+		<h3 id="observe-targets">{ tTargetsHead.In(l) }</h3>
+		@help(l, tTargetsHead.In(l)) {
+			<p class="hint">{ tTargetsLede.In(l) }</p>
+		}
+	</div>
 	if t.DeclUnknown {
 		<p class="msg bad" data-targets="decl-unknown">{ tTargetsDeclUnknown.In(l) }</p>
 	} else if len(t.Rows) > 0 {
@@ -475,7 +527,6 @@ templ observeTargets(l Lang, t ObserveTargets) {
 // observeDecl — 01 관측의 첫 구역. 관측할 대상(노드)과 그 노드에 있어야 할 것(기대 자산 · 기대 통신)은 여기서 등록한다.
 // 접속 정보는 같은 노드에 나중에 채운다. 고치는 일은 「대상 노드와 기대 상태」 화면에서 한다.
 templ observeDecl(p Page, v ObserveDecl) {
-	<p class="lede">{ tObsDeclLede.In(p.Lang) }</p>
 	if v.Known {
 		<p data-decl-counts>{ tObsDeclCounts.F(p.Lang, v.Nodes, v.Assets, v.Edges) }</p>
 	}
