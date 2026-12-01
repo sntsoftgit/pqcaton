@@ -205,9 +205,14 @@ func (v InventoryView) self() string {
 	return ScreenInventory
 }
 
+// 화면은 맨 위에서 다시 열리므로 이력 구역의 자리(historyAnchor)를 주소에 붙인다. 붙이지 않으면 「이력」을 눌러도 그 구역이
+// 한참 아래에 있어, 무엇이 열렸는지 알 수 없다.
 func subjectHref(v InventoryView, subject string) string {
-	return v.query(map[string]string{"subject": subject})
+	return v.query(map[string]string{"subject": subject}) + "#" + historyAnchor
 }
+
+// historyAnchor — 자산 하나의 판정 이력 구역.
+const historyAnchor = "inventory-history"
 
 func clearSubjectHref(v InventoryView) string { return v.query(map[string]string{"subject": ""}) }
 

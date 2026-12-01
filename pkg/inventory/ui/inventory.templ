@@ -135,7 +135,7 @@ templ inventoryBody(v InventoryView) {
 
 // historySection — 자산 하나의 판정 이력. **원장은 덧붙이기만 한다.**
 templ historySection(v InventoryView) {
-	<fieldset>
+	<fieldset id={ historyAnchor } data-history-subject={ v.Subject }>
 		<legend>{ tHistory.In(v.Page.Lang) } <span class="n">— { v.Subject }</span></legend>
 		@tipFor(v.Page.Lang, tHistory.In(v.Page.Lang)) {
 			<p class="hint">

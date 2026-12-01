@@ -242,3 +242,26 @@ func TestInventoryAndSettingsHelpIsFolded(t *testing.T) {
 		}
 	}
 }
+
+// IC-U268 — **자산의 「이력」은 그 자산의 판정 이력 구역으로 간다.** 링크의 주소가 이력 구역의 자리를 가리키고, 그 주소로 연
+// 화면에 그 자리가 있으며 구역의 제목이 어느 자산인지 적는다. 판정이 없는 자산이면 없다는 안내가 접힌 것 밖에 보인다.
+func TestAssetHistoryLinkGoesToTheHistory(t *testing.T) {
+	s := everyScreen(t)
+	body := get(t, s, ui.ScreenInventory+"?lang=ko").Body.String()
+	href := regexp.MustCompile(`href="(/inventory\?[^"]*subject=[^"#]*#inventory-history)"`).FindStringSubmatch(body)
+	if href == nil {
+		t.Fatal("no asset row links to the history section")
+	}
+	page := get(t, s, strings.ReplaceAll(strings.SplitN(href[1], "#", 2)[0], "&amp;", "&")).Body.String()
+	section := regexp.MustCompile(`(?s)<fieldset id="inventory-history" data-history-subject="([^"]+)">.*?</fieldset>`).FindStringSubmatch(page)
+	if section == nil {
+		t.Fatal("the page opened by the link has no history section at that place")
+	}
+	closed := detailsBlocks.ReplaceAllString(section[0], "")
+	if !strings.Contains(closed, "<legend>판정 이력") || !strings.Contains(closed, section[1]) {
+		t.Errorf("the history section does not name its asset: %s", closed)
+	}
+	if !strings.Contains(closed, "<table") && !strings.Contains(closed, "이 자산에 내려진 판정이 없습니다") {
+		t.Errorf("the history section shows neither records nor that there are none: %s", closed)
+	}
+}
