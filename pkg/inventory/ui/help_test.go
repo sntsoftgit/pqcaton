@@ -143,3 +143,61 @@ func TestHistoryTopologyHelpIsFolded(t *testing.T) {
 		}
 	}
 }
+
+// IC-U272 — **만들기 · 확인 · 거절 화면은 할 일과 경고를 접지 않는다.** 계층 만들기는 무엇이 만들어지는지와 이름의 규칙, 만들기
+// 단추가 바로 보이고, 계층이 겹치는 차례(배경)만 제목 옆의 도움말에 있다. 선언 만들기, 적용 확인, 거절 화면에는 접힌 것이
+// 하나도 없다: 확인 화면의 안내 · 확인할 줄 · 마지막 단추와 거절 화면의 까닭 · 오류 코드 · 돌아가는 링크가 그대로 보인다.
+func TestCreateConfirmAndRefusalKeepWhatToDoVisible(t *testing.T) {
+	details := regexp.MustCompile(`(?s)<details[^>]*>.*?</details>`)
+	page := ui.Page{Title: "암호 자산 스코프", Lang: ui.KO}
+	render := func(f func(*strings.Builder) error) string {
+		var b strings.Builder
+		if err := f(&b); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+
+	layer := render(func(b *strings.Builder) error { return ui.RenderLayerCreate(b, ui.LayerCreateView{Page: page}) })
+	const order = "계층이 여럿이면 이름 순으로 겹치고"
+	closed := details.ReplaceAllString(layer, "")
+	if !strings.Contains(layer, `aria-label="암호 자산 스코프 도움말"`) || !strings.Contains(layer, order) || strings.Contains(closed, order) {
+		t.Error("layer creation: the order of layers is not folded under the help of the title")
+	}
+	for _, want := range []string{"이름을 정해 만들면 작업 폴더의 layers 폴더에 빈 계층이 생기고", `id="layer-create-name"`, "이 이름이 파일 이름이 됩니다", "계층 만들기"} {
+		if !strings.Contains(closed, want) {
+			t.Errorf("layer creation: with the help closed, the page lacks %q", want)
+		}
+	}
+
+	decl := render(func(b *strings.Builder) error {
+		return ui.RenderDeclCreate(b, ui.DeclCreateView{Page: page, Org: "acme"})
+	})
+	confirm := render(func(b *strings.Builder) error {
+		return ui.RenderConfirm(b, ui.ConfirmView{Page: page, Action: "/approve/apply", Back: "/approve", ApplyNodes: 3,
+			Lines: []string{"조직: acme", "대상 노드 3개: a, b, c"}})
+	})
+	refused := render(func(b *strings.Builder) error {
+		return ui.RenderRefused(b, ui.NewRefused(page, ui.RefusedStale, "/review", nil))
+	})
+	for name, body := range map[string]string{"declaration creation": decl, "confirmation": confirm, "refusal": refused} {
+		if strings.Contains(body, "<details") {
+			t.Errorf("%s: something is folded on a page that only says what to do", name)
+		}
+	}
+	for _, want := range []string{"조직 이름을 적고 만들면 작업 폴더에 빈 선언이 생깁니다.", `id="decl-create-org"`} {
+		if !strings.Contains(decl, want) {
+			t.Errorf("declaration creation lacks %q", want)
+		}
+	}
+	for _, want := range []string{"아래 내용을 대상 노드에 적용합니다.", "<li>조직: acme</li>", "<li>대상 노드 3개: a, b, c</li>", "data-apply-do", "3개 노드에 적용"} {
+		if !strings.Contains(confirm, want) {
+			t.Errorf("the confirmation lacks %q", want)
+		}
+	}
+	for _, want := range []string{`role="alert"`, "화면을 새로 고친 뒤 다시 적용하십시오.", `href="/review"`} {
+		if !strings.Contains(refused, want) {
+			t.Errorf("the refusal lacks %q", want)
+		}
+	}
+}

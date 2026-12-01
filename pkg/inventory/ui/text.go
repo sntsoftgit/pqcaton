@@ -955,8 +955,12 @@ var (
 	// 작업 폴더에 계층이 아직 없을 때.
 	tLayerCreateHead = T{KO: "아직 계층이 없습니다", EN: "There is no layer yet"}
 	tLayerCreateLede = T{
-		KO: "자산 스코프 규칙은 계층 CSV에 적습니다. 이름을 정해 만들면 작업 폴더의 layers 폴더에 빈 계층이 생기고, 그다음 이 화면에서 규칙을 적습니다. 계층이 여럿이면 이름 순으로 겹치고, 같은 자산에 규칙이 겹치면 뒤의 계층을 따릅니다.",
-		EN: "Asset scope rules are written in layer CSVs. Name one and create it: an empty layer appears in the layers folder of the workspace, and you write its rules on this screen. Several layers stack in name order, and where rules clash on the same asset the later layer applies."}
+		KO: "자산 스코프 규칙은 계층 CSV에 적습니다. 이름을 정해 만들면 작업 폴더의 layers 폴더에 빈 계층이 생기고, 그다음 이 화면에서 규칙을 적습니다.",
+		EN: "Asset scope rules are written in layer CSVs. Name one and create it: an empty layer appears in the layers folder of the workspace, and you write its rules on this screen."}
+	// 계층이 겹치는 차례. 첫 계층을 만드는 데는 필요 없는 배경이라 제목 옆의 도움말에 둔다.
+	tLayerCreateOrder = T{
+		KO: "계층이 여럿이면 이름 순으로 겹치고, 같은 자산에 규칙이 겹치면 뒤의 계층을 따릅니다.",
+		EN: "Several layers stack in name order, and where rules clash on the same asset the later layer applies."}
 	tLayerCreateName   = T{KO: "계층 이름", EN: "Layer name"}
 	tLayerCreateHint   = T{KO: "영문 소문자와 숫자, 「-」, 「_」를 써서 40자까지 적습니다. 이 이름이 파일 이름이 됩니다(예: corp → corp.csv).", EN: "Lowercase letters, digits, - and _, up to 40. It becomes the file name (corp → corp.csv)."}
 	tLayerCreateDo     = T{KO: "계층 만들기", EN: "Create the layer"}
