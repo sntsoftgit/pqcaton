@@ -21,7 +21,7 @@ var (
 // details라 스크립트 없이 열리고, 처음에는 모두 닫혀 있으며, 화면 낭독기에 「접속 준비와 관측 도움말」처럼 구역 이름까지 전한다
 // (앞 번호는 뺀다). 구역 설명은 도움말 안에만 있다. 도움말을 모두 걷어 낸 화면에 대상 노드 수, 관측할 노드 수, 접근 정보 양식과
 // 저장 단추, 「대상 노드와 기대 상태 고치기」가 남아 있다. 상단의 「이 화면 도움말 펼치기」는 hidden으로 그려진다
-// (스크립트가 돌 때만 보인다). 아직 적용하지 않은 04에는 그 단추가 없다.
+// (스크립트가 돌 때만 보인다). 절차의 화면이 아닌 인벤토리 · 판정 이력에는 그 단추가 없다.
 func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
 	s, _ := fullServer(t)
 	for _, c := range []struct{ lang, access, hosts, lede, toggle, edit string }{
@@ -57,8 +57,8 @@ func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
 			}
 		}
 	}
-	if body := get(t, everyScreen(t), ui.ScreenApprove+"?lang=ko").Body.String(); strings.Contains(body, "data-help-all") {
-		t.Error("04 has the button that opens every help; the folding is not applied there yet")
+	if body := get(t, everyScreen(t), ui.ScreenInventory+"?lang=ko").Body.String(); strings.Contains(body, "data-help-all") {
+		t.Error("the inventory screen has the button that opens every help; the folding is applied to the four steps only")
 	}
 }
 
@@ -126,6 +126,41 @@ func TestReviewHelpIsFoldedAndNamed(t *testing.T) {
 		for _, want := range []string{`class="next`, `class="metrics"`, `name="reviewer"`, `name="signature"`, `formaction="/save"`, `formaction="/finalize/confirm"`} {
 			if !strings.Contains(closed, want) {
 				t.Errorf("%s: with every help closed, 03 lacks %s", c.lang, want)
+			}
+		}
+	}
+}
+
+// IC-U265 — **04 프로비저닝의 설명은 접혀 있고, 무엇을 승인하는지와 지금 할 수 있는 일은 접힌 채로 보인다.** 화면 제목과
+// 「승인 서명」의 도움말은 처음에 닫혀 있고 이름이 전달된다. 서명 · 원본 계획의 관계와 단일 키의 설명은 도움말 안에만 있다.
+// 접힌 것을 걷어 낸 화면에 승인할 계획의 조치 표(노드 · 조치 종류 · 목표 알고리즘 · 수준), 계획 파일의 상태, 승인 키의 점검 줄,
+// 「플레이북 생성」 구역이 남아 있다.
+func TestApproveHelpIsFoldedAndNamed(t *testing.T) {
+	s := everyScreen(t)
+	for _, c := range []struct{ lang, page, sign, lede, key string }{
+		{"ko", `aria-label="프로비저닝 도움말"`, `aria-label="승인 서명 도움말"`, "원본 계획(plan.json)은 그대로입니다.", "단일 키 · 단일 승인자"},
+		{"en", `aria-label="Help: Provisioning"`, `aria-label="Help: Approval signature"`, "which stays as it is.", "single key, single approver"},
+	} {
+		body := get(t, s, ui.ScreenApprove+"?lang="+c.lang).Body.String()
+		for _, want := range []string{c.page, c.sign, `data-help-all hidden`, c.lede, c.key} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: 04 lacks %s", c.lang, want)
+			}
+		}
+		for _, tag := range helpOpenTag.FindAllString(body, -1) {
+			if strings.Contains(tag, " open") {
+				t.Errorf("%s: a help block is drawn open: %s", c.lang, tag)
+			}
+		}
+		closed := detailsBlocks.ReplaceAllString(body, "")
+		for _, gone := range []string{c.lede, c.key} {
+			if strings.Contains(closed, gone) {
+				t.Errorf("%s: an explanation is shown outside the help: %s", c.lang, gone)
+			}
+		}
+		for _, want := range []string{`data-plan-file="plan"`, "ML-KEM (FIPS 203)", `id="approve-sign"`, `id="approve-generate"`, `class="checks"`} {
+			if !strings.Contains(closed, want) {
+				t.Errorf("%s: with every help closed, 04 lacks %s", c.lang, want)
 			}
 		}
 	}

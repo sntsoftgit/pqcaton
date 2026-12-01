@@ -5,9 +5,13 @@ package ui
 // 이 판에는 적용 버튼이 없다. 미리 보기가 낸 적용 권한은 상태만 보인다.
 templ approveRun(v ApproveView) {
 	if v.Playbooks.Made || v.Run.Last != nil || v.Run.Running {
-		<h3 id="approve-run">{ tProvHead.In(v.Page.Lang) }</h3>
-		<p class="lede">{ tProvLede.In(v.Page.Lang) }</p>
-		<p class="hint">{ tProvScope.In(v.Page.Lang) }</p>
+		<div class="helped">
+			<h3 id="approve-run">{ tProvHead.In(v.Page.Lang) }</h3>
+			@help(v.Page.Lang, tProvHead.In(v.Page.Lang)) {
+				<p class="hint">{ tProvLede.In(v.Page.Lang) }</p>
+				<p class="hint">{ tProvScope.In(v.Page.Lang) }</p>
+			}
+		</div>
 		if v.Run.Running {
 			@provRunning(v.Page.Lang, v.Page.CSRF)
 		} else if v.Run.CanPreview() {
@@ -53,7 +57,9 @@ templ approveRun(v ApproveView) {
 					<input type="hidden" name={ CSRFField } value={ v.Page.CSRF }/>
 					<div class="actions">
 						<button data-prov-recheck>{ tProvRecheck.In(v.Page.Lang) }</button>
-						@tip(v.Page.Lang, tProvRecheckHint.In(v.Page.Lang))
+						@tipFor(v.Page.Lang, tProvRecheck.In(v.Page.Lang)) {
+							<p class="hint">{ tProvRecheckHint.In(v.Page.Lang) }</p>
+						}
 					</div>
 				</form>
 			} else if !v.Run.RecheckSame && !v.Run.Running {

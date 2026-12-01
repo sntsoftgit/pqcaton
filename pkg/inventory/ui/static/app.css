@@ -363,7 +363,9 @@ html { scroll-padding-bottom: 6rem; }
 body.wb .actions.sticky { position: sticky; bottom: 0; z-index: 2; align-items: center; margin-top: 1.2rem;
   padding: .7rem 0; background: var(--canvas); border-top: 1px solid var(--line); }
 body.wb .actions .unsaved { color: var(--amber); font-size: .9rem; font-weight: 600; }
-body.wb .actions .unsaved:empty { display: none; }
+/* 안내가 없을 때도 같은 글자만큼 자리를 잡아 둔다. 좁은 화면에서 안내가 새 줄로 내려가면 아래에 붙은 단추 줄이 그만큼
+   높아져 「저장만」과 확정 단추가 위로 밀렸다. 보이지 않는 글자는 화면 낭독기에 읽히지 않는다. */
+body.wb .actions .unsaved:empty::before { content: attr(data-unsaved-text); visibility: hidden; }
 
 /* 자산 스코프 화면 규칙 줄의 「삭제 예정」. 줄은 남기고 흐리게 긋는다. 색만으로 알리지 않는다: 줄 끝에 「삭제 예정」이라고 적는다. */
 body.wb tr.removing input[type=text], body.wb tr.removing select { text-decoration: line-through; opacity: .55; }
