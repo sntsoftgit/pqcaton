@@ -21,7 +21,7 @@ var (
 // details라 스크립트 없이 열리고, 처음에는 모두 닫혀 있으며, 화면 낭독기에 「접속 준비와 관측 도움말」처럼 구역 이름까지 전한다
 // (앞 번호는 뺀다). 구역 설명은 도움말 안에만 있다. 도움말을 모두 걷어 낸 화면에 대상 노드 수, 관측할 노드 수, 접근 정보 양식과
 // 저장 단추, 「대상 노드와 기대 상태 고치기」가 남아 있다. 상단의 「이 화면 도움말 펼치기」는 hidden으로 그려진다
-// (스크립트가 돌 때만 보인다). 아직 적용하지 않은 이력의 앱별 통신 화면에는 그 단추가 없다.
+// (스크립트가 돌 때만 보인다).
 func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
 	s, _ := fullServer(t)
 	for _, c := range []struct{ lang, access, hosts, lede, toggle, edit string }{
@@ -56,9 +56,6 @@ func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
 				t.Errorf("%s: with every help closed, 01 lacks %s", c.lang, want)
 			}
 		}
-	}
-	if body := get(t, everyScreen(t), ui.ScreenHistTopo+"?lang=ko").Body.String(); strings.Contains(body, "data-help-all") {
-		t.Error("the history topology screen has the button that opens every help; the folding is not applied there")
 	}
 }
 

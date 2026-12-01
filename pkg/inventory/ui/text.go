@@ -716,7 +716,9 @@ var (
 	tHistEndpoints = T{
 		KO: "이 조직에 등록된 엔드포인트: %d개. 상대의 IP가 등록된 엔드포인트 하나에만 속할 때 그 노드로 적고, 그렇지 않으면 주소로 적습니다. 선언이나 다른 조직의 등록 정보로 이름을 채우지 않습니다.",
 		EN: "Endpoints registered for this organization: %d. A peer is written as a node only when its IP belongs to exactly one registered endpoint; otherwise it is written as an address. Names are not filled in from the declaration or from another organization's registrations."}
-	tHistNoEndpoints = T{
+	// 등록된 엔드포인트의 수는 늘 보이고, 상대를 노드로 적는 규칙(tHistEndpoints)은 출처의 도움말에 둔다.
+	tHistEndpointsShort = T{KO: "이 조직에 등록된 엔드포인트: %d개", EN: "Endpoints registered for this organization: %d"}
+	tHistNoEndpoints    = T{
 		KO: "등록된 엔드포인트가 없어 모든 상대가 주소로 나옵니다. 노드로 이어 보려면 이 조직으로 <code>pqcota-hosts</code>를 돌려 엔드포인트를 등록하십시오.",
 		EN: "No endpoint is registered, so every peer shows as an address. To tie peers to nodes, register the endpoints with <code>pqcota-hosts</code> under this organization."}
 	tHistSummary = T{KO: "노드별 요약", EN: "Summary by node"}

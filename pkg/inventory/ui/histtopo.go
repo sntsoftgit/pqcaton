@@ -146,3 +146,6 @@ func RenderHistPicture(w io.Writer, l Lang, svg, state string, unreadable bool) 
 func RenderHistTopo(w io.Writer, v HistTopoView) error {
 	return histTopoPage(v).Render(context.Background(), w)
 }
+
+// histSummaryAnchor — 노드별 요약 구역. 노드 고르기 양식이 이 자리로 돌아온다.
+const histSummaryAnchor = "hist-summary"

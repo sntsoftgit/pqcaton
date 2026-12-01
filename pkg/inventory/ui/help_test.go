@@ -102,3 +102,44 @@ func TestInventorySearchNarrowsOnlyTheTables(t *testing.T) {
 		}
 	}
 }
+
+// IC-U271 — **이력의 앱별 통신 화면도 설명을 접어 둔다.** 화면 제목과 상자 셋(출처 · 노드별 요약 · 그림)의 도움말은 처음에 닫혀
+// 있고 이름이 전달되며, 읽는 법 · 기록 수의 뜻 · 라이브러리 표의 뜻 · 그림의 범위는 도움말 안에만 있다. 접힌 것을 걷어 낸
+// 화면에 조회한 조직, 노드별 비교 결과, 등록된 엔드포인트의 수, 노드 · 기록 · 잇지 못한 상대의 수, 노드 고르기, DOT 내려받기가
+// 남아 있다. 전체 펼치기 단추가 hidden으로 그려진다. 노드 고르기 양식은 요약 구역의 자리로 돌아온다(고른 노드의 요약이 바로 보인다).
+func TestHistoryTopologyHelpIsFolded(t *testing.T) {
+	details := regexp.MustCompile(`(?s)<details[^>]*>.*?</details>`)
+	for _, c := range []struct {
+		lang                          ui.Lang
+		title, source, read, lib, org string
+	}{
+		{ui.KO, `aria-label="이력에서 앱별 통신 보기 도움말"`, `aria-label="출처 도움말"`, "시각으로는 판단하지 않습니다.", "그 연결이 이 라이브러리를 썼다는 근거가 아닙니다.", "조회한 조직(판정 조직)"},
+		{ui.EN, `aria-label="Help: App connections from the history"`, `aria-label="Help: Source"`, "never by the time.", "That is not evidence that the connection used them.", "Organization queried"},
+	} {
+		v := ui.NewHistTopoView(histTopology(), "demo-corp", nil, "", ui.Page{Title: "x", Lang: c.lang})
+		page := renderHist(t, v)
+		for _, want := range []string{c.title, c.source, `data-help-all hidden`, c.read, c.lib} {
+			if !strings.Contains(page, want) {
+				t.Errorf("%s: the page lacks %s", c.lang, want)
+			}
+		}
+		if strings.Contains(page, "data-help open") {
+			t.Errorf("%s: a help block is drawn open", c.lang)
+		}
+		if n := strings.Count(page, c.lib); n != 1 {
+			t.Errorf("%s: the note on the library table is written %d times, want once", c.lang, n)
+		}
+		closed := details.ReplaceAllString(page, "")
+		for _, gone := range []string{c.read, c.lib} {
+			if strings.Contains(closed, gone) {
+				t.Errorf("%s: an explanation is shown outside the help: %s", c.lang, gone)
+			}
+		}
+		for _, want := range []string{c.org, `data-hist-org`, `data-compare=`, `data-hist-endpoints="2"`, `data-hist-counts`, `id="hist-node"`, `data-hist-dot`, `data-hist-summary="pay-db"`,
+			`data-hist-box="summary" id="hist-summary"`, `action="/survey/history#hist-summary"`} {
+			if !strings.Contains(closed, want) {
+				t.Errorf("%s: with every help closed, the page lacks %s", c.lang, want)
+			}
+		}
+	}
+}

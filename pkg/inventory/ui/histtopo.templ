@@ -8,11 +8,15 @@ import (
 
 // histTopoPage — 이력에서 앱별 통신 보기. 출처 → 요약 표 → 그림 순서다. 요약 표와 DOT 내려받기는 `dot` 없이도 된다.
 templ histTopoPage(v HistTopoView) {
-	@nextShell(v.Page) {
+	@nextShell(v.Page.withHelpAll()) {
 		<div class="ui-next">
 			<p class="eyebrow">{ tNextSurveyEyebrow.In(v.Page.Lang) }</p>
-			<h2>{ tHistTopoTitle.In(v.Page.Lang) }</h2>
-			<p class="lede">{ tHistTopoLinkHint.In(v.Page.Lang) }</p>
+			<div class="helped">
+				<h2>{ tHistTopoTitle.In(v.Page.Lang) }</h2>
+				@help(v.Page.Lang, tHistTopoTitle.In(v.Page.Lang)) {
+					<p class="hint">{ tHistTopoLinkHint.In(v.Page.Lang) }</p>
+				}
+			</div>
 			<p><a class="quiet" href={ templ.SafeURL(ScreenSurvey) }>{ tHistBack.In(v.Page.Lang) }</a></p>
 			@histSource(v)
 			if v.Err == "" && len(v.T.Nodes) > 0 {
@@ -25,8 +29,17 @@ templ histTopoPage(v HistTopoView) {
 
 // histSource — 어느 조직의 이력을 읽었고, 노드마다 어느 스냅샷이며, 작업 폴더의 것과 같은가.
 templ histSource(v HistTopoView) {
-	<fieldset>
-		<legend>{ tHistSource.In(v.Page.Lang) }</legend>
+	<section class="box" data-hist-box="source">
+		<div class="helped">
+			<h3>{ tHistSource.In(v.Page.Lang) }</h3>
+			// 읽는 법과 상대를 노드로 적는 규칙은 접는다. 읽지 못했거나 비었을 때의 안내는 아래에 그대로 보인다.
+			@help(v.Page.Lang, tHistSource.In(v.Page.Lang)) {
+				<p class="hint">{ tHistSourceBody.In(v.Page.Lang) }</p>
+				if v.Err == "" && v.T.Endpoints > 0 {
+					<p class="hint">{ tHistEndpoints.F(v.Page.Lang, v.T.Endpoints) }</p>
+				}
+			}
+		</div>
 		<p>{ tHistSourceOrg.In(v.Page.Lang) }: <code data-hist-org>{ v.Org }</code></p>
 		if v.Err != "" {
 			<div class="warn-list" role="alert" data-hist-error>
@@ -39,7 +52,6 @@ templ histSource(v HistTopoView) {
 				<p class="hint">@templ.Raw(tHistEmptyNext.In(v.Page.Lang))</p>
 			</div>
 		} else {
-			<p class="hint">{ tHistSourceBody.In(v.Page.Lang) }</p>
 			<div class="table-wrap">
 				<table class="edges">
 					<tr>
@@ -96,19 +108,25 @@ templ histSource(v HistTopoView) {
 			if v.T.Endpoints == 0 {
 				<p class="hint" data-hist-endpoints="0">@templ.Raw(tHistNoEndpoints.In(v.Page.Lang))</p>
 			} else {
-				<p class="hint" data-hist-endpoints={ strconv.Itoa(v.T.Endpoints) }>{ tHistEndpoints.F(v.Page.Lang, v.T.Endpoints) }</p>
+				<p class="hint" data-hist-endpoints={ strconv.Itoa(v.T.Endpoints) }>{ tHistEndpointsShort.F(v.Page.Lang, v.T.Endpoints) }</p>
 			}
 		}
-	</fieldset>
+	</section>
 }
 
 // histSummary — 노드 · 앱 · 라이브러리 · 통신 상대의 표. 노드 고르기는 이 표에만 걸린다.
 templ histSummary(v HistTopoView) {
-	<fieldset>
-		<legend>{ tHistSummary.In(v.Page.Lang) }</legend>
+	<section class="box" data-hist-box="summary" id={ histSummaryAnchor }>
+		<div class="helped">
+			<h3>{ tHistSummary.In(v.Page.Lang) }</h3>
+			@help(v.Page.Lang, tHistSummary.In(v.Page.Lang)) {
+				<p class="hint">{ tHistRecordsNote.In(v.Page.Lang) }</p>
+				<p class="hint">{ tHistApps.In(v.Page.Lang) }: { tHistLibNote.In(v.Page.Lang) }</p>
+			}
+		</div>
 		<p data-hist-counts>{ tHistCounts.F(v.Page.Lang, len(v.T.Nodes), v.T.Summary.Edges, v.T.Addresses()) }</p>
-		<p class="hint">{ tHistRecordsNote.In(v.Page.Lang) }</p>
-		<form method="get" action={ templ.SafeURL(ScreenHistTopo) } class="actions">
+		// 노드를 고르면 화면이 맨 위에서 다시 열린다. 주소에 이 구역의 자리를 붙여 고른 노드의 요약이 바로 보이게 한다.
+		<form method="get" action={ templ.SafeURL(ScreenHistTopo + "#" + histSummaryAnchor) } class="actions">
 			<label for="hist-node">{ tHistPick.In(v.Page.Lang) }</label>
 			<select id="hist-node" name="node">
 				<option value="" selected?={ v.Node == "" }>{ tHistAll.In(v.Page.Lang) }</option>
@@ -119,13 +137,13 @@ templ histSummary(v HistTopoView) {
 			<button type="submit">{ tHistShow.In(v.Page.Lang) }</button>
 		</form>
 		for _, n := range v.Shown() {
-			<h3 data-hist-summary={ n.ID }>
+			<h4 class="hist-node" data-hist-summary={ n.ID }>
 				<code>{ n.ID }</code>
 				if n.Name != "" {
 					<span class="hint">{ n.Name }</span>
 				}
-			</h3>
-			<h4>{ tHistApps.In(v.Page.Lang) }</h4>
+			</h4>
+			<h5>{ tHistApps.In(v.Page.Lang) }</h5>
 			if len(n.Apps) == 0 {
 				<p class="hint">{ tHistNoApps.In(v.Page.Lang) }</p>
 			} else {
@@ -156,9 +174,8 @@ templ histSummary(v HistTopoView) {
 						}
 					</table>
 				</div>
-				<p class="hint">{ tHistLibNote.In(v.Page.Lang) }</p>
 			}
-			<h4>{ tHistRecords.In(v.Page.Lang) }</h4>
+			<h5>{ tHistRecords.In(v.Page.Lang) }</h5>
 			if len(n.Records) == 0 {
 				<p class="hint">{ tHistNoRecords.In(v.Page.Lang) }</p>
 			} else {
@@ -178,7 +195,7 @@ templ histSummary(v HistTopoView) {
 				</div>
 			}
 		}
-	</fieldset>
+	</section>
 }
 
 // histRecord — 저장된 연결 기록 한 줄. 관측에서 온 값(앱 키 · 주소 · 그룹)은 글자로만 적는다.
@@ -234,14 +251,18 @@ templ histRecord(lang Lang, r upstream.TopoRecord) {
 // histPicture — 상류가 그린 그림의 자리. 조직 전체이고 노드 고르기와 무관하다. **그림은 화면이 뜬 뒤에 따로 받는다**: 표와
 // DOT 내려받기가 `dot`을 기다리지 않게 한다. DOT 내려받기는 그림이 없어도 있다.
 templ histPicture(v HistTopoView) {
-	<fieldset>
-		<legend>{ tHistPicture.In(v.Page.Lang) }</legend>
-		<p class="hint">{ tHistPictureNote.In(v.Page.Lang) }</p>
+	<section class="box" data-hist-box="picture">
+		<div class="helped">
+			<h3>{ tHistPicture.In(v.Page.Lang) }</h3>
+			@help(v.Page.Lang, tHistPicture.In(v.Page.Lang)) {
+				<p class="hint">{ tHistPictureNote.In(v.Page.Lang) }</p>
+			}
+		</div>
 		<p><a class="quiet" href={ templ.SafeURL(HistTopoDotPath) } download="pqcota-topology.dot" data-hist-dot>{ tDotDownload.In(v.Page.Lang) }</a></p>
 		<div id="hist-picture" hx-get={ HistTopoPicturePath + "?" + LangParam + "=" + string(v.Page.Lang) } hx-trigger="load" hx-swap="innerHTML">
 			@picturePlace(v.Page.Lang, tHistPicturePending.In(v.Page.Lang))
 		</div>
-	</fieldset>
+	</section>
 }
 
 // histPictureBody — 그림 조각. 그림이 없으면 까닭만 적는다(DOT은 위의 내려받기로 받는다).

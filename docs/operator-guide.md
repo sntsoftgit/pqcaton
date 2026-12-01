@@ -657,7 +657,7 @@ The four step cards at the top of the screen are the procedure, in order: 01 Obs
 finalized, finalized, superseded, recovery required).
 
 **The screens keep their explanations folded (the four steps, target nodes and expected state, asset scope, inventory and
-judgment history, settings).** Each section's explanation is under the `?` next to
+judgment history, app connections from the history, settings).** Each section's explanation is under the `?` next to
 its title, and "Show this screen's help" at the top opens them all. The screen itself keeps the titles, the current state and
 the next action. Where something is blocked, one line says why and what to do, and the long procedure is under "How to fix".
 In 02, the meaning of the state words (CONFIRMED, UNDECLARED, UNOBSERVED) and how they are counted are under the `?` next to
