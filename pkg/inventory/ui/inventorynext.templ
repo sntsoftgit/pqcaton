@@ -20,6 +20,8 @@ templ inventoryNextPage(v InventoryView) {
 					</p>
 				}
 			</div>
+			// 지표와 주의 카드는 검색 조건과 무관하게 인벤토리 전체를 센다. 그 기준을 한 번 적는다.
+			<p class="hint" data-inventory-basis data-inventory-filtered?={ v.Filtered() }>{ tNextInvBasis.In(v.Page.Lang) }</p>
 			@inventoryNextMetrics(v)
 			<div class="section-label helped">
 				<h3>{ tNextInvAttention.In(v.Page.Lang) }</h3>
@@ -72,25 +74,25 @@ templ inventoryNextCards(v InventoryView) {
 	} else {
 		<div class="card-list">
 			if s.Unseen > 0 {
-				<article class="node-card">
+				<article class="node-card" data-attention-card="unseen" data-attention-count={ strconv.Itoa(s.Unseen) }>
 					<div>
 						<strong>{ tNextInvUnseenCard.In(v.Page.Lang) }</strong>
 						<span>{ tNextInvUnseenBody.F(v.Page.Lang, s.Unseen) }</span>
 					</div>
 					<div></div>
 					<span class="tag warn">{ tNextInvNeedCheck.In(v.Page.Lang) }</span>
-					<a class="quiet" href={ templ.SafeURL("#" + inventoryEditAnchor) }>{ tNextGoEdit.In(v.Page.Lang) }</a>
+					<a class="quiet" data-attention="unseen" href={ templ.SafeURL("#" + unseenAnchor) }>{ tNextGoEdit.In(v.Page.Lang) }</a>
 				</article>
 			}
 			if s.Stale > 0 {
-				<article class="node-card">
+				<article class="node-card" data-attention-card="stale" data-attention-count={ strconv.Itoa(s.Stale) }>
 					<div>
 						<strong>{ tNextInvStaleCard.In(v.Page.Lang) }</strong>
 						<span>{ tNextInvStaleBody.F(v.Page.Lang, s.Stale) }</span>
 					</div>
 					<div></div>
 					<span class="tag warn">{ tNextInvNeedCheck.In(v.Page.Lang) }</span>
-					<a class="quiet" href={ templ.SafeURL("#" + inventoryEditAnchor) }>{ tNextGoEdit.In(v.Page.Lang) }</a>
+					<a class="quiet" data-attention="stale" href={ templ.SafeURL("#" + staleAnchor) }>{ tNextGoEdit.In(v.Page.Lang) }</a>
 				</article>
 			}
 		</div>

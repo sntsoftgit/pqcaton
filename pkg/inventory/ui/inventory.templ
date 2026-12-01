@@ -168,7 +168,7 @@ templ historySection(v InventoryView) {
 
 // unseenSection — 정책이 뺀 것. **뺐다고 없어진 것이 아니다.**
 templ unseenSection(v InventoryView) {
-	<fieldset>
+	<fieldset id={ unseenAnchor }>
 		<legend>{ tUnseen.In(v.Page.Lang) }</legend>
 		@tipFor(v.Page.Lang, tUnseen.In(v.Page.Lang)) {
 			<p class="hint">
@@ -208,7 +208,7 @@ templ unseenSection(v InventoryView) {
 
 // staleSection — 근거가 바뀐 판정. **재관측이 판정을 뒤집을 수 있다.**
 templ staleSection(v InventoryView) {
-	<fieldset>
+	<fieldset id={ staleAnchor }>
 		<legend>{ tStale.In(v.Page.Lang) } <span class="n">— { strconv.Itoa(len(v.Stale)) }</span></legend>
 		@tipFor(v.Page.Lang, tStale.In(v.Page.Lang)) {
 			<p class="hint">

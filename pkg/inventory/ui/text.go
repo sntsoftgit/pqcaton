@@ -1246,6 +1246,8 @@ var (
 		KO: "이 화면은 단계가 아니라 언제든 근거를 확인하는 자리입니다.",
 		EN: "This screen is not a step; it is where you check the evidence at any time."}
 
+	// 위쪽의 지표와 주의 카드가 무엇을 센 것인지. 검색 조건은 아래의 자산 표와 엣지 표만 좁힌다.
+	tNextInvBasis        = T{KO: "인벤토리 전체 기준", EN: "Counted over the whole inventory"}
 	tNextInvMetricAssets = T{KO: "관리 중인 자산", EN: "assets under management"}
 	tNextInvMetricUnseen = T{KO: "제외분 재검토", EN: "exclusions to re-examine"}
 	tNextInvMetricStale  = T{KO: "근거가 바뀐 판정", EN: "judgments whose basis changed"}

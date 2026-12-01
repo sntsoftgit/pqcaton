@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/scope"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/ui"
 )
 
@@ -46,5 +47,58 @@ func TestBlockedCheckShowsOneLineAndFoldsTheProcedure(t *testing.T) {
 	}
 	if ansible := item(ui.RunAnsible); strings.Contains(ansible, "<details") || !strings.Contains(ansible, "Ansible을 설치하십시오") {
 		t.Errorf("a check whose advice is already one line is folded, or lost its advice:\n%s", ansible)
+	}
+}
+
+// IC-U270 — **검색 조건은 자산 표와 엣지 표만 좁히고, 위쪽의 지표와 「주의가 필요한 항목」은 인벤토리 전체를 센다.** 정책이 뺀
+// 자산 넷 가운데 셋이 재검토 대상일 때, 검색어 하나 · 상태까지 건 조건 · 결과가 0건인 조건 · 조건 없음의 네 경우 모두 지표의
+// 재검토 수와 주의 카드의 수가 같고 「인벤토리 전체 기준」이 한 번 적힌다. 표의 결과 수만 조건을 따른다. 주의 카드의 「고치러
+// 가기」는 그 구역(안 보고 있는 것)을 가리키고 그 구역은 조건과 무관하게 넷을 다 보인다.
+func TestInventorySearchNarrowsOnlyTheTables(t *testing.T) {
+	ex := []scope.Excluded{
+		{Node: "web", Runtime: "openssl", Asset: "libssl", StillObserved: true},
+		{Node: "web", Runtime: "openssl", Asset: "libcrypto", StillObserved: true},
+		{Node: "db", Runtime: "jca", Asset: "provider"},
+		{Node: "db", Runtime: "openssl", Asset: "libssl"},
+	}
+	var need []scope.ReviewItem
+	for _, e := range ex[:3] {
+		need = append(need, scope.ReviewItem{Excluded: e, Reason: "never_judged"})
+	}
+	for _, c := range []struct {
+		name   string
+		f      ui.Filter
+		assets int
+	}{
+		{"no filter", ui.Filter{}, 3},
+		{"words", ui.Filter{Q: "libssl"}, -1},
+		{"words and a state", ui.Filter{Q: "libssl", State: "CONFIRMED"}, -1},
+		{"nothing matches", ui.Filter{Q: "no-such-thing"}, 0},
+	} {
+		for _, l := range []ui.Lang{ui.KO, ui.EN} {
+			v := ui.NewInventoryView(surveyResult(false), c.f, ui.Page{Title: "t", Lang: l}).WithUnseen(ex, need)
+			if s := v.Summary(); s.Unseen != 3 || s.Assets != 3 || len(v.Unseen) != 4 {
+				t.Errorf("%s: the summary follows the search: %+v, %d rows of exclusions", c.name, s, len(v.Unseen))
+			}
+			if c.assets >= 0 && len(v.Assets) != c.assets {
+				t.Errorf("%s: the asset table has %d rows, want %d", c.name, len(v.Assets), c.assets)
+			}
+			var b strings.Builder
+			if err := ui.RenderInventory(&b, v); err != nil {
+				t.Fatal(err)
+			}
+			page := b.String()
+			for _, want := range []string{`data-attention-card="unseen" data-attention-count="3"`, `data-attention="unseen" href="#inventory-unseen"`, `<fieldset id="inventory-unseen">`} {
+				if !strings.Contains(page, want) {
+					t.Errorf("%s (%s): the page lacks %s", c.name, l, want)
+				}
+			}
+			if n := strings.Count(page, "data-inventory-basis"); n != 1 {
+				t.Errorf("%s (%s): the basis of the numbers is written %d times, want once", c.name, l, n)
+			}
+			if strings.Contains(page, "지금 걸리는 것이 없습니다") || strings.Contains(page, "Nothing is flagged right now") {
+				t.Errorf("%s (%s): the page says nothing is flagged although three exclusions need a look", c.name, l)
+			}
+		}
 	}
 }

@@ -116,6 +116,9 @@ func FilterFrom(q url.Values) Filter {
 }
 
 // WithUnseen — 정책이 뺀 자산을 얹는다. 다시 볼 것에는 사유가 붙는다.
+//
+// **검색 조건으로 거르지 않는다.** 검색은 자산 표와 엣지 표만 좁힌다. 위쪽의 지표와 「주의가 필요한 항목」은 이 목록을 세므로,
+// 여기서 거르면 검색어 하나로 「제외분 재검토」가 사라져 조직 전체에 주의할 것이 없는 것처럼 읽힌다.
 func (v InventoryView) WithUnseen(ex []scope.Excluded, need []scope.ReviewItem) InventoryView {
 	v.HasPolicy = true
 	why := map[string]string{}
@@ -123,9 +126,6 @@ func (v InventoryView) WithUnseen(ex []scope.Excluded, need []scope.ReviewItem) 
 		why[n.Subject()] = n.Reason
 	}
 	for _, e := range ex {
-		if !v.Filter.match("", e.Node, e.Runtime, e.Asset) {
-			continue
-		}
 		v.Unseen = append(v.Unseen, UnseenRow{
 			Subject: e.Subject(), Evidence: e.Evidence,
 			StillObserved: e.StillObserved, Reason: why[e.Subject()],
@@ -268,8 +268,15 @@ func (v InventoryView) Summary() InventorySummary {
 	return s
 }
 
-// inventoryEditAnchor — 요약에서 원본 표로 보내는 자리.
-const inventoryEditAnchor = "inventory-detail"
+// inventoryEditAnchor — 요약에서 원본 표로 보내는 자리. unseenAnchor · staleAnchor — 주의 카드가 가리키는 두 구역.
+const (
+	inventoryEditAnchor = "inventory-detail"
+	unseenAnchor        = "inventory-unseen"
+	staleAnchor         = "inventory-stale"
+)
+
+// Filtered — 검색 조건이 걸려 있는가.
+func (v InventoryView) Filtered() bool { return v.Filter.Q != "" || v.Filter.State != "" }
 
 // RenderInventory — 조회 화면(`/inventory`).
 func RenderInventory(w io.Writer, v InventoryView) error {
