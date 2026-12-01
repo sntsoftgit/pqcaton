@@ -15,6 +15,7 @@ templ nextShell(p Page) {
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
 			<title>{ p.Title } — pqcaton</title>
+			<link rel="icon" href={ StaticPath + "favicon.svg" } type="image/svg+xml"/>
 			<link rel="stylesheet" href={ StaticPath + "app.css" }/>
 			<script src={ StaticPath + "htmx.min.js" } defer></script>
 			<script src={ StaticPath + "app.js" } defer></script>
@@ -23,7 +24,7 @@ templ nextShell(p Page) {
 			// **처음 누르는 Tab이 여기 온다.** 위쪽 맥락 줄과 단계 카드를 건너뛰고 본문으로 간다.
 			<a class="skip" href="#main">{ tSkipToMain.In(p.Lang) }</a>
 			<header class="topbar">
-				<div class="brand">pqcaton <span>/ workbench</span></div>
+				<div class="brand"><img class="brand-mark" src={ StaticPath + "favicon.svg" } width="28" height="28" alt=""/>pqcaton <span>/ workbench</span></div>
 				<div class="context">
 					if p.Org != "" {
 						<span class="ctx-label">{ tSubOrg.In(p.Lang) }</span>

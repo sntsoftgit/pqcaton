@@ -41,3 +41,5 @@ github.com/a-h/templ                        MIT
 pkg/inventory/ui/static/htmx.min.js         0BSD
 pkg/inventory/ui/static/app.css             BUSL-1.1
 pkg/inventory/ui/static/app.js              BUSL-1.1
+# 브랜드 마크. tools/brandgen 이 만든다. pqcota 의 마크에서 가져온 도형이라 Apache-2.0 이다(NOTICE).
+pkg/inventory/ui/static/favicon.svg         Apache-2.0

@@ -31,3 +31,15 @@ license text is in LICENSES/Apache-2.0.txt.
 
 pqcaton itself is licensed under the Business Source License 1.1 — see LICENSE.
 Third-party dependency licenses are recorded in licenses.txt.
+
+The brand images in docs/images and pkg/inventory/ui/static/favicon.svg are made
+by tools/brandgen. Their shapes are derived from pqcota's mark (docs/images at
+commit d281aa60d779949ffcf239680b327019b7b3a9eb, v0.20.0) and were modified for
+pqcaton: a second, navy network was added behind the green one. The generator
+and the images remain under the Apache License, Version 2.0. The Apache License
+grants no right to use the pqcaton or pqcota names and marks as trademarks.
+
+The letters of the logo are outlines of Noto Sans Bold 2.004 (Copyright 2015
+Google LLC), used under the SIL Open Font License, Version 1.1. The outlines of
+the seven letters are kept in tools/brandgen/wordmark.glyphs, and the license
+text is in LICENSES/OFL-1.1.txt.
