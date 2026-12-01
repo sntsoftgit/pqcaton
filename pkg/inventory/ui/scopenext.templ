@@ -8,22 +8,29 @@ import "strconv"
 // 확정되는 것이 따로 있어서, 수를 나눠 적지 않으면 사람은 다 승인해 놓고 왜 확정이
 // 막히는지 모른다.
 templ scopeNextPage(v ScopeView) {
-	@nextShell(v.Page) {
+	@nextShell(v.Page.withHelpAll()) {
 		<div class="ui-next">
 			@scopeRulesUnsaved(v)
 			<p class="eyebrow">{ tNextScopeEyebrow.In(v.Page.Lang) }</p>
 			if v.Page.ObserveOpen() {
 				<p class="hint"><a href={ templ.SafeURL(ScreenObserve + "?" + LangParam + "=" + string(v.Page.Lang) + "#observe-scope") } data-scope-back>{ tScopeBackObserve.In(v.Page.Lang) }</a></p>
 			}
-			<h2>{ tNextScopeHead.In(v.Page.Lang) }</h2>
-			<p class="lede">{ tNextScopeLede.In(v.Page.Lang) }</p>
+			<div class="helped">
+				<h2>{ tNextScopeHead.In(v.Page.Lang) }</h2>
+				@help(v.Page.Lang, v.Page.Title) {
+					<p class="hint">{ tNextScopeLede.In(v.Page.Lang) }</p>
+				}
+			</div>
 			@scopeActivationNext(v)
 			@scopeNextTodo(v)
 			@scopeNextMetrics(v)
 			if len(v.Editing) > 0 {
-				<div class="section-label">
+				// 계층의 차례는 카드의 번호로 보인다. 「아래 계층일수록 우선합니다」는 그 차례의 뜻이라 도움말에 둔다.
+				<div class="section-label helped">
 					<h3>{ tNextLayerSection.In(v.Page.Lang) }</h3>
-					<span>{ tNextLayerNote.In(v.Page.Lang) }</span>
+					@help(v.Page.Lang, tNextLayerSection.In(v.Page.Lang)) {
+						<p class="hint">{ tNextLayerNote.In(v.Page.Lang) }</p>
+					}
 				</div>
 				<div class="card-list">
 					for _, e := range v.Editing {
@@ -31,8 +38,15 @@ templ scopeNextPage(v ScopeView) {
 					}
 				</div>
 			}
-			<h3 id={ scopeEditAnchor }>{ tNextScopeEditHead.In(v.Page.Lang) }</h3>
-			<p class="lede">{ tNextScopeEditLede.In(v.Page.Lang) }</p>
+			<div class="helped">
+				<h3 id={ scopeEditAnchor }>{ tNextScopeEditHead.In(v.Page.Lang) }</h3>
+				@help(v.Page.Lang, tNextScopeEditHead.In(v.Page.Lang)) {
+					<p class="hint">{ tNextScopeEditLede.In(v.Page.Lang) }</p>
+					<p class="hint">
+						@templ.Raw(tScopeIntro.In(v.Page.Lang) + " " + tScopeDelta.In(v.Page.Lang) + " " + tScopeConclusionHint.In(v.Page.Lang))
+					</p>
+				}
+			</div>
 			@scopeForm(v)
 		</div>
 	}

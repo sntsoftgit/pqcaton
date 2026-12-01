@@ -11,7 +11,7 @@ import "strconv"
 // **폼은 아래에 그대로 둔다**(declForm). 요약은 무엇을 할지 가리키기만 하고, 고치는 일은
 // 지금 쓰던 그 칸에서 한다. 새 편집기를 따로 만들면 저장 경로가 두 벌이 된다.
 templ declNextPage(v DeclView) {
-	@nextShell(v.Page) {
+	@nextShell(v.Page.withHelpAll()) {
 		// **새 스타일을 이 안에만 건다.** `.primary` 같은 이름이 지금 화면에도 있어서,
 		// 스코프 없이 넣으면 옛 화면의 저장 버튼까지 함께 바뀐다. 옛 것을 그대로 두기로
 		// 했으므로 울타리를 친다.
@@ -21,22 +21,32 @@ templ declNextPage(v DeclView) {
 			if v.Page.ObserveOpen() {
 				<p class="hint"><a href={ templ.SafeURL(ScreenObserve + "?" + LangParam + "=" + string(v.Page.Lang) + "#observe-decl") } data-decl-back>{ tScopeBackObserve.In(v.Page.Lang) }</a></p>
 			}
-			<h2>{ tNextDeclHead.In(v.Page.Lang) }</h2>
-			<p class="lede">{ tNextDeclLede.In(v.Page.Lang) }</p>
+			<div class="helped">
+				<h2>{ tNextDeclHead.In(v.Page.Lang) }</h2>
+				@help(v.Page.Lang, v.Page.Title) {
+					<p class="hint">{ tNextDeclLede.In(v.Page.Lang) }</p>
+				}
+			</div>
 			@declNextTodo(v)
 			@declProblemList(v)
 			@declNextMetrics(v)
-			<div class="section-label">
+			<div class="section-label helped">
 				<h3>{ tNextLinkSection.In(v.Page.Lang) }</h3>
-				<span>{ tNextLinkNote.In(v.Page.Lang) }</span>
+				@help(v.Page.Lang, tNextLinkSection.In(v.Page.Lang)) {
+					<p class="hint">{ tNextLinkNote.In(v.Page.Lang) }</p>
+				}
 			</div>
 			<div class="card-list">
 				for i, n := range v.Nodes {
 					@declNodeCard(v, i, n)
 				}
 			</div>
-			<h3 id={ declEditAnchor }>{ tNextEditHead.In(v.Page.Lang) }</h3>
-			<p class="lede">{ tNextEditLede.In(v.Page.Lang) }</p>
+			<div class="helped">
+				<h3 id={ declEditAnchor }>{ tNextEditHead.In(v.Page.Lang) }</h3>
+				@help(v.Page.Lang, tNextEditHead.In(v.Page.Lang)) {
+					<p class="hint">{ tNextEditLede.In(v.Page.Lang) }</p>
+				}
+			</div>
 			@declForm(v)
 		</div>
 	}

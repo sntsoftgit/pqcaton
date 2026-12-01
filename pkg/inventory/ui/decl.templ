@@ -10,7 +10,11 @@ templ declForm(v DeclView) {
 		@csrfField(v.Page)
 		<fieldset>
 			<legend>{ tDeclOrg.In(v.Page.Lang) }</legend>
-			@tip(v.Page.Lang, tDeclOrgHint.In(v.Page.Lang))
+			@tipFor(v.Page.Lang, tDeclOrg.In(v.Page.Lang)) {
+				<p class="hint">
+					@templ.Raw(tDeclOrgHint.In(v.Page.Lang))
+				</p>
+			}
 			<input type="text" name="org" value={ v.Org } placeholder="local" aria-label={ tDeclOrg.In(v.Page.Lang) }/>
 		</fieldset>
 		<fieldset>
@@ -22,7 +26,11 @@ templ declForm(v DeclView) {
 					}
 				</datalist>
 			}
-			@tip(v.Page.Lang, tDeclScopeHint.In(v.Page.Lang)+" "+tDeclNodesHint.In(v.Page.Lang)+" "+tDeclAssetsHint.In(v.Page.Lang))
+			@tipFor(v.Page.Lang, tDeclScope.In(v.Page.Lang)) {
+				<p class="hint">
+					@templ.Raw(tDeclScopeHint.In(v.Page.Lang) + " " + tDeclNodesHint.In(v.Page.Lang) + " " + tDeclAssetsHint.In(v.Page.Lang))
+				</p>
+			}
 			<div id={ rowsID(KindNode) }>
 				for i, n := range v.Nodes {
 					@nodeBlock(v.Page.Lang, i, n, v.fieldErrs())
@@ -32,7 +40,11 @@ templ declForm(v DeclView) {
 		</fieldset>
 		<fieldset>
 			<legend>{ tDeclEdges.In(v.Page.Lang) }</legend>
-			@tip(v.Page.Lang, tDeclEdgesHint.In(v.Page.Lang))
+			@tipFor(v.Page.Lang, tDeclEdges.In(v.Page.Lang)) {
+				<p class="hint">
+					@templ.Raw(tDeclEdgesHint.In(v.Page.Lang))
+				</p>
+			}
 			<div class="table-wrap">
 				<table class="editable" role="table">
 					<thead role="rowgroup">
@@ -58,7 +70,11 @@ templ declForm(v DeclView) {
 			@reloadButton(v.Page.Lang, v.Page.Self)
 			@saveTarget(v.Page.Lang, v.Page.Subtitle)
 			@unsavedNote(v.Page.Lang)
-			@tip(v.Page.Lang, tDeclSaveHint.In(v.Page.Lang))
+			@tipFor(v.Page.Lang, tDeclSave.In(v.Page.Lang)) {
+				<p class="hint">
+					@templ.Raw(tDeclSaveHint.In(v.Page.Lang))
+				</p>
+			}
 		</div>
 	</form>
 }

@@ -420,7 +420,7 @@ func TestDeclKeepsExplanationsFolded(t *testing.T) {
 	s, _ := withDecl(t)
 	// 화면은 두 말을 쓴다 — 여기서는 한국어로 잰다.
 	body := get(t, s, "/decl?lang=ko").Body.String()
-	if strings.Count(body, "<details class=\"tip\">") == 0 {
+	if strings.Count(body, "<details class=\"tip\"") == 0 {
 		t.Errorf("설명을 접어 둘 자리가 없다:\n%s", body)
 	}
 	// 표 앞에 펼쳐진 설명 문단이 없어야 한다 — 접힌 것 안에만 있다.

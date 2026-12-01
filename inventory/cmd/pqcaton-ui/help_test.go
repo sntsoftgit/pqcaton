@@ -165,3 +165,43 @@ func TestApproveHelpIsFoldedAndNamed(t *testing.T) {
 		}
 	}
 }
+
+// IC-U266 — **01에서 여는 두 화면(대상 노드와 기대 상태 · 자산 스코프)도 설명을 접어 둔다.** 화면 제목과 고치는 자리의 도움말은
+// 처음에 닫혀 있고 이름이 전달되며, 양식 안의 「도움말」도 무엇의 도움말인지 전한다. 화면을 설명하는 문장은 도움말 안에만 있다.
+// 접힌 것을 걷어 낸 화면에 지표, 적는 칸, 저장 단추가 남아 있고, 상단의 전체 펼치기 단추가 hidden으로 그려진다.
+func TestDeclAndScopeHelpIsFolded(t *testing.T) {
+	s := everyScreen(t)
+	for _, c := range []struct {
+		screen, title, edit, lede string
+		stay                      []string
+	}{
+		{ui.ScreenDecl, `aria-label="대상 노드와 기대 상태 도움말"`, `aria-label="선언 고치기 도움말"`, "대조 전에 이름을 맞추면",
+			[]string{`class="metrics"`, `action="/decl/save"`, `name="org"`}},
+		{ui.ScreenScope, `aria-label="암호 자산 스코프 도움말"`, `aria-label="규칙과 판정 도움말"`, "규칙 원본은 계층별 CSV에 남고",
+			[]string{`class="metrics"`, `name="reviewer"`, `name="signature"`}},
+	} {
+		body := get(t, s, c.screen+"?lang=ko").Body.String()
+		for _, want := range []string{c.title, c.edit, `data-help-all hidden`, c.lede} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s lacks %s", c.screen, want)
+			}
+		}
+		for _, tag := range helpOpenTag.FindAllString(body, -1) {
+			if strings.Contains(tag, " open") {
+				t.Errorf("%s: a help block is drawn open: %s", c.screen, tag)
+			}
+		}
+		if strings.Contains(body, `<details class="tip" data-help><summary>`) && c.screen == ui.ScreenDecl {
+			t.Errorf("%s: a help inside the form does not say what it is the help of", c.screen)
+		}
+		closed := detailsBlocks.ReplaceAllString(body, "")
+		if strings.Contains(closed, c.lede) {
+			t.Errorf("%s: the explanation is shown outside the help", c.screen)
+		}
+		for _, want := range c.stay {
+			if !strings.Contains(closed, want) {
+				t.Errorf("%s: with every help closed, the page lacks %s", c.screen, want)
+			}
+		}
+	}
+}

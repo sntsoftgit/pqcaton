@@ -9,7 +9,6 @@ import (
 // scopeForm — 스코프를 승인하는 폼. **껍데기와 갈라 둔다** — 요약을 얹은 새 화면이
 // 같은 폼을 그대로 쓴다. 확정 경로가 두 벌이 되면 한쪽이 어긋나는 날이 온다.
 templ scopeForm(v ScopeView) {
-	@tip(v.Page.Lang, tScopeIntro.In(v.Page.Lang)+" "+tScopeDelta.In(v.Page.Lang)+" "+tScopeConclusionHint.In(v.Page.Lang))
 	<form method="post" action="/scope/finalize/confirm" data-guard={ guardState(v.Refused) }>
 		@csrfField(v.Page)
 		// 확정된 스코프 검토는 읽기 전용이다. 규칙도 새 스코프 검토를 시작한 뒤에 고친다.
@@ -23,7 +22,11 @@ templ scopeForm(v ScopeView) {
 			}
 			<div class="actions">
 				<button formaction="/scope/rules" class="primary" id="rules-save">{ tSaveRules.In(v.Page.Lang) }</button>
-				@tip(v.Page.Lang, tSaveRulesHint.In(v.Page.Lang))
+				@tipFor(v.Page.Lang, tSaveRules.In(v.Page.Lang)) {
+					<p class="hint">
+						@templ.Raw(tSaveRulesHint.In(v.Page.Lang))
+					</p>
+				}
 			</div>
 			<h2>{ tScopeEditResult.In(v.Page.Lang) }</h2>
 		}
@@ -72,7 +75,11 @@ templ scopeForm(v ScopeView) {
 		}
 		<fieldset>
 			<legend>{ tApproval.In(v.Page.Lang) }</legend>
-			@tip(v.Page.Lang, tScopeApprovalHint.In(v.Page.Lang))
+			@tipFor(v.Page.Lang, tApproval.In(v.Page.Lang)) {
+				<p class="hint">
+					@templ.Raw(tScopeApprovalHint.In(v.Page.Lang))
+				</p>
+			}
 			<label>
 				{ tReviewer.In(v.Page.Lang) }
 				<input type="text" name="reviewer" value={ v.Session.Reviewer }/>
@@ -87,7 +94,11 @@ templ scopeForm(v ScopeView) {
 				{ tPolicyOnFinalize.In(v.Page.Lang) }
 				<span class="n">— { tPolicyRulesAll.F(v.Page.Lang, len(v.Session.Merged)) }</span>
 			</legend>
-			@tip(v.Page.Lang, tPolicyWholeHint.In(v.Page.Lang))
+			@tipFor(v.Page.Lang, tPolicyOnFinalize.In(v.Page.Lang)) {
+				<p class="hint">
+					@templ.Raw(tPolicyWholeHint.In(v.Page.Lang))
+				</p>
+			}
 			<div class="table-wrap">
 				<table>
 					<tr>
@@ -114,7 +125,11 @@ templ scopeForm(v ScopeView) {
 				<button formaction="/scope/finalize/confirm" class="primary">{ tFinalizePolicy.In(v.Page.Lang) }</button>
 				@saveTarget(v.Page.Lang, v.Page.Subtitle)
 				@unsavedNote(v.Page.Lang)
-				@tip(v.Page.Lang, tScopeGateHint.In(v.Page.Lang))
+				@tipFor(v.Page.Lang, tFinalizePolicy.In(v.Page.Lang)) {
+					<p class="hint">
+						@templ.Raw(tScopeGateHint.In(v.Page.Lang))
+					</p>
+				}
 			</div>
 		}
 	</form>
