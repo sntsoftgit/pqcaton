@@ -81,6 +81,9 @@ test ! -e "$OUT/index.html" || { echo "site: the generated site made a root inde
 cp "$REPO/docs/index.html" "$OUT/index.html"
 test ! -e "$OUT/ui-next.html" || { echo "site: the generated site made ui-next.html"; exit 1; }
 cp "$REPO/docs/ui-next.html" "$OUT/ui-next.html"
+# 손으로 쓴 쪽이 쓰는 그림(파비콘). README의 그림은 assets/ 아래로 따로 복사된다.
+test ! -e "$OUT/images" || { echo "site: the generated site made images/ itself"; exit 1; }
+cp -R "$REPO/docs/images" "$OUT/images"
 # 손으로 쓴 쪽의 이 리포 main 링크는 지금 판으로 고정한다(원본은 그대로 둔다). 사이트는 한 판의 사본이다.
 sed -i -E "s#https://github\.com/sntsoftgit/pqcaton/(blob|tree)/main/#https://github.com/sntsoftgit/pqcaton/\1/$REF/#g" "$OUT/index.html" "$OUT/ui-next.html"
 N=0
