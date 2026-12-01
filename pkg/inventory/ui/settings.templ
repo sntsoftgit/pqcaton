@@ -4,10 +4,15 @@ import "strings"
 
 // settingsPage — 설정. 묶음마다 표 하나이고, 줄마다 지금 값 · 상태 · 바꾸는 법 · 다시 띄워야 하는지를 적는다.
 templ settingsPage(v SettingsView) {
-	@nextShell(v.Page) {
+	@nextShell(v.Page.withHelpAll()) {
 		<div class="ui-next">
-			<h2>{ tTitleSettings.In(v.Page.Lang) }</h2>
-			<p class="lede">{ tSetLede.In(v.Page.Lang) }</p>
+			// 값 · 상태 · 바꾸는 법은 표의 줄마다 있다. 화면 설명은 제목 옆의 ?에 접는다.
+			<div class="helped">
+				<h2>{ tTitleSettings.In(v.Page.Lang) }</h2>
+				@help(v.Page.Lang, tTitleSettings.In(v.Page.Lang)) {
+					<p class="hint">{ tSetLede.In(v.Page.Lang) }</p>
+				}
+			</div>
 			for _, g := range v.Groups {
 				<fieldset id={ "settings-" + g.ID }>
 					<legend>{ g.Title }</legend>

@@ -21,7 +21,7 @@ var (
 // details라 스크립트 없이 열리고, 처음에는 모두 닫혀 있으며, 화면 낭독기에 「접속 준비와 관측 도움말」처럼 구역 이름까지 전한다
 // (앞 번호는 뺀다). 구역 설명은 도움말 안에만 있다. 도움말을 모두 걷어 낸 화면에 대상 노드 수, 관측할 노드 수, 접근 정보 양식과
 // 저장 단추, 「대상 노드와 기대 상태 고치기」가 남아 있다. 상단의 「이 화면 도움말 펼치기」는 hidden으로 그려진다
-// (스크립트가 돌 때만 보인다). 절차의 화면이 아닌 인벤토리 · 판정 이력에는 그 단추가 없다.
+// (스크립트가 돌 때만 보인다). 아직 적용하지 않은 이력의 앱별 통신 화면에는 그 단추가 없다.
 func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
 	s, _ := fullServer(t)
 	for _, c := range []struct{ lang, access, hosts, lede, toggle, edit string }{
@@ -57,8 +57,8 @@ func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
 			}
 		}
 	}
-	if body := get(t, everyScreen(t), ui.ScreenInventory+"?lang=ko").Body.String(); strings.Contains(body, "data-help-all") {
-		t.Error("the inventory screen has the button that opens every help; the folding is applied to the four steps only")
+	if body := get(t, everyScreen(t), ui.ScreenHistTopo+"?lang=ko").Body.String(); strings.Contains(body, "data-help-all") {
+		t.Error("the history topology screen has the button that opens every help; the folding is not applied there")
 	}
 }
 
@@ -193,6 +193,43 @@ func TestDeclAndScopeHelpIsFolded(t *testing.T) {
 		}
 		if strings.Contains(body, `<details class="tip" data-help><summary>`) && c.screen == ui.ScreenDecl {
 			t.Errorf("%s: a help inside the form does not say what it is the help of", c.screen)
+		}
+		closed := detailsBlocks.ReplaceAllString(body, "")
+		if strings.Contains(closed, c.lede) {
+			t.Errorf("%s: the explanation is shown outside the help", c.screen)
+		}
+		for _, want := range c.stay {
+			if !strings.Contains(closed, want) {
+				t.Errorf("%s: with every help closed, the page lacks %s", c.screen, want)
+			}
+		}
+	}
+}
+
+// IC-U267 — **인벤토리 · 판정 이력과 설정 화면도 설명을 접어 둔다.** 화면 제목의 도움말은 처음에 닫혀 있고 이름이 전달되며,
+// 화면을 설명하는 문장은 도움말 안에만 있다. 접힌 것을 걷어 낸 인벤토리에 지표와 검색 양식이, 설정에 값 · 상태 · 바꾸는 법의
+// 표가 남아 있다. 두 화면의 상단에 전체 펼치기 단추가 hidden으로 그려진다.
+func TestInventoryAndSettingsHelpIsFolded(t *testing.T) {
+	s := everyScreen(t)
+	for _, c := range []struct {
+		screen, title, lede string
+		stay                []string
+	}{
+		{ui.ScreenInventory, `aria-label="인벤토리·판정 이력 도움말"`, "이 화면은 단계가 아니라 언제든 근거를 확인하는 자리입니다.",
+			[]string{`class="metrics"`, `action="` + ui.ScreenInventory + `"`}},
+		{ui.ScreenSettings, `aria-label="설정 도움말"`, "화면을 띄울 때 정해진 값과 그 상태입니다.",
+			[]string{`class="settings"`, `data-setting=`}},
+	} {
+		body := get(t, s, c.screen+"?lang=ko").Body.String()
+		for _, want := range []string{c.title, `data-help-all hidden`, c.lede} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s lacks %s", c.screen, want)
+			}
+		}
+		for _, tag := range helpOpenTag.FindAllString(body, -1) {
+			if strings.Contains(tag, " open") {
+				t.Errorf("%s: a help block is drawn open: %s", c.screen, tag)
+			}
 		}
 		closed := detailsBlocks.ReplaceAllString(body, "")
 		if strings.Contains(closed, c.lede) {

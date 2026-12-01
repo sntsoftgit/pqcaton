@@ -8,19 +8,32 @@ import "strconv"
 // 언제 들어와도 눈에 걸려야 하는 둘을 카드로 세운다: 뺐는데 지금도 관측되는 자산과,
 // 근거가 바뀐 판정. 둘 다 **가만히 두면 아무도 다시 보지 않는** 자리다.
 templ inventoryNextPage(v InventoryView) {
-	@nextShell(v.Page) {
+	@nextShell(v.Page.withHelpAll()) {
 		<div class="ui-next">
 			<p class="eyebrow">{ tNextInvEyebrow.In(v.Page.Lang) }</p>
-			<h2>{ tNextInvHead.In(v.Page.Lang) }</h2>
-			<p class="lede">{ tNextInvLede.In(v.Page.Lang) }</p>
+			<div class="helped">
+				<h2>{ tNextInvHead.In(v.Page.Lang) }</h2>
+				@help(v.Page.Lang, v.Page.Title) {
+					<p class="hint">{ tNextInvLede.In(v.Page.Lang) }</p>
+					<p class="hint">
+						@templ.Raw(tInventoryIntro.In(v.Page.Lang) + " " + tInventoryBounds.In(v.Page.Lang))
+					</p>
+				}
+			</div>
 			@inventoryNextMetrics(v)
-			<div class="section-label">
+			<div class="section-label helped">
 				<h3>{ tNextInvAttention.In(v.Page.Lang) }</h3>
-				<span>{ tNextInvAttentionNote.In(v.Page.Lang) }</span>
+				@help(v.Page.Lang, tNextInvAttention.In(v.Page.Lang)) {
+					<p class="hint">{ tNextInvAttentionNote.In(v.Page.Lang) }</p>
+				}
 			</div>
 			@inventoryNextCards(v)
-			<h3 id={ inventoryEditAnchor }>{ tNextInvDetail.In(v.Page.Lang) }</h3>
-			<p class="lede">{ tNextInvDetailLede.In(v.Page.Lang) }</p>
+			<div class="helped">
+				<h3 id={ inventoryEditAnchor }>{ tNextInvDetail.In(v.Page.Lang) }</h3>
+				@help(v.Page.Lang, tNextInvDetail.In(v.Page.Lang)) {
+					<p class="hint">{ tNextInvDetailLede.In(v.Page.Lang) }</p>
+				}
+			</div>
 			@inventoryBody(v)
 		</div>
 	}

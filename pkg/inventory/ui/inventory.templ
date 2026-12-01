@@ -8,7 +8,6 @@ import (
 // inventoryBody — 조회하는 자리. **껍데기와 갈라 둔다** — 요약을 얹은 새 화면이 같은
 // 표와 검색을 그대로 쓴다. 좁히는 조건이 주소에 실리므로 두 판이 같은 것을 읽어야 한다.
 templ inventoryBody(v InventoryView) {
-	@tip(v.Page.Lang, tInventoryIntro.In(v.Page.Lang)+" "+tInventoryBounds.In(v.Page.Lang))
 	<fieldset>
 		<legend>{ tSearch.In(v.Page.Lang) }</legend>
 		<form method="get" action={ templ.SafeURL(v.self()) }>
@@ -138,7 +137,11 @@ templ inventoryBody(v InventoryView) {
 templ historySection(v InventoryView) {
 	<fieldset>
 		<legend>{ tHistory.In(v.Page.Lang) } <span class="n">— { v.Subject }</span></legend>
-		@tip(v.Page.Lang, tHistoryHint.In(v.Page.Lang))
+		@tipFor(v.Page.Lang, tHistory.In(v.Page.Lang)) {
+			<p class="hint">
+				@templ.Raw(tHistoryHint.In(v.Page.Lang))
+			</p>
+		}
 		if len(v.History) == 0 {
 			<p>{ tHistoryNone.In(v.Page.Lang) }</p>
 		} else {
@@ -175,7 +178,11 @@ templ historySection(v InventoryView) {
 templ unseenSection(v InventoryView) {
 	<fieldset>
 		<legend>{ tUnseen.In(v.Page.Lang) }</legend>
-		@tip(v.Page.Lang, tUnseenNote.In(v.Page.Lang)+" "+tUnseenHint.In(v.Page.Lang))
+		@tipFor(v.Page.Lang, tUnseen.In(v.Page.Lang)) {
+			<p class="hint">
+				@templ.Raw(tUnseenNote.In(v.Page.Lang) + " " + tUnseenHint.In(v.Page.Lang))
+			</p>
+		}
 		if !v.HasPolicy {
 			<p class="hint">@templ.Raw(tNoPolicy.In(v.Page.Lang))</p>
 		} else if len(v.Unseen) == 0 {
@@ -211,7 +218,11 @@ templ unseenSection(v InventoryView) {
 templ staleSection(v InventoryView) {
 	<fieldset>
 		<legend>{ tStale.In(v.Page.Lang) } <span class="n">— { strconv.Itoa(len(v.Stale)) }</span></legend>
-		@tip(v.Page.Lang, tStaleHint.In(v.Page.Lang))
+		@tipFor(v.Page.Lang, tStale.In(v.Page.Lang)) {
+			<p class="hint">
+				@templ.Raw(tStaleHint.In(v.Page.Lang))
+			</p>
+		}
 		if !v.HasLedger {
 			<p class="hint">@templ.Raw(tNoLedger.In(v.Page.Lang))</p>
 		} else if len(v.Stale) == 0 {
