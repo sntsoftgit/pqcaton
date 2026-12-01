@@ -13,7 +13,6 @@ templ reviewForm(v ReviewView) {
 		@csrfField(v.Page)
 		// 확정된 세션은 읽기 전용이다. 칸을 모두 잠그고 저장 · 확정 단추를 두지 않는다(새 회차는 위의 단추로).
 		<fieldset class="locked" disabled?={ v.Locked() }>
-		@tip(v.Page.Lang, tReviewQueueHint.In(v.Page.Lang))
 		for _, g := range v.Policies {
 			<fieldset>
 				<legend>
@@ -85,7 +84,11 @@ templ reviewForm(v ReviewView) {
 		if len(v.Autopass) > 0 {
 			<fieldset>
 				<legend>{ tAutopassLegend.In(v.Page.Lang) }</legend>
-				@tip(v.Page.Lang, tAutopassHint.In(v.Page.Lang))
+				@tipFor(v.Page.Lang, tAutopassLegend.In(v.Page.Lang)) {
+					<p class="hint">
+						@templ.Raw(tAutopassHint.In(v.Page.Lang))
+					</p>
+				}
 				<div class="table-wrap">
 					<table class="editable judge" role="table">
 						<thead role="rowgroup">
@@ -124,7 +127,11 @@ templ reviewForm(v ReviewView) {
 		}
 		<fieldset>
 			<legend>{ tApproval.In(v.Page.Lang) }</legend>
-			@tip(v.Page.Lang, tReviewApprovalHint.In(v.Page.Lang))
+			@tipFor(v.Page.Lang, tApproval.In(v.Page.Lang)) {
+				<p class="hint">
+					@templ.Raw(tReviewApprovalHint.In(v.Page.Lang))
+				</p>
+			}
 			<label>
 				{ tReviewer.In(v.Page.Lang) }
 				<input type="text" name="reviewer" value={ v.Reviewer }/>
@@ -141,7 +148,11 @@ templ reviewForm(v ReviewView) {
 				<button formaction="/finalize/confirm" class="primary">{ tFinalizePlan.In(v.Page.Lang) }</button>
 				@saveTarget(v.Page.Lang, v.Page.Subtitle)
 				@unsavedNote(v.Page.Lang)
-				@tip(v.Page.Lang, tReviewGateHint.In(v.Page.Lang))
+				@tipFor(v.Page.Lang, tFinalizePlan.In(v.Page.Lang)) {
+					<p class="hint">
+						@templ.Raw(tReviewGateHint.In(v.Page.Lang))
+					</p>
+				}
 			</div>
 		}
 	</form>

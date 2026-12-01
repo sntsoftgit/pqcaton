@@ -1136,11 +1136,8 @@ var (
 var (
 	tNextSurveyEyebrow = T{KO: "02 · 대조", EN: "02 · Reconciliation"}
 	tNextSurveyHead    = T{
-		KO: "대조 결과에는 사람이 확인할 항목이 %d개 있습니다",
-		EN: "%d items need a person to look at the reconciliation"}
-	tNextSurveyHeadDone = T{
-		KO: "사람이 확인할 항목이 없습니다",
-		EN: "Nothing in the reconciliation needs a person"}
+		KO: "선언과 관측을 대조한 결과입니다",
+		EN: "The declaration reconciled with the observation"}
 	tNextSurveyLede = T{
 		KO: "관측이 부족한지, 선언이 빠진 것인지 먼저 가른 뒤 판정으로 보냅니다.",
 		EN: "Sort out whether the observation fell short or the declaration is missing, " +
@@ -1151,8 +1148,8 @@ var (
 		KO: "다시 관측해 봐야 하는 자산이 %d개입니다. UNOBSERVED를 없는 것으로 확정하지 마십시오.",
 		EN: "%d assets need to be observed again. Do not finalize UNOBSERVED as absent."}
 	tNextSurveyJudge = T{
-		KO: "판정할 항목이 %d개입니다",
-		EN: "%d items are waiting for a judgment"}
+		KO: "필수 판정 대상 %d건",
+		EN: "%d items for required judgment"}
 	tNextSurveyJudgeBody = T{
 		KO: "관측과 선언이 어긋난 자리입니다. 판정 큐에서 결론을 남깁니다.",
 		EN: "These are where observation and declaration diverge. Record a conclusion in the review queue."}
@@ -1164,7 +1161,7 @@ var (
 	tNextSurveyExcluded = T{
 		KO: "선언과 어긋난 자산 가운데 %d개는 암호 자산 스코프 정책이 관리 대상에서 뺀 것이어서 판정 큐에 오르지 않고, 위 숫자에도 세지 않았습니다. 아래 표에 「정책 제외」로 적혀 있습니다.",
 		EN: "Assets that diverge from the declaration but that the crypto asset scope policy excludes: %d. Such assets do not go to the review queue and are not counted above; the table below marks them as excluded by policy."}
-	tNextSurveyNoneToJudge = T{KO: "판정할 항목이 없습니다", EN: "Nothing is waiting for a judgment"}
+	tNextSurveyNoneToJudge = T{KO: "필수 판정 대상이 없습니다", EN: "Nothing needs a required judgment"}
 	tSurveyExcluded        = T{KO: "정책 제외", EN: "excluded by policy"}
 
 	tNextSurveyDetail = T{KO: "자산과 엣지 원본", EN: "The assets and edges themselves"}
@@ -1173,8 +1170,8 @@ var (
 		KO: "<b>CONFIRMED</b>는 선언했고 관측된 것, <b>UNDECLARED</b>는 관측됐지만 선언에 없는 것, <b>UNOBSERVED</b>는 선언했지만 관측되지 않은 것입니다. UNOBSERVED는 「없다」가 아니라 「보지 못했다」일 수 있습니다.",
 		EN: "<b>CONFIRMED</b> is declared and observed, <b>UNDECLARED</b> is observed but not declared, and <b>UNOBSERVED</b> is declared but not observed. UNOBSERVED may mean \"not seen\" rather than \"not there\"."}
 	tSurveyCountHelp = T{
-		KO: "위의 세 수는 암호 자산을 센 것입니다. 「사람이 확인할 항목」은 선언과 어긋난 자산(UNDECLARED · UNOBSERVED) 가운데 암호 자산 스코프 정책이 빼지 않은 것이고, 03 판정의 필수 판정에 오르는 항목과 같습니다. 통신 엣지의 상태는 아래 「통신 엣지」 표에 있습니다.",
-		EN: "The three numbers above count crypto assets. The items that need a person are the assets that diverge from the declaration (UNDECLARED, UNOBSERVED) and are not excluded by the crypto asset scope policy; they are the same items as the mandatory judgments of 03. The states of communication edges are in the table below."}
+		KO: "위의 세 수는 암호 자산을 센 것입니다. 「필수 판정 대상」은 선언과 어긋난 자산(UNDECLARED · UNOBSERVED) 가운데 암호 자산 스코프 정책이 빼지 않은 것입니다. 03 판정은 그 가운데 결론이 아직 없는 것을 「남은 필수 판정」으로 세므로, 결론을 저장하면 03의 수만 줄어듭니다. 통신 엣지의 상태는 아래 「통신 엣지」 표에 있습니다.",
+		EN: "The three numbers above count crypto assets. The items for required judgment are the assets that diverge from the declaration (UNDECLARED, UNOBSERVED) and are not excluded by the crypto asset scope policy. 03 Judgment counts those still without a conclusion as the required judgments left, so saving a conclusion lowers only the number in 03. The states of communication edges are in the table below."}
 	tNextSurveyExcludedShort = T{
 		KO: "정책이 뺀 자산 %d개는 판정 큐에 오르지 않습니다.",
 		EN: "Assets excluded by the policy, which do not go to the review queue: %d."}
@@ -1184,10 +1181,10 @@ var (
 )
 
 var (
-	tStepSurveyOpen   = T{KO: "판정할 항목 %d개", EN: "%d items to judge"}
+	tStepSurveyOpen   = T{KO: "필수 판정 대상 %d건", EN: "%d items for required judgment"}
 	tStepSurveyRescan = T{
-		KO: "판정할 항목 %d개 · 재관측 필요 %d개",
-		EN: "%d items to judge · re-observing needed for %d"}
+		KO: "필수 판정 대상 %d건 · 재관측 필요 %d건",
+		EN: "%d items for required judgment · re-observing needed for %d"}
 	tStepSurveyDone = T{KO: "확인할 항목 없음", EN: "nothing to check"}
 )
 
@@ -1203,11 +1200,11 @@ var (
 			"signature are filled in."}
 
 	tNextReviewTodo = T{
-		KO: "필수 판정 %d개가 남았습니다",
-		EN: "%d required judgments are left"}
+		KO: "남은 필수 판정 %d건",
+		EN: "%d required judgments left"}
 	tNextReviewTodoSign = T{
-		KO: "필수 판정 %d개와 승인 서명이 남았습니다",
-		EN: "%d required judgments and the approval signature are left"}
+		KO: "남은 필수 판정 %d건, 승인 서명도 남았습니다",
+		EN: "%d required judgments left, and the approval signature"}
 	tNextReviewSignOnly = T{KO: "승인 서명이 남았습니다", EN: "The approval signature is left"}
 	tNextReviewTodoBody = T{
 		KO: "정책 %d개에 결론을 남긴 뒤, 필요한 항목만 계획에 넣습니다.",
@@ -1232,7 +1229,7 @@ var (
 )
 
 var (
-	tStepReviewOpen  = T{KO: "남은 필수 판정 %d개", EN: "%d required judgments left"}
+	tStepReviewOpen  = T{KO: "남은 필수 판정 %d건", EN: "%d required judgments left"}
 	tStepReviewSign  = T{KO: "승인 서명이 남음", EN: "signature left"}
 	tStepReviewReady = T{KO: "확정할 수 있음", EN: "ready to finalize"}
 	// tStepReviewRuleset — 다른 상류 규칙 판의 세션. 잠겨 있어 확정할 수 없다.

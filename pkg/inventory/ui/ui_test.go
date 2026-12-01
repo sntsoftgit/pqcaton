@@ -446,7 +446,8 @@ func TestEveryScreenFoldsItsExplanations(t *testing.T) {
 		if err := render(&b); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if !strings.Contains(b.String(), `<details class="tip">`) {
+		// 제목 옆의 ?(help)이든 단추 옆의 「도움말」(tip)이든 접어 둔 설명이다.
+		if !strings.Contains(b.String(), `<details class="tip"`) && !strings.Contains(b.String(), `<details class="help"`) {
 			t.Errorf("%s 화면에 접어 둔 설명이 없다", name)
 		}
 	}
@@ -1103,7 +1104,7 @@ func TestSurveyNextWarnsBeforeJudging(t *testing.T) {
 	}
 	body := loud.String()
 	warn := strings.Index(body, "관측 범위가 부족합니다")
-	judge := strings.Index(body, "판정할 항목이")
+	judge := strings.Index(body, "data-survey-to-judge")
 	if warn < 0 || judge < 0 {
 		t.Fatalf("경고(%d)나 판정 안내(%d)가 없다", warn, judge)
 	}
@@ -1174,7 +1175,7 @@ func TestReviewNextSaysWhatBlocksFinalizing(t *testing.T) {
 	}
 
 	// 결론도 서명도 모자랄 때
-	if got := render(reviewSession("교체한다", "", "")); !strings.Contains(got, "필수 판정 2개와 승인 서명이 남았습니다") {
+	if got := render(reviewSession("교체한다", "", "")); !strings.Contains(got, "남은 필수 판정 2건, 승인 서명도 남았습니다") {
 		t.Error("결론과 서명이 함께 모자란 것을 말하지 않는다")
 	}
 	// 결론은 다 찼고 서명만 없을 때

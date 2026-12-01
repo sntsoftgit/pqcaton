@@ -30,7 +30,7 @@ func excludedResult() *report.Result {
 	}
 }
 
-// IC-UI74 — **02의 「판정할 항목」과 03의 「필수 판정」은 같은 항목을 센다.**
+// IC-UI74 — **02의 「필수 판정 대상」과 03의 「필수 판정」은 같은 항목을 센다.**
 //
 // 02가 선언과 어긋난 자산을 모두 세면 정책이 뺀 자산까지 들어가, 판정 큐에 없는 항목을 판정하라고 알린다
 // (02는 2개, 03은 1개였다). 02는 큐에 필수로 오르는 것만 세고, 뺀 것은 따로 밝힌다.
@@ -62,9 +62,9 @@ func TestSurveyCountsWhatTheReviewQueueHolds(t *testing.T) {
 			t.Fatal(err)
 		}
 		body := b.String()
-		head, note, mark := "판정할 항목이 1개입니다", "스코프 정책이 관리 대상에서 뺀", "정책 제외"
+		head, note, mark := "필수 판정 대상 1건", "스코프 정책이 관리 대상에서 뺀", "정책 제외"
 		if l == ui.EN {
-			head, note, mark = "1 item is waiting for a judgment", "scope policy excludes: 1.", "excluded by policy"
+			head, note, mark = "1 item for required judgment", "scope policy excludes: 1.", "excluded by policy"
 		}
 		for _, s := range []string{head, note, mark, `data-survey-excluded="1"`} {
 			if !strings.Contains(body, s) {
@@ -83,7 +83,7 @@ func TestSurveyCountsWhatTheReviewQueueHolds(t *testing.T) {
 	if err := ui.RenderSurvey(&b, v); err != nil {
 		t.Fatal(err)
 	}
-	if body := b.String(); strings.Contains(body, "대조가 다 맞았습니다") || !strings.Contains(body, "판정할 항목이 없습니다") {
+	if body := b.String(); strings.Contains(body, "대조가 다 맞았습니다") || !strings.Contains(body, "필수 판정 대상이 없습니다") {
 		t.Error("02 says everything reconciled although an undeclared asset is excluded by policy")
 	}
 }

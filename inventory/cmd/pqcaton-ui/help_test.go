@@ -21,7 +21,7 @@ var (
 // details라 스크립트 없이 열리고, 처음에는 모두 닫혀 있으며, 화면 낭독기에 「접속 준비와 관측 도움말」처럼 구역 이름까지 전한다
 // (앞 번호는 뺀다). 구역 설명은 도움말 안에만 있다. 도움말을 모두 걷어 낸 화면에 대상 노드 수, 관측할 노드 수, 접근 정보 양식과
 // 저장 단추, 「대상 노드와 기대 상태 고치기」가 남아 있다. 상단의 「이 화면 도움말 펼치기」는 hidden으로 그려진다
-// (스크립트가 돌 때만 보인다). 아직 적용하지 않은 03에는 그 단추가 없다.
+// (스크립트가 돌 때만 보인다). 아직 적용하지 않은 04에는 그 단추가 없다.
 func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
 	s, _ := fullServer(t)
 	for _, c := range []struct{ lang, access, hosts, lede, toggle, edit string }{
@@ -57,8 +57,8 @@ func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
 			}
 		}
 	}
-	if body := get(t, s, ui.ScreenReview+"?lang=ko").Body.String(); strings.Contains(body, "data-help-all") {
-		t.Error("03 has the button that opens every help; the folding is not applied there yet")
+	if body := get(t, everyScreen(t), ui.ScreenApprove+"?lang=ko").Body.String(); strings.Contains(body, "data-help-all") {
+		t.Error("04 has the button that opens every help; the folding is not applied there yet")
 	}
 }
 
@@ -94,6 +94,38 @@ func TestSurveyHelpIsFoldedAndNamed(t *testing.T) {
 		for _, want := range []string{`class="metrics"`, "UNDECLARED", "UNOBSERVED", "CONFIRMED", `data-survey-box="assets"`, `data-survey-dot`} {
 			if !strings.Contains(closed, want) {
 				t.Errorf("%s: with every help closed, 02 lacks %s", c.lang, want)
+			}
+		}
+	}
+}
+
+// IC-U264 — **03 판정의 설명은 접혀 있고, 결론을 적고 저장 · 확정하는 자리는 접힌 채로 보인다.** 화면 제목과 「정책별 결론과 확정」의
+// 도움말은 처음에 닫혀 있고 이름이 전달된다. 큐를 읽는 법과 확정 조건의 설명은 도움말 안에만 있다. 접힌 것을 걷어 낸 화면에
+// 남은 것을 알리는 상자, 승인자 · 서명 칸, 「저장만」과 「확정하고 계획 내보내기」가 남아 있다.
+func TestReviewHelpIsFoldedAndNamed(t *testing.T) {
+	s := everyScreen(t)
+	for _, c := range []struct{ lang, page, edit, lede string }{
+		{"ko", `aria-label="판정(리뷰 큐) 도움말"`, `aria-label="정책별 결론과 확정 도움말"`, "확정은 모든 필수 결론과 승인 서명이 채워진 뒤에만 가능합니다."},
+		{"en", `aria-label="Help: Judgment (review queue)"`, `aria-label="Help: Conclusions and finalization"`, "Finalizing is possible only after every required conclusion"},
+	} {
+		body := get(t, s, ui.ScreenReview+"?lang="+c.lang).Body.String()
+		for _, want := range []string{c.page, c.edit, `data-help-all hidden`, c.lede} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: 03 lacks %s", c.lang, want)
+			}
+		}
+		for _, tag := range helpOpenTag.FindAllString(body, -1) {
+			if strings.Contains(tag, " open") {
+				t.Errorf("%s: a help block is drawn open: %s", c.lang, tag)
+			}
+		}
+		closed := detailsBlocks.ReplaceAllString(body, "")
+		if strings.Contains(closed, c.lede) {
+			t.Errorf("%s: the explanation is shown outside the help", c.lang)
+		}
+		for _, want := range []string{`class="next`, `class="metrics"`, `name="reviewer"`, `name="signature"`, `formaction="/save"`, `formaction="/finalize/confirm"`} {
+			if !strings.Contains(closed, want) {
+				t.Errorf("%s: with every help closed, 03 lacks %s", c.lang, want)
 			}
 		}
 	}

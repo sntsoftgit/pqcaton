@@ -656,11 +656,12 @@ The four step cards at the top of the screen are the procedure, in order: 01 Obs
 04 Provisioning. Each card shows where that step stands, and 03, the step that finalizes, also shows the finalize state (not
 finalized, finalized, superseded, recovery required).
 
-**01 Observation and 02 Reconciliation keep their explanations folded.** Each section's explanation is under the `?` next to
+**01 Observation, 02 Reconciliation and 03 Judgment keep their explanations folded.** Each section's explanation is under the `?` next to
 its title, and "Show this screen's help" at the top opens them all. The screen itself keeps the titles, the current state and
 the next action. Where something is blocked, one line says why and what to do, and the long procedure is under "How to fix".
 In 02, the meaning of the state words (CONFIRMED, UNDECLARED, UNOBSERVED) and how they are counted are under the `?` next to
-the screen title.
+the screen title. 02 counts the assets that diverge from the declaration and go to the review queue as the items for
+required judgment, and 03 counts those still without a conclusion as the required judgments left.
 
 **01 Observation has three sections.**
 
