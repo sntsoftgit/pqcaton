@@ -201,6 +201,13 @@ body.wb .brand span { color: var(--blue); }
 .ui-next .checks .fix { margin: .2rem 0 0; }
 /* 정책 지문처럼 끊을 자리가 없는 긴 값은 좁은 화면에서 줄을 넘긴다(375px에서 가로로 넘쳤다). */
 .ui-next p > code { overflow-wrap: anywhere; }
+/* 인벤토리의 찾기 줄. 검색어 칸이 남는 너비를 쓰고, 좁은 화면에서는 한 줄을 다 쓴다. */
+.ui-next .search-row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+.ui-next .search-row input[type=text] { flex: 1 1 18rem; min-width: 0; width: auto; }
+.ui-next .search-row select { flex: 0 1 auto; max-width: 100%; }
+@media (max-width: 640px) {
+  .ui-next .search-row input[type=text] { flex-basis: 100%; }
+}
 body.wb button.langbtn { background: transparent; cursor: pointer; font-family: inherit; }
 body.wb .brand-mark { vertical-align: -7px; margin-right: 8px; }
 /* 경로는 길다. **줄을 먹게 두면 절차 카드가 아래로 밀린다** — 한 줄로 자르고 전체는

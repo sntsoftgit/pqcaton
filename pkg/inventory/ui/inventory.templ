@@ -12,32 +12,24 @@ templ inventoryBody(v InventoryView) {
 		<legend>{ tSearch.In(v.Page.Lang) }</legend>
 		<form method="get" action={ templ.SafeURL(v.self()) }>
 			<input type="hidden" name={ LangParam } value={ string(v.Page.Lang) }/>
-			<div class="table-wrap">
-				<table>
-					<tr>
-						<td style="width:60%">
-							<input
-								type="text"
-								name="q"
-								value={ v.Filter.Q }
-								placeholder={ tSearchQ.In(v.Page.Lang) }
-								aria-label={ tSearchQ.In(v.Page.Lang) }
-							/>
-						</td>
-						<td>
-							<select name="state" aria-label={ tSearchState.In(v.Page.Lang) }>
-								<option value="" selected?={ v.Filter.State == "" }>{ tSearchState.In(v.Page.Lang) } — { tSearchAll.In(v.Page.Lang) }</option>
-								for _, st := range []string{"CONFIRMED", "UNDECLARED", "UNOBSERVED"} {
-									<option value={ st } selected?={ v.Filter.State == st }>{ st }</option>
-								}
-							</select>
-						</td>
-						<td style="width:12rem">
-							<button class="primary">{ tSearchGo.In(v.Page.Lang) }</button>
-							<a href={ templ.SafeURL(v.self() + "?" + LangParam + "=" + string(v.Page.Lang)) }>{ tSearchClear.In(v.Page.Lang) }</a>
-						</td>
-					</tr>
-				</table>
+			// 넓은 화면에서는 한 줄이고, 좁은 화면에서는 검색어 칸이 한 줄을 다 쓰고 상태 선택과 단추가 다음 줄로 내려간다.
+			// 표로 나란히 두었을 때는 375px에서 검색어 칸이 한 글자 너비로 줄어 적은 말을 읽을 수 없었다.
+			<div class="search-row" data-search-row>
+				<input
+					type="text"
+					name="q"
+					value={ v.Filter.Q }
+					placeholder={ tSearchQ.In(v.Page.Lang) }
+					aria-label={ tSearchQ.In(v.Page.Lang) }
+				/>
+				<select name="state" aria-label={ tSearchState.In(v.Page.Lang) }>
+					<option value="" selected?={ v.Filter.State == "" }>{ tSearchState.In(v.Page.Lang) } — { tSearchAll.In(v.Page.Lang) }</option>
+					for _, st := range []string{"CONFIRMED", "UNDECLARED", "UNOBSERVED"} {
+						<option value={ st } selected?={ v.Filter.State == st }>{ st }</option>
+					}
+				</select>
+				<button class="primary">{ tSearchGo.In(v.Page.Lang) }</button>
+				<a href={ templ.SafeURL(v.self() + "?" + LangParam + "=" + string(v.Page.Lang)) }>{ tSearchClear.In(v.Page.Lang) }</a>
 			</div>
 		</form>
 	</fieldset>

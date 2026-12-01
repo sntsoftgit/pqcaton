@@ -265,3 +265,22 @@ func TestAssetHistoryLinkGoesToTheHistory(t *testing.T) {
 		t.Errorf("the history section shows neither records nor that there are none: %s", closed)
 	}
 }
+
+// IC-U269 — **인벤토리의 찾기 줄은 검색어 칸 · 상태 선택 · 단추가 한 묶음이고 표가 아니다.** 좁은 화면에서 검색어 칸이 한 줄을
+// 다 쓰게 하려는 것이다(스타일이 정한다). 검색한 뒤에 검색어와 고른 상태가 양식에 그대로 남는다.
+func TestInventorySearchRowKeepsWhatWasSearched(t *testing.T) {
+	s := everyScreen(t)
+	row := regexp.MustCompile(`(?s)<div class="search-row" data-search-row>.*?</div>`)
+	plain := row.FindString(get(t, s, ui.ScreenInventory+"?lang=ko").Body.String())
+	if plain == "" || strings.Contains(plain, "<table") || !strings.Contains(plain, `name="q"`) || !strings.Contains(plain, `name="state"`) {
+		t.Fatalf("the search row is not one group of the field, the state and the button:\n%s", plain)
+	}
+	got := row.FindString(get(t, s, ui.ScreenInventory+"?lang=ko&q=libssl&state=CONFIRMED").Body.String())
+	if !strings.Contains(got, `value="libssl"`) || !strings.Contains(got, `<option value="CONFIRMED" selected`) {
+		t.Errorf("after a search the row does not keep the words and the state:\n%s", got)
+	}
+	css := get(t, s, "/static/app.css").Body.String()
+	if !strings.Contains(css, ".search-row input[type=text] { flex-basis: 100%; }") {
+		t.Error("the style does not give the search field a full line on a narrow screen")
+	}
+}
