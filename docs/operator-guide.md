@@ -660,17 +660,20 @@ finalized, finalized, superseded, recovery required).
 judgment history, app connections from the history, settings).** Each section's explanation is under the `?` next to
 its title, and "Show this screen's help" at the top opens them all. The screen itself keeps the titles, the current state and
 the next action. Where something is blocked, one line says why and what to do, and the long procedure is under "How to fix".
-In 02, the meaning of the state words (CONFIRMED, UNDECLARED, UNOBSERVED) and how they are counted are not folded: they
-are written at the top of the screen. 02 counts the assets that diverge from the declaration and go to the review queue as the items for
+In 02, the meaning of the state words (CONFIRMED, UNDECLARED, UNOBSERVED) and how they are counted are under the `?` next to
+the screen title. 02 counts the assets that diverge from the declaration and go to the review queue as the items for
 required judgment, and 03 counts those still without a conclusion as the required judgments left.
 
 **01 Observation has three sections.**
 
-1. **Target nodes and expected state.** Register each node to observe once, and write the crypto assets and communications
-   that should be on it (the declaration, `declaration.json`). "Edit the target nodes and expected state" in the section
-   opens that screen.
-2. **Access and observation.** Fill in the access details of each registered node and start an observation (`hosts.csv`). A
-   node without access details is only left out of this observation; reconciliation keeps everything registered.
+1. **Target nodes.** One row of the table is one node. Next to the node ID is its state (ready, no access details, observed,
+   observation failed), and the access details are edited on the same row (display name, access IP, port, user, SSH key path,
+   OS, connection). The time of the current results is written once above the table. Adding or renaming a node and writing
+   the expected assets and communications happen on the screen opened by "Add a node · rename · edit the expected state".
+   Nodes and the expected state are saved in `declaration.json`, the access details in `hosts.csv`. A node without access
+   details is only left out of this observation; reconciliation keeps everything registered.
+2. **Run the observation.** Look at the checks and start an observation. The phases while it runs and the result when it
+   ends show here.
 3. **Asset scope and ingest into the history.** "Asset scope" shows the active policy (file, number of rules, fingerprint)
    and the state of the rule editing and its finalization, and "Edit the rules" opens the asset scope screen. Below it are
    "Finalized policy to activate" (when a finalized policy differs from the active one) and "Ingest into the history".

@@ -7,9 +7,8 @@ import "strings"
 templ approvePage(v ApproveView) {
 	@nextShell(v.Page.withHelpAll()) {
 		<div class="ui-next">
-			<p class="eyebrow">{ tApproveEyebrow.In(v.Page.Lang) }</p>
 			<div class="helped">
-				<h2>{ tApproveHead.In(v.Page.Lang) }</h2>
+				<h2 class="eyebrow">{ tApproveEyebrow.In(v.Page.Lang) }</h2>
 				@help(v.Page.Lang, v.Page.Title) {
 					<p class="hint">{ tApproveLede.In(v.Page.Lang) }</p>
 				}

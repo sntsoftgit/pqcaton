@@ -182,8 +182,7 @@ body.wb .brand { font-weight: 760; letter-spacing: -.02em; font-size: 1.1rem; }
 body.wb .brand span { color: var(--blue); }
 /* 설명 문장 없이 「01 · 관측」만 제목으로 쓰는 화면. 모양은 다른 화면의 작은 머리글과 같다. */
 .ui-next h2.eyebrow { margin: 1em 0; }
-.ui-next .survey-reading { margin: .2rem 0 1rem; }
-.ui-next .survey-reading .hint { margin: 0 0 .35rem; }
+.ui-next .helped > h2.eyebrow { margin: 0 .5rem 0 0; }
 /* 구역 도움말: 제목 옆의 ?. 제목을 왼쪽에 띄우고 ?를 그 옆에 두면, 펼친 설명은 제목 아래 온 너비로 온다(?는 제자리에 있다). */
 .ui-next .helped { margin: 1.3rem 0 .6rem; }
 .ui-next .helped::after { content: ""; display: block; clear: both; }
@@ -214,6 +213,16 @@ body.wb .brand span { color: var(--blue); }
 @media (max-width: 640px) {
   .ui-next .search-row input[type=text] { flex-basis: 100%; }
 }
+/* 01의 노드 표: 표시 이름 · 접속 IP · 계정은 적은 값을 읽을 수 있는 너비를 지킨다. 창이 좁으면 표가 상자 안에서 옆으로 움직인다.
+   650px 이하에서는 줄이 카드로 접히므로 너비를 풀어 준다. */
+body.wb table.editable input.w-name { min-width: 9rem; }
+body.wb table.editable input.w-ip { min-width: 8.5rem; }
+body.wb table.editable input.w-user { min-width: 5rem; }
+@media (max-width: 650px) {
+  body.wb table.editable input.w-name, body.wb table.editable input.w-ip, body.wb table.editable input.w-user { min-width: 0; }
+}
+/* 틀 없이 칸만 묶는 fieldset(01의 노드 표). */
+body.wb fieldset.plain { border: 0; padding: 0; margin: .6rem 0; }
 body.wb button.langbtn { background: transparent; cursor: pointer; font-family: inherit; }
 body.wb .brand-mark { vertical-align: -7px; margin-right: 8px; }
 /* 경로는 길다. **줄을 먹게 두면 절차 카드가 아래로 밀린다** — 한 줄로 자르고 전체는

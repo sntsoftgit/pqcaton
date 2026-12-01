@@ -1713,7 +1713,7 @@ func rowFragment(l Lang, kind string, node, i int) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		case KindHost:
-			templ_7745c5c3_Err = hostRow(l, i, HostRow{}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = hostRow(l, i, HostRow{}, TargetRow{}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

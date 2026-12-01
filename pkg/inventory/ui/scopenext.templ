@@ -11,12 +11,11 @@ templ scopeNextPage(v ScopeView) {
 	@nextShell(v.Page.withHelpAll()) {
 		<div class="ui-next">
 			@scopeRulesUnsaved(v)
-			<p class="eyebrow">{ tNextScopeEyebrow.In(v.Page.Lang) }</p>
 			if v.Page.ObserveOpen() {
 				<p class="hint"><a href={ templ.SafeURL(ScreenObserve + "?" + LangParam + "=" + string(v.Page.Lang) + "#observe-scope") } data-scope-back>{ tScopeBackObserve.In(v.Page.Lang) }</a></p>
 			}
 			<div class="helped">
-				<h2>{ tNextScopeHead.In(v.Page.Lang) }</h2>
+				<h2 class="eyebrow">{ tNextScopeEyebrow.In(v.Page.Lang) }</h2>
 				@help(v.Page.Lang, v.Page.Title) {
 					<p class="hint">{ tNextScopeLede.In(v.Page.Lang) }</p>
 				}

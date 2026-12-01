@@ -18,24 +18,24 @@ var (
 )
 
 // IC-U261 — **01 관측의 개념 설명은 접혀 있고, 제목 · 지금 상태 · 다음 동작은 접힌 채로 보인다.** 구역 제목 옆의 도움말은
-// details라 스크립트 없이 열리고, 처음에는 모두 닫혀 있으며, 화면 낭독기에 「접속 준비와 관측 도움말」처럼 구역 이름까지 전한다
-// (앞 번호는 뺀다). 구역 설명은 도움말 안에만 있다. 도움말을 모두 걷어 낸 화면에 대상 노드 수, 관측할 노드 수, 접근 정보 양식과
-// 저장 단추, 「대상 노드와 기대 상태 고치기」가 남아 있다. 상단의 「이 화면 도움말 펼치기」는 hidden으로 그려진다
-// (스크립트가 돌 때만 보인다).
+// details라 스크립트 없이 열리고, 처음에는 모두 닫혀 있으며, 화면 낭독기에 「대상 노드 도움말」처럼 구역 이름까지 전한다
+// (앞 번호는 뺀다). 구역 설명과 저장되는 파일의 이야기는 도움말 안에만 있다. 도움말을 모두 걷어 낸 화면에 대상 노드 수, 관측할
+// 노드 수, 노드 표(줄마다 노드 ID와 상태, 접속 정보의 칸)와 저장 단추, 「노드 추가 · 이름 변경 · 기대 상태 편집」이 남아 있다.
+// 상단의 「이 화면 도움말 펼치기」는 hidden으로 그려진다(스크립트가 돌 때만 보인다).
 func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
 	s, _ := fullServer(t)
-	for _, c := range []struct{ lang, access, hosts, lede, toggle, edit string }{
-		{"ko", `aria-label="접속 준비와 관측 도움말"`, `aria-label="접근 정보 도움말"`, "작업 폴더의 hosts.csv에 저장합니다", "이 화면 도움말 펼치기", "대상 노드와 기대 상태 고치기"},
-		{"en", `aria-label="Help: Access and observation"`, `aria-label="Help: Access"`, "This is saved to hosts.csv in the workspace", "Show this screen&#39;s help", "Edit the target nodes and expected state"},
+	for _, c := range []struct{ lang, nodes, run, lede, toggle, edit string }{
+		{"ko", `aria-label="대상 노드 도움말"`, `aria-label="관측 실행 도움말"`, "작업 폴더의 hosts.csv에 저장합니다", "이 화면 도움말 펼치기", "노드 추가 · 이름 변경 · 기대 상태 편집"},
+		{"en", `aria-label="Help: Target nodes"`, `aria-label="Help: Run the observation"`, "This is saved to hosts.csv in the workspace", "Show this screen&#39;s help", "Add a node · rename · edit the expected state"},
 	} {
 		body := get(t, s, ui.ScreenObserve+"?lang="+c.lang).Body.String()
-		for _, want := range []string{c.access, c.hosts, `data-help-all hidden`, c.toggle} {
+		for _, want := range []string{c.nodes, c.run, `data-help-all hidden`, c.toggle, c.lede} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: 01 lacks %s", c.lang, want)
 			}
 		}
 		tags := helpOpenTag.FindAllString(body, -1)
-		if len(tags) < 5 {
+		if len(tags) < 3 {
 			t.Errorf("%s: 01 has %d help blocks, want the sections' help", c.lang, len(tags))
 		}
 		for _, tag := range tags {
@@ -43,15 +43,12 @@ func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
 				t.Errorf("%s: a help block is drawn open: %s", c.lang, tag)
 			}
 		}
-		if n := len(helpBodies.FindAllString(body, -1)); n < 5 {
-			t.Errorf("%s: %d section helps next to a title, want at least 5", c.lang, n)
-		}
 		// 접힌 것을 모두 걷어 낸 화면: 설명은 없고 상태와 동작은 있다.
 		closed := detailsBlocks.ReplaceAllString(body, "")
 		if strings.Contains(closed, c.lede) {
 			t.Errorf("%s: the section explanation is shown outside the help", c.lang)
 		}
-		for _, want := range []string{"data-decl-counts", "data-decl-edit", c.edit, `class="metric`, `action="` + ui.HostsSavePath + `"`, `data-targets="rows"`} {
+		for _, want := range []string{"data-decl-counts", "data-decl-edit", c.edit, `class="metric`, `action="` + ui.HostsSavePath + `"`, `data-target-node=`, `data-target-text`} {
 			if !strings.Contains(closed, want) {
 				t.Errorf("%s: with every help closed, 01 lacks %s", c.lang, want)
 			}
@@ -59,28 +56,68 @@ func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
 	}
 }
 
-// IC-U263 — **02 대조는 상태 낱말의 뜻과 수를 세는 방식을 머리에 바로 보이고, 상자의 설명은 접어 둔다.** 화면의 제목은
-// 「02 · 대조」 하나이고 화면을 설명하는 제목 문장은 없다. 상태 낱말의 뜻은 접힌 것 밖에 한 번 적힌다. 상자 넷(관측 · 암호 자산 ·
-// 통신 엣지 · 토폴로지)의 도움말은 처음에 모두 닫혀 있고 이름이 전달된다(「암호 자산 도움말」). 접힌 것을 걷어 낸 화면에 세
-// 상태의 수, 자산 표의 행별 상태, 상단의 전체 펼치기 단추(hidden)가 남아 있다.
-func TestSurveyShowsHowToReadAndFoldsTheBoxes(t *testing.T) {
+// IC-U273 — **01의 노드는 한 표에 한 번 나온다.** 줄 하나가 노드 하나이고, 노드 ID 바로 옆에 짧은 상태(준비됨 · 접속 정보 미입력 ·
+// 관측됨 · 관측 실패)가, 그 뒤에 접속 정보의 칸이 온다. 칸의 이름은 「표시 이름」 · 「접속 IP」다. 「대상 노드의 접속 준비」라는
+// 둘째 표는 없다.
+func TestObserveShowsEachNodeOnce(t *testing.T) {
+	s, _ := fullServer(t)
+	body := get(t, s, ui.ScreenObserve+"?lang=ko").Body.String()
+	head := regexp.MustCompile(`(?s)<thead role="rowgroup">.*?</thead>`).FindString(body)
+	var cols []string
+	for _, m := range regexp.MustCompile(`<th[^>]*>([^<]*)</th>`).FindAllStringSubmatch(head, -1) {
+		cols = append(cols, m[1])
+	}
+	if got := strings.Join(cols, "|"); !strings.HasPrefix(got, "노드 ID|상태|표시 이름|접속 IP|") {
+		t.Errorf("the columns of the node table = %s", got)
+	}
+	if strings.Contains(body, `data-targets="rows"`) || strings.Contains(body, "대상 노드의 접속 준비</h3>") {
+		t.Error("01 still has a second table of the same nodes")
+	}
+	rows := regexp.MustCompile(`(?s)<tr role="row" data-target-node="([^"]+)" data-target-state="([^"]*)"[^>]*>.*?</tr>`).FindAllStringSubmatch(body, -1)
+	if len(rows) == 0 {
+		t.Fatal("the node table has no rows")
+	}
+	seen := map[string]bool{}
+	for _, r := range rows {
+		if seen[r[1]] {
+			t.Errorf("the node %s is drawn twice", r[1])
+		}
+		seen[r[1]] = true
+		id := strings.Index(r[0], `data-host-node=`)
+		state := strings.Index(r[0], `data-target-text`)
+		ip := strings.Index(r[0], `name="host.ip.`)
+		if id < 0 || state < id || ip < state {
+			t.Errorf("the row of %s is not the node ID, then the state, then the access fields", r[1])
+		}
+		if strings.Contains(r[0], "지금 결과는") || strings.Contains(r[0], "KST") {
+			t.Errorf("the row of %s repeats the time of the results", r[1])
+		}
+	}
+}
+
+// IC-U263 — **02 대조의 설명은 접혀 있고, 수 · 상태 · 판정 큐로 가는 길은 접힌 채로 보인다.** 화면 제목과 상자 넷(관측 · 암호
+// 자산 · 통신 엣지 · 토폴로지)의 도움말은 처음에 모두 닫혀 있고 이름이 전달된다(「암호 자산 도움말」). 상태 낱말의 뜻과 수를
+// 세는 방식은 도움말 안에만 있다. 접힌 것을 걷어 낸 화면에 세 상태의 수, 자산 표의 행별 상태, 상단의 전체 펼치기 단추(hidden)가
+// 남아 있다.
+func TestSurveyHelpIsFoldedAndNamed(t *testing.T) {
 	s := everyScreen(t)
-	for _, c := range []struct{ lang, head, gone, assets, states string }{
-		{"ko", `<h2 class="eyebrow">02 · 대조</h2>`, "선언과 관측을 대조한 결과입니다", `aria-label="암호 자산 도움말"`, "선언했고 관측된 것"},
-		{"en", `<h2 class="eyebrow">02 · Reconciliation</h2>`, "The declaration reconciled with the observation", `aria-label="Help: Crypto assets"`, "is declared and observed"},
+	for _, c := range []struct{ lang, page, assets, states string }{
+		{"ko", `aria-label="대조 도움말"`, `aria-label="암호 자산 도움말"`, "선언했고 관측된 것"},
+		{"en", `aria-label="Help: Reconciliation"`, `aria-label="Help: Crypto assets"`, "is declared and observed"},
 	} {
 		body := get(t, s, ui.ScreenSurvey+"?lang="+c.lang).Body.String()
-		for _, want := range []string{c.head, c.assets, `data-help-all hidden`, `data-survey-reading`, `data-survey-box="edges"`, `data-survey-box="topology"`} {
+		for _, want := range []string{c.page, c.assets, `data-help-all hidden`, c.states, `data-survey-box="edges"`, `data-survey-box="topology"`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: 02 lacks %s", c.lang, want)
 			}
 		}
-		if strings.Contains(body, c.gone) {
-			t.Errorf("%s: 02 still has a title sentence that only describes the screen", c.lang)
+		// 화면의 제목은 「02 · 대조」 하나이고, 화면을 설명하는 제목 문장은 없다.
+		if !strings.Contains(body, `<h2 class="eyebrow">`) || strings.Contains(body, "선언과 관측을 대조한 결과입니다") || strings.Contains(body, "The declaration reconciled with the observation") {
+			t.Errorf("%s: the title of 02 is not the screen name alone", c.lang)
 		}
 		tags := helpOpenTag.FindAllString(body, -1)
-		if len(tags) < 5 {
-			t.Errorf("%s: 02 has %d help blocks, want the detail heading and the four boxes", c.lang, len(tags))
+		if len(tags) < 6 {
+			t.Errorf("%s: 02 has %d help blocks, want the title, the detail heading and the four boxes", c.lang, len(tags))
 		}
 		for _, tag := range tags {
 			if strings.Contains(tag, " open") {
@@ -88,8 +125,8 @@ func TestSurveyShowsHowToReadAndFoldsTheBoxes(t *testing.T) {
 			}
 		}
 		closed := detailsBlocks.ReplaceAllString(body, "")
-		if n := strings.Count(closed, c.states); n != 1 || strings.Count(body, c.states) != 1 {
-			t.Errorf("%s: the meaning of the states is shown %d times outside the help, want once and nowhere else", c.lang, n)
+		if strings.Contains(closed, c.states) {
+			t.Errorf("%s: the meaning of the states is shown outside the help", c.lang)
 		}
 		for _, want := range []string{`class="metrics"`, "UNDECLARED", "UNOBSERVED", "CONFIRMED", `data-survey-box="assets"`, `data-survey-dot`} {
 			if !strings.Contains(closed, want) {

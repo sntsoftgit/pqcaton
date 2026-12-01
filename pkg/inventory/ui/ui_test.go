@@ -863,10 +863,10 @@ func TestDeclNextCarriesSummaryAndForm(t *testing.T) {
 	}
 	body := b.String()
 	for _, want := range []string{
-		`class="ui-next"`, // 새 스타일을 가두는 울타리
-		"관측한 노드를 선언과 연결합니다", // 요약
-		`id="decl-edit"`,      // 요약에서 폼으로 보내는 자리
-		`action="/decl/save"`, // 폼은 지금 쓰던 그 저장 경로다
+		`class="ui-next"`,      // 새 스타일을 가두는 울타리
+		`<h2 class="eyebrow">`, // 화면의 제목(설명 문장은 두지 않는다)
+		`id="decl-edit"`,       // 요약에서 폼으로 보내는 자리
+		`action="/decl/save"`,  // 폼은 지금 쓰던 그 저장 경로다
 		`name="node.name.0"`,
 	} {
 		if !strings.Contains(body, want) {

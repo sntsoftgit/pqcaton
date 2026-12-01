@@ -10,9 +10,8 @@ import "strconv"
 templ inventoryNextPage(v InventoryView) {
 	@nextShell(v.Page.withHelpAll()) {
 		<div class="ui-next">
-			<p class="eyebrow">{ tNextInvEyebrow.In(v.Page.Lang) }</p>
 			<div class="helped">
-				<h2>{ tNextInvHead.In(v.Page.Lang) }</h2>
+				<h2 class="eyebrow">{ tTitleInventory.In(v.Page.Lang) }</h2>
 				@help(v.Page.Lang, v.Page.Title) {
 					<p class="hint">{ tNextInvLede.In(v.Page.Lang) }</p>
 					<p class="hint">

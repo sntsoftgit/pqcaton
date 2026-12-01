@@ -71,7 +71,7 @@ func TestObservationTargetsAreTheDeclaredNodes(t *testing.T) {
 			t.Error("hosts.csv changed although nothing was saved")
 		}
 		page = get(t, s, ui.ScreenObserve+"?lang=ko").Body.String()
-		if targetState(page, "web") != ui.TargetObserved || targetState(page, "app") != ui.TargetUnready || !strings.Contains(page, "관측됨: 지금 결과는") {
+		if targetState(page, "web") != ui.TargetObserved || targetState(page, "app") != ui.TargetUnready || !strings.Contains(page, "data-targets-current") || !strings.Contains(page, "현재 결과 · ") {
 			t.Errorf("after the run the observed and the left-out nodes:\n%s", section(page, "observe-targets"))
 		}
 	})

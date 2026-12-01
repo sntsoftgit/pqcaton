@@ -107,7 +107,7 @@ func TestAccessRowsAreTheDeclaredNodes(t *testing.T) {
 			t.Errorf("the form lacks %q", want)
 		}
 	}
-	if regexp.MustCompile(`<input type="text" name="host\.id\.`).MatchString(page) || strings.Contains(page, "노드 추가") {
+	if regexp.MustCompile(`<input type="text" name="host\.id\.`).MatchString(page) || strings.Contains(page, ">노드 추가<") {
 		t.Error("the node ID is still an input, or the form still offers to add a row")
 	}
 	if strings.Contains(page, "s3cret-pw") {

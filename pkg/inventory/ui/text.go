@@ -1175,6 +1175,9 @@ var (
 	tSurveyCountHelp = T{
 		KO: "위의 세 수는 암호 자산을 센 것입니다. 「필수 판정 대상」은 선언과 어긋난 자산(UNDECLARED · UNOBSERVED) 가운데 암호 자산 스코프 정책이 빼지 않은 것입니다. 03 판정은 그 가운데 결론이 아직 없는 것을 「남은 필수 판정」으로 세므로, 결론을 저장하면 03의 수만 줄어듭니다. 통신 엣지의 상태는 아래 「통신 엣지」 표에 있습니다.",
 		EN: "The three numbers above count crypto assets. The items for required judgment are the assets that diverge from the declaration (UNDECLARED, UNOBSERVED) and are not excluded by the crypto asset scope policy. 03 Judgment counts those still without a conclusion as the required judgments left, so saving a conclusion lowers only the number in 03. The states of communication edges are in the table below."}
+	tNextSurveyExcludedShort = T{
+		KO: "정책이 뺀 자산 %d개는 판정 큐에 오르지 않습니다.",
+		EN: "Assets excluded by the policy, which do not go to the review queue: %d."}
 	tNextSurveyDetailLede = T{
 		KO: "위의 숫자가 어느 줄에서 나왔는지 여기서 봅니다.",
 		EN: "This is where the numbers above come from."}
@@ -1334,14 +1337,14 @@ var (
 
 	tStepObserveNoHosts  = T{KO: "아직 접근 정보가 없습니다", EN: "no access written yet"}
 	tStepObserveNoRemote = T{KO: "작업 폴더 없이 열림", EN: "opened without a workspace"}
-	tObsPartDecl         = T{KO: "1. 대상 노드와 기대 상태", EN: "1. Target nodes and expected state"}
-	tObsPartAccess       = T{KO: "2. 접속 준비와 관측", EN: "2. Access and observation"}
+	tObsPartDecl         = T{KO: "1. 대상 노드", EN: "1. Target nodes"}
+	tObsPartAccess       = T{KO: "2. 관측 실행", EN: "2. Run the observation"}
 	tObsPartScope        = T{KO: "3. 자산 스코프와 이력 적재", EN: "3. Asset scope and ingest into the history"}
 	tObsDeclLede         = T{
 		KO: "관측할 노드를 한 번 등록하고, 그 노드에 있어야 할 암호 자산과 통신을 적습니다. 접속 정보는 같은 노드에 아래에서 채웁니다. 대조는 접속 준비나 관측의 성공과 무관하게 여기 등록한 전부를 대상으로 합니다.",
 		EN: "Register each node to observe once, and write the crypto assets and communications that should be on it. Access details are filled in below for the same node. Reconciliation covers everything registered here, whether or not a node is ready or was observed."}
 	tObsDeclCounts = T{KO: "대상 노드 %d곳 · 기대 자산 %d개 · 기대 통신 %d개", EN: "%d target nodes · %d expected assets · %d expected communications"}
-	tObsDeclEdit   = T{KO: "대상 노드와 기대 상태 고치기", EN: "Edit the target nodes and expected state"}
+	tObsDeclEdit   = T{KO: "노드 추가 · 이름 변경 · 기대 상태 편집", EN: "Add a node · rename · edit the expected state"}
 	tObsNoRemote   = T{
 		KO: "접속 정보를 입력하고 관측하려면 작업 폴더로 시작하십시오: pqcaton-ui -workspace '<폴더>' (<폴더>는 실제 작업 폴더의 경로로 바꿔 실행합니다).",
 		EN: "To enter access details and observe, start with a workspace: pqcaton-ui -workspace '<folder>' (replace <folder> with the path of your workspace folder)."}
@@ -1392,9 +1395,18 @@ var (
 	tTargetsDeclUnknown = T{
 		KO: "선언이 아직 없거나 읽을 수 없어 접근 정보의 노드 ID를 견줄 수 없습니다. 「대상 노드와 기대 상태」에서 대상 노드를 먼저 등록하십시오.",
 		EN: "There is no declaration yet, or it cannot be read, so the node IDs of the access details cannot be checked. Register the target nodes in the target nodes screen first."}
-	tTargetsColState       = T{KO: "접속 준비와 관측", EN: "Access and observation"}
-	tTargetUnready         = T{KO: "접속 정보 미입력(아직 관측하지 않는 노드)", EN: "no access details (not observed yet)"}
-	tTargetReady           = T{KO: "준비됨", EN: "ready"}
+	tTargetsColState = T{KO: "접속 준비와 관측", EN: "Access and observation"}
+	tTargetUnready   = T{KO: "접속 정보 미입력(아직 관측하지 않는 노드)", EN: "no access details (not observed yet)"}
+	tTargetReady     = T{KO: "준비됨", EN: "ready"}
+	// 노드 표의 상태 칸에 적는 짧은 말. 결과의 시각과 실패한 실행의 시각은 표 위에 한 번씩 적는다.
+	tTargetShortUnready    = T{KO: "접속 정보 미입력", EN: "no access details"}
+	tTargetShortObserved   = T{KO: "관측됨", EN: "observed"}
+	tTargetShortFailed     = T{KO: "관측 실패", EN: "observation failed"}
+	tTargetsCurrent        = T{KO: "현재 결과 · %s", EN: "Current results · %s"}
+	tTargetsCurrentOut     = T{KO: "현재 결과 · 화면 밖에서 받은 결과", EN: "Current results · received outside the screen"}
+	tTargetsLastFailed     = T{KO: "최근 실패 · %s", EN: "Latest failure · %s"}
+	tColDisplayName        = T{KO: "표시 이름", EN: "Display name"}
+	tColAccessIP           = T{KO: "접속 IP", EN: "Access IP"}
 	tTargetObserved        = T{KO: "관측됨: 지금 결과는 %s에 끝난 관측의 것", EN: "observed: the current results come from the observation that finished at %s"}
 	tTargetObservedOutside = T{KO: "지금 결과에 있음(화면 밖에서 받은 결과)", EN: "in the current results (received outside the screen)"}
 	tTargetFailed          = T{KO: "관측 실패: %s에 끝난 가장 최근 실행이 이 노드에 접속하지 못했거나 이 노드의 단계가 실패함", EN: "observation failed: the most recent run, which ended at %s, could not reach this node or a step failed on it"}

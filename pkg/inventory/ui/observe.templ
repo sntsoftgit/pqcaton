@@ -10,22 +10,24 @@ templ observePage(v ObserveView) {
 		<div class="ui-next">
 			// 화면의 제목은 「01 · 관측」 하나다. 무엇을 하는 화면인지 설명하는 문장은 두지 않는다(구역 제목이 할 일을 말한다).
 			<h2 class="eyebrow">{ tObserveEyebrow.In(v.Page.Lang) }</h2>
-			// 세 구역: 대상 노드와 기대 상태 → 접속 준비와 관측 → 자산 스코프와 이력 적재.
-			if v.Decl != nil {
-				<div class="section-label helped" id="observe-decl">
-					<h3>{ tObsPartDecl.In(v.Page.Lang) }</h3>
-					@help(v.Page.Lang, tObsPartDecl.In(v.Page.Lang)) {
-						<p class="hint">{ tObsDeclLede.In(v.Page.Lang) }</p>
-					}
-				</div>
-				@observeDecl(v.Page, *v.Decl)
-			}
-			<div class="section-label helped" id="observe-access">
-				<h3>{ tObsPartAccess.In(v.Page.Lang) }</h3>
-				@help(v.Page.Lang, tObsPartAccess.In(v.Page.Lang)) {
-					<p class="hint">{ tObserveLede.In(v.Page.Lang) }</p>
+			// 세 구역: 대상 노드 → 관측 실행 → 자산 스코프와 이력 적재.
+			//
+			// **노드는 한 표에 한 번만 나온다.** 화면은 「선언의 노드」와 「접근 정보의 노드」를 나눠 보이지 않는다: 줄 하나가 노드
+			// 하나이고, 그 줄에 접속 방법과 지금 상태가 함께 있다. 어느 파일에 저장되는지는 화면 뒤의 일이다.
+			<div class="section-label helped" id="observe-decl">
+				<h3>{ tObsPartDecl.In(v.Page.Lang) }</h3>
+				@help(v.Page.Lang, tObsPartDecl.In(v.Page.Lang)) {
+					<p class="hint">{ tObsDeclLede.In(v.Page.Lang) }</p>
+					<p class="hint">{ tHostsLede.In(v.Page.Lang) }</p>
+					<p class="hint">
+						@templ.Raw(tHostsHint.In(v.Page.Lang))
+					</p>
+					<p class="hint">{ tTargetsLede.In(v.Page.Lang) }</p>
 				}
 			</div>
+			if v.Decl != nil {
+				@observeDecl(v.Page, *v.Decl)
+			}
 			if v.Remote {
 				@hostProblemList(v)
 				<div class="metrics">
@@ -40,20 +42,26 @@ templ observePage(v ObserveView) {
 						</div>
 					}
 				</div>
-				<div class="helped">
-					<h3>{ tHostsHead.In(v.Page.Lang) }</h3>
-					@help(v.Page.Lang, tHostsHead.In(v.Page.Lang)) {
-						<p class="hint">{ tHostsLede.In(v.Page.Lang) }</p>
-						<p class="hint">
-							@templ.Raw(tHostsHint.In(v.Page.Lang))
-						</p>
-					}
-				</div>
+				if v.Targets.DeclUnknown {
+					<p class="msg bad" data-targets="decl-unknown">{ tTargetsDeclUnknown.In(v.Page.Lang) }</p>
+				}
+				// 결과의 시각은 노드마다 되풀이하지 않고 여기 한 번 적는다. 가장 최근 실행이 실패했으면 그 시각을 따로 적는다
+				// (직전 성공 결과와 구분된다).
+				if v.Targets.CurrentText(v.Page.Lang) != "" {
+					<p class="hint" data-targets-current>{ v.Targets.CurrentText(v.Page.Lang) }</p>
+				}
+				if v.Targets.FailedText(v.Page.Lang) != "" {
+					<p class="msg bad" data-targets-failed>{ v.Targets.FailedText(v.Page.Lang) }</p>
+				}
 				@hostsForm(v)
-				@observeTargets(v.Page.Lang, v.Targets)
-				<div class="helped">
-					<h3 id="observe-run">{ tRunHead.In(v.Page.Lang) }</h3>
-					@help(v.Page.Lang, tRunHead.In(v.Page.Lang)) {
+			} else {
+				<p class="msg" data-observe="no-remote">{ tObsNoRemote.In(v.Page.Lang) }</p>
+			}
+			if v.Remote {
+				<div class="section-label helped" id="observe-access">
+					<h3 id="observe-run">{ tObsPartAccess.In(v.Page.Lang) }</h3>
+					@help(v.Page.Lang, tObsPartAccess.In(v.Page.Lang)) {
+						<p class="hint">{ tObserveLede.In(v.Page.Lang) }</p>
 						<p class="hint">{ tRunLede.In(v.Page.Lang) }</p>
 					}
 				</div>
@@ -87,8 +95,6 @@ templ observePage(v ObserveView) {
 				}
 				// 지금 결과가 화면의 관측에서 왔든 pqcota 수집에서 왔든 같은 경고를 낸다.
 				@jcaUnconfirmed(v.Page.Lang, v.Run.JCAUnconfirmed)
-			} else {
-				<p class="msg" data-observe="no-remote">{ tObsNoRemote.In(v.Page.Lang) }</p>
 			}
 			if v.Scope != nil || v.HasResults {
 				<div class="section-label" id="observe-scope-ingest">
@@ -291,28 +297,27 @@ templ hostProblemList(v ObserveView) {
 templ hostsForm(v ObserveView) {
 	<form method="post" action={ templ.SafeURL(HostsSavePath) } data-guard="">
 		@csrfField(v.Page)
-		<fieldset>
-			<legend>{ tHostsLegend.In(v.Page.Lang) }</legend>
+		<fieldset class="plain">
 			<div class="table-wrap">
 				<table class="editable" role="table">
 					<thead role="rowgroup">
 						<tr role="row">
-							<th role="columnheader" style="width:6.5rem">{ tColNodeID.In(v.Page.Lang) }</th>
-							<th role="columnheader" style="width:7.5rem">{ tColName.In(v.Page.Lang) }</th>
-							<th role="columnheader" style="width:7.5rem">{ tColIP.In(v.Page.Lang) }</th>
-							<th role="columnheader" style="width:4.5rem">{ tColPort.In(v.Page.Lang) }</th>
-							<th role="columnheader" style="width:5.5rem">{ tColUser.In(v.Page.Lang) }</th>
-							<th role="columnheader" style="width:28%">{ tColKey.In(v.Page.Lang) }</th>
-							<th role="columnheader" style="width:6rem">{ tColOS.In(v.Page.Lang) }</th>
-							<th role="columnheader" style="width:5.5rem">{ tColConn.In(v.Page.Lang) }</th>
+							<th role="columnheader" style="width:7rem">{ tColNodeID.In(v.Page.Lang) }</th>
+							<th role="columnheader" style="width:8.5rem">{ tColState.In(v.Page.Lang) }</th>
+							<th role="columnheader" style="width:10rem">{ tColDisplayName.In(v.Page.Lang) }</th>
+							<th role="columnheader" style="width:9rem">{ tColAccessIP.In(v.Page.Lang) }</th>
+							<th role="columnheader" style="width:5rem">{ tColPort.In(v.Page.Lang) }</th>
+							<th role="columnheader" style="width:6rem">{ tColUser.In(v.Page.Lang) }</th>
+							<th role="columnheader">{ tColKey.In(v.Page.Lang) }</th>
+							<th role="columnheader" style="width:6.5rem">{ tColOS.In(v.Page.Lang) }</th>
+							<th role="columnheader" style="width:6rem">{ tColConn.In(v.Page.Lang) }</th>
 							<th role="columnheader" style="width:4.5rem">{ tColPass.In(v.Page.Lang) }</th>
-							<th role="columnheader" style="width:4rem"></th>
 						</tr>
 					</thead>
 					<tbody role="rowgroup" id={ rowsID(KindHost) }>
 						for i, h := range v.Hosts {
 							if !h.Orphan {
-								@hostRow(v.Page.Lang, i, h)
+								@hostRow(v.Page.Lang, i, h, v.Targets.Row(h.NodeID))
 							}
 						}
 					</tbody>
@@ -331,9 +336,9 @@ templ hostsForm(v ObserveView) {
 }
 
 // hostRow — 노드 한 대에 붙는 방법. OS와 접속 방법은 상류가 받는 값만 고른다.
-templ hostRow(l Lang, i int, h HostRow) {
+templ hostRow(l Lang, i int, h HostRow, t TargetRow) {
 	{{ n := strconv.Itoa(i) }}
-	<tr role="row">
+	<tr role="row" data-target-node={ h.NodeID } data-target-state={ t.State } data-target-access={ strconv.FormatBool(t.HasAccess) }>
 		// 노드 ID는 선언의 이름이다. 입력 칸이 아니다.
 		<td role="cell" data-label={ tColNodeID.In(l) } data-host-node={ h.NodeID } data-host-access={ strconv.FormatBool(h.Was != "") }>
 			<input type="hidden" name={ "host.was." + n } value={ h.Was }/>
@@ -341,10 +346,18 @@ templ hostRow(l Lang, i int, h HostRow) {
 			<input type="hidden" name={ "host.row." + n } value={ hostRowDeclared }/>
 			<code>{ h.NodeID }</code>
 		</td>
-		<td role="cell" data-label={ tColName.In(l) }><input type="text" name={ "host.name." + n } value={ h.Name } aria-label={ rowLabel(l, tRowHost, i+1, tColName.In(l)) }/></td>
-		<td role="cell" data-label={ tColIP.In(l) }><input type="text" name={ "host.ip." + n } value={ h.IP } aria-label={ rowLabel(l, tRowHost, i+1, tColIP.In(l)) }/></td>
+		// 상태는 노드 ID 바로 옆이다. 짧은 말만 적는다(시각은 표 위에 있다).
+		<td role="cell" data-label={ tColState.In(l) } data-target-text class={ templ.KV("must", t.State == TargetFailed) }>
+			if t.Node != "" {
+				{ t.Short(l) }
+			} else if h.Was == "" && h.Blank() {
+				<span class="hint">{ tHostEmpty.In(l) }</span>
+			}
+		</td>
+		<td role="cell" data-label={ tColDisplayName.In(l) }><input type="text" class="w-name" name={ "host.name." + n } value={ h.Name } aria-label={ rowLabel(l, tRowHost, i+1, tColDisplayName.In(l)) }/></td>
+		<td role="cell" data-label={ tColAccessIP.In(l) }><input type="text" class="w-ip" name={ "host.ip." + n } value={ h.IP } aria-label={ rowLabel(l, tRowHost, i+1, tColAccessIP.In(l)) }/></td>
 		<td role="cell" data-label={ tColPort.In(l) }><input type="number" min="1" max="65535" name={ "host.port." + n } value={ h.Port } aria-label={ rowLabel(l, tRowHost, i+1, tColPort.In(l)) }/></td>
-		<td role="cell" data-label={ tColUser.In(l) }><input type="text" name={ "host.user." + n } value={ h.User } aria-label={ rowLabel(l, tRowHost, i+1, tColUser.In(l)) }/></td>
+		<td role="cell" data-label={ tColUser.In(l) }><input type="text" class="w-user" name={ "host.user." + n } value={ h.User } aria-label={ rowLabel(l, tRowHost, i+1, tColUser.In(l)) }/></td>
 		<td role="cell" data-label={ tColKey.In(l) }><input type="text" class="wide" name={ "host.key." + n } value={ h.Key } title={ h.Key } placeholder="~/.ssh/id_ed25519" aria-label={ rowLabel(l, tRowHost, i+1, tColKey.In(l)) }/></td>
 		<td role="cell" data-label={ tColOS.In(l) }>
 			<select name={ "host.os." + n } aria-label={ rowLabel(l, tRowHost, i+1, tColOS.In(l)) }>
@@ -363,11 +376,6 @@ templ hostRow(l Lang, i int, h HostRow) {
 				{ tPassSet.In(l) }
 			} else {
 				{ "–" }
-			}
-		</td>
-		<td role="cell" data-label="">
-			if h.Was == "" && h.Blank() {
-				<span class="hint">{ tHostEmpty.In(l) }</span>
 			}
 		</td>
 	</tr>

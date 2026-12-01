@@ -17,12 +17,11 @@ templ declNextPage(v DeclView) {
 		// 했으므로 울타리를 친다.
 		<div class="ui-next">
 			@declRefused(v)
-			<p class="eyebrow">{ tNextDeclEyebrow.In(v.Page.Lang) }</p>
 			if v.Page.ObserveOpen() {
 				<p class="hint"><a href={ templ.SafeURL(ScreenObserve + "?" + LangParam + "=" + string(v.Page.Lang) + "#observe-decl") } data-decl-back>{ tScopeBackObserve.In(v.Page.Lang) }</a></p>
 			}
 			<div class="helped">
-				<h2>{ tNextDeclHead.In(v.Page.Lang) }</h2>
+				<h2 class="eyebrow">{ tNextDeclEyebrow.In(v.Page.Lang) }</h2>
 				@help(v.Page.Lang, v.Page.Title) {
 					<p class="hint">{ tNextDeclLede.In(v.Page.Lang) }</p>
 				}

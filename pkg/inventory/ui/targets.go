@@ -61,6 +61,21 @@ func (r TargetRow) StateText(l Lang) string {
 	return tTargetReady.In(l)
 }
 
+// Short — 노드 표의 상태 칸에 적는 짧은 말. 시각은 적지 않는다(표 위의 CurrentText · FailedText가 한 번씩 적는다).
+func (r TargetRow) Short(l Lang) string {
+	switch r.State {
+	case TargetUnready:
+		return tTargetShortUnready.In(l)
+	case TargetFailed:
+		return tTargetShortFailed.In(l)
+	case TargetObserved:
+		return tTargetShortObserved.In(l)
+	case TargetReady:
+		return tTargetReady.In(l)
+	}
+	return ""
+}
+
 // OrphanHost — 접근 정보에는 있고 선언에는 없는 행. Row는 그 행이 시작하는 파일의 줄 번호다(머리글이 1행이다). 운영자가
 // 편집기에서 찾을 자리다.
 type OrphanHost struct {
@@ -141,4 +156,53 @@ func (s RunState) Short(l Lang) string {
 		return t.In(l)
 	}
 	return string(s)
+}
+
+// Row — 그 노드의 상태 줄. 없으면 빈 값이다(선언을 읽지 못했을 때).
+func (t ObserveTargets) Row(node string) TargetRow {
+	for _, r := range t.Rows {
+		if r.Node == node {
+			return r
+		}
+	}
+	return TargetRow{}
+}
+
+func targetTime(t time.Time) string { return t.Local().Format("2006-01-02 15:04 MST") }
+
+// CurrentText — 지금 결과가 언제의 것인가. 표 위에 한 번 적는다. 결과에 든 노드가 없으면 빈 값이다. 화면 밖에서 받은 결과는
+// 시각을 모르므로 그렇게 적는다.
+func (t ObserveTargets) CurrentText(l Lang) string {
+	var at time.Time
+	in := false
+	for _, r := range t.Rows {
+		if !r.InResults {
+			continue
+		}
+		in = true
+		if r.ObservedAt.After(at) {
+			at = r.ObservedAt
+		}
+	}
+	switch {
+	case !in:
+		return ""
+	case at.IsZero():
+		return tTargetsCurrentOut.In(l)
+	}
+	return tTargetsCurrent.F(l, targetTime(at))
+}
+
+// FailedText — 가장 최근 실행이 실패한 노드가 있으면 그 실행이 끝난 때. 직전 성공 결과의 시각과 따로 적는다.
+func (t ObserveTargets) FailedText(l Lang) string {
+	var at time.Time
+	for _, r := range t.Rows {
+		if r.State == TargetFailed && r.FailedAt.After(at) {
+			at = r.FailedAt
+		}
+	}
+	if at.IsZero() {
+		return ""
+	}
+	return tTargetsLastFailed.F(l, targetTime(at))
 }

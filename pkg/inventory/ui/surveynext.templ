@@ -10,15 +10,21 @@ import "strconv"
 templ surveyNextPage(v SurveyView) {
 	@nextShell(v.Page.withHelpAll()) {
 		<div class="ui-next">
-			// 화면의 제목은 「02 · 대조」 하나다. 상태 낱말의 뜻과 수를 세는 방식은 접지 않고 바로 보인다: 아래의 수와 표를 읽는
-			// 데 필요하다(사용자 결정). 필수 판정 대상의 수는 아래 카드 한 곳에만 적는다(그 옆에 「판정 큐 열기」가 있다).
-			<h2 class="eyebrow">{ tNextSurveyEyebrow.In(v.Page.Lang) }</h2>
-			<div class="survey-reading" data-survey-reading>
-				<p class="hint">{ tNextSurveyLede.In(v.Page.Lang) }</p>
-				<p class="hint">
-					@templ.Raw(tSurveyStatesHelp.In(v.Page.Lang))
-				</p>
-				<p class="hint">{ tSurveyCountHelp.In(v.Page.Lang) }</p>
+			{{ s := v.Summary() }}
+			// 화면의 제목은 「02 · 대조」 하나다(화면을 설명하는 제목 문장은 두지 않는다). 화면이 하는 일, 상태 낱말의 뜻, 수를
+			// 세는 방식은 제목 옆의 ?에 접는다. 필수 판정 대상의 수는 아래 카드 한 곳에만 적는다(그 옆에 「판정 큐 열기」가 있다).
+			<div class="helped">
+				<h2 class="eyebrow">{ tNextSurveyEyebrow.In(v.Page.Lang) }</h2>
+				@help(v.Page.Lang, v.Page.Title) {
+					<p class="hint">{ tNextSurveyLede.In(v.Page.Lang) }</p>
+					<p class="hint">
+						@templ.Raw(tSurveyStatesHelp.In(v.Page.Lang))
+					</p>
+					<p class="hint">{ tSurveyCountHelp.In(v.Page.Lang) }</p>
+					if s.Excluded > 0 {
+						<p class="hint">{ tNextSurveyExcluded.F(v.Page.Lang, s.Excluded) }</p>
+					}
+				}
 			</div>
 			@surveySource(v)
 			@surveyNextMetrics(v)
@@ -109,7 +115,7 @@ templ surveyNextTodo(v SurveyView) {
 		</div>
 	}
 	if s.Excluded > 0 {
-		<p class="hint" data-survey-excluded={ strconv.Itoa(s.Excluded) }>{ tNextSurveyExcluded.F(v.Page.Lang, s.Excluded) }</p>
+		<p class="hint" data-survey-excluded={ strconv.Itoa(s.Excluded) }>{ tNextSurveyExcludedShort.F(v.Page.Lang, s.Excluded) }</p>
 	}
 }
 

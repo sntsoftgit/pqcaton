@@ -264,7 +264,7 @@ templ rowFragment(l Lang, kind string, node, i int) {
 		case KindEdge:
 			@edgeRow(l, i, DeclEdge{}, nil)
 		case KindHost:
-			@hostRow(l, i, HostRow{})
+			@hostRow(l, i, HostRow{}, TargetRow{})
 	}
 	@addRow(l, kind, node, i+1, true)
 }

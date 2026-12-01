@@ -14,9 +14,8 @@ import (
 templ reviewNextPage(v ReviewView) {
 	@nextShell(v.Page.withHelpAll()) {
 		<div class="ui-next">
-			<p class="eyebrow">{ tNextReviewEyebrow.In(v.Page.Lang) }</p>
 			<div class="helped">
-				<h2>{ tNextReviewHead.In(v.Page.Lang) }</h2>
+				<h2 class="eyebrow">{ tNextReviewEyebrow.In(v.Page.Lang) }</h2>
 				@help(v.Page.Lang, v.Page.Title) {
 					<p class="hint">{ tNextReviewLede.In(v.Page.Lang) }</p>
 				}
