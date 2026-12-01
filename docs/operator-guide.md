@@ -656,9 +656,13 @@ The four step cards at the top of the screen are the procedure, in order: 01 Obs
 04 Provisioning. Each card shows where that step stands, and 03, the step that finalizes, also shows the finalize state (not
 finalized, finalized, superseded, recovery required).
 
-**01 Observation has three sections.** Each section's explanation is folded under the `?` next to its title, and "Show this
-screen's help" at the top opens them all. The screen itself keeps the titles, the current state and the next action. Where
-something is blocked, one line says why and what to do, and the long procedure is under "How to fix".
+**01 Observation and 02 Reconciliation keep their explanations folded.** Each section's explanation is under the `?` next to
+its title, and "Show this screen's help" at the top opens them all. The screen itself keeps the titles, the current state and
+the next action. Where something is blocked, one line says why and what to do, and the long procedure is under "How to fix".
+In 02, the meaning of the state words (CONFIRMED, UNDECLARED, UNOBSERVED) and how they are counted are under the `?` next to
+the screen title.
+
+**01 Observation has three sections.**
 
 1. **Target nodes and expected state.** Register each node to observe once, and write the crypto assets and communications
    that should be on it (the declaration, `declaration.json`). "Edit the target nodes and expected state" in the section

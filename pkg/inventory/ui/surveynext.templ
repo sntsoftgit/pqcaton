@@ -8,22 +8,38 @@ import "strconv"
 // 남아 있으면 UNOBSERVED는 아직 「없다」가 아니라 「못 봤다」이고, 그것을 부재로 확정하면
 // 실재하는 자산이 장부에서 사라진다. 그래서 판정 수보다 그것을 먼저 띄운다.
 templ surveyNextPage(v SurveyView) {
-	@nextShell(v.Page) {
+	@nextShell(v.Page.withHelpAll()) {
 		<div class="ui-next">
 			{{ s := v.Summary() }}
 			<p class="eyebrow">{ tNextSurveyEyebrow.In(v.Page.Lang) }</p>
-			if s.ToJudge > 0 {
-				<h2>{ tNextSurveyHead.F(v.Page.Lang, s.ToJudge) }</h2>
-			} else {
-				<h2>{ tNextSurveyHeadDone.In(v.Page.Lang) }</h2>
-			}
-			<p class="lede">{ tNextSurveyLede.In(v.Page.Lang) }</p>
+			// 설명(무엇을 하는 화면인가, 상태 낱말의 뜻, 수를 세는 방식)은 제목 옆의 ?에 접는다.
+			<div class="helped">
+				if s.ToJudge > 0 {
+					<h2>{ tNextSurveyHead.F(v.Page.Lang, s.ToJudge) }</h2>
+				} else {
+					<h2>{ tNextSurveyHeadDone.In(v.Page.Lang) }</h2>
+				}
+				@help(v.Page.Lang, v.Page.Title) {
+					<p class="hint">{ tNextSurveyLede.In(v.Page.Lang) }</p>
+					<p class="hint">
+						@templ.Raw(tSurveyStatesHelp.In(v.Page.Lang))
+					</p>
+					<p class="hint">{ tSurveyCountHelp.In(v.Page.Lang) }</p>
+					if s.Excluded > 0 {
+						<p class="hint">{ tNextSurveyExcluded.F(v.Page.Lang, s.Excluded) }</p>
+					}
+				}
+			</div>
 			@surveySource(v)
 			@surveyNextMetrics(v)
 			@surveyActivationNote(v)
 			@surveyNextTodo(v)
-			<h3 id={ surveyEditAnchor }>{ tNextSurveyDetail.In(v.Page.Lang) }</h3>
-			<p class="lede">{ tNextSurveyDetailLede.In(v.Page.Lang) }</p>
+			<div class="helped">
+				<h3 id={ surveyEditAnchor }>{ tNextSurveyDetail.In(v.Page.Lang) }</h3>
+				@help(v.Page.Lang, tNextSurveyDetail.In(v.Page.Lang)) {
+					<p class="hint">{ tNextSurveyDetailLede.In(v.Page.Lang) }</p>
+				}
+			</div>
 			@surveyBody(v)
 		</div>
 	}
@@ -103,7 +119,7 @@ templ surveyNextTodo(v SurveyView) {
 		</div>
 	}
 	if s.Excluded > 0 {
-		<p class="hint" data-survey-excluded={ strconv.Itoa(s.Excluded) }>{ tNextSurveyExcluded.F(v.Page.Lang, s.Excluded) }</p>
+		<p class="hint" data-survey-excluded={ strconv.Itoa(s.Excluded) }>{ tNextSurveyExcludedShort.F(v.Page.Lang, s.Excluded) }</p>
 	}
 }
 

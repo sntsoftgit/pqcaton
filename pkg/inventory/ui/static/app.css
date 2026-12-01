@@ -184,7 +184,11 @@ body.wb .brand span { color: var(--blue); }
 .ui-next .helped { margin: 1.3rem 0 .6rem; }
 .ui-next .helped::after { content: ""; display: block; clear: both; }
 .ui-next .section-label.helped { display: block; }
-.ui-next .helped > h3 { float: left; margin: 0 .5rem 0 0; line-height: 1.7rem; }
+.ui-next .helped > h2, .ui-next .helped > h3, .ui-next .helped > h4 { float: left; margin: 0 .5rem 0 0; line-height: 1.7rem; }
+/* 읽기만 하는 상자(02의 관측 · 자산 · 엣지 · 토폴로지). 적는 칸이 없어 fieldset이 아니라 구역으로 두고 제목 옆에 ?를 둔다. */
+.ui-next .box { border: 1px solid var(--line); border-radius: 8px; margin: 1rem 0; padding: 1rem; min-width: 0; }
+.ui-next .box > .helped { margin-top: 0; }
+.ui-next .box > .helped > h4 { font-size: 1rem; font-weight: 600; }
 .ui-next .help > summary { display: inline-flex; align-items: center; justify-content: center; width: 1.7rem; height: 1.7rem;
   box-sizing: border-box; border: 1px solid var(--line); border-radius: 50%; color: var(--muted); font-size: .85rem;
   font-weight: 700; cursor: pointer; list-style: none; user-select: none; }

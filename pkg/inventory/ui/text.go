@@ -1167,7 +1167,17 @@ var (
 	tNextSurveyNoneToJudge = T{KO: "판정할 항목이 없습니다", EN: "Nothing is waiting for a judgment"}
 	tSurveyExcluded        = T{KO: "정책 제외", EN: "excluded by policy"}
 
-	tNextSurveyDetail     = T{KO: "자산과 엣지 원본", EN: "The assets and edges themselves"}
+	tNextSurveyDetail = T{KO: "자산과 엣지 원본", EN: "The assets and edges themselves"}
+	// 02의 화면 도움말: 상태 낱말의 뜻과 수를 세는 방식. 화면에는 수와 상태만 남긴다.
+	tSurveyStatesHelp = T{
+		KO: "<b>CONFIRMED</b>는 선언했고 관측된 것, <b>UNDECLARED</b>는 관측됐지만 선언에 없는 것, <b>UNOBSERVED</b>는 선언했지만 관측되지 않은 것입니다. UNOBSERVED는 「없다」가 아니라 「보지 못했다」일 수 있습니다.",
+		EN: "<b>CONFIRMED</b> is declared and observed, <b>UNDECLARED</b> is observed but not declared, and <b>UNOBSERVED</b> is declared but not observed. UNOBSERVED may mean \"not seen\" rather than \"not there\"."}
+	tSurveyCountHelp = T{
+		KO: "위의 세 수는 암호 자산을 센 것입니다. 「사람이 확인할 항목」은 선언과 어긋난 자산(UNDECLARED · UNOBSERVED) 가운데 암호 자산 스코프 정책이 빼지 않은 것이고, 03 판정의 필수 판정에 오르는 항목과 같습니다. 통신 엣지의 상태는 아래 「통신 엣지」 표에 있습니다.",
+		EN: "The three numbers above count crypto assets. The items that need a person are the assets that diverge from the declaration (UNDECLARED, UNOBSERVED) and are not excluded by the crypto asset scope policy; they are the same items as the mandatory judgments of 03. The states of communication edges are in the table below."}
+	tNextSurveyExcludedShort = T{
+		KO: "정책이 뺀 자산 %d개는 판정 큐에 오르지 않습니다.",
+		EN: "Assets excluded by the policy, which do not go to the review queue: %d."}
 	tNextSurveyDetailLede = T{
 		KO: "위의 숫자가 어느 줄에서 나왔는지 여기서 봅니다.",
 		EN: "This is where the numbers above come from."}
