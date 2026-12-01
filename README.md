@@ -1,5 +1,13 @@
 English · [한국어](README.ko.md)
 
+<div align="center" markdown>
+
+![PqCATON](docs/images/logo.svg)
+
+*Compare what was declared. Decide what changes. Approve the plan.*
+
+</div>
+
 # pqcaton
 
 **Overview** · [Release notes](RELEASE_NOTES.md) · [Journey](docs/journey.md) · [Design](docs/developers.md) · [Acceptance criteria](docs/testcases.md) · [Demo](demo/README.md) · [Structure diagram](#how-it-fits-together)

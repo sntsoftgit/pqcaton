@@ -56,10 +56,10 @@ does not fetch pqcota's tools when building. The changes:
 | File | Changed for pqcaton |
 |---|---|
 | `assemble.py` | One repository instead of five, pqcaton's destinations, `saas/` and the old-address pages left out, the first page and `ui-next.html` as site files, and a link that leaves the repository, points to nothing or is absolute stops the build instead of being kept |
-| `build.sh` | The version from the tag that points at `HEAD` (development otherwise), the Python and `pip freeze` checks, all `docs/*.md` kept at their old addresses, the hand-written pages' links to `main` pinned to the build's version, and `stamp.py` |
+| `build.sh` | The version from the tag that points at `HEAD` (development otherwise), the Python and `pip freeze` checks, all `docs/*.md` kept at their old addresses, the hand-written pages' links to `main` pinned to the build's version, `stamp.py`, and the mark and favicon copied from `docs/images` |
 | `check_site.py` | Also `<link>`, `<img>` and `<script>`, the kept source documents, the missing prefix and leaving the site as named problems, links to this repository's `main`, and the language marker words |
 | `langswitch.py` | `ui-next.html` is left alone as a hand-written page |
-| `mkdocs.base.yml` · `mkdocs.ko.base.yml` | No logo or favicon lines, and GitHub's heading anchors |
+| `mkdocs.base.yml` · `mkdocs.ko.base.yml` | pqcaton's own mark and favicon, and GitHub's heading anchors |
 
 `stamp.py`, `slugs.py`, `local.sh`, `python-version`, `freeze.txt` and the hashes in `requirements.txt` are new in pqcaton.
 

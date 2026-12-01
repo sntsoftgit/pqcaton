@@ -19,8 +19,8 @@ func TestCommittedImagesAreWhatTheGeneratorMakes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 5 {
-		t.Fatalf("the generator makes %d files, want 5", len(files))
+	if len(files) != 7 {
+		t.Fatalf("the generator makes %d files, want 7", len(files))
 	}
 	for rel, want := range files {
 		got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))

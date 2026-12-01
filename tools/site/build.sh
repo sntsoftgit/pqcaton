@@ -55,6 +55,8 @@ export PYTHONPATH="$S${PYTHONPATH:+:$PYTHONPATH}"   # mkdocs 설정이 slugs.git
 build() {  # build <dir> <lang> <pages> <base.yml> <label> <url> <note>
   python "$S/assemble.py" "$REPO" "$1" --lang "$2" --pages "$3" --ref "$REF" --site-prefix "$PREFIX" > "$1/assemble.txt"
   cat "$1/assemble.txt"
+  # 머리의 앰블럼과 파비콘(mkdocs 설정의 theme.logo · favicon). 문서 트리 안에 있어야 테마가 찾는다.
+  mkdir -p "$1/docs/assets/brand" && cp "$REPO/docs/images/mark-header.svg" "$REPO/docs/images/favicon.svg" "$1/docs/assets/brand/"
   ( cd "$1"
     cat "$4" nav.yml > mkdocs.yml
     sed -i "s#^site_name:.*#site_name: \"$5\"\nsite_url: $6\ncopyright: \"$7\"#" mkdocs.yml

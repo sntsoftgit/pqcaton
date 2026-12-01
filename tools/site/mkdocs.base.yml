@@ -1,11 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Great Honor <randyinthedev@gmail.com>
 # SPDX-FileCopyrightText: 2026 SNT Soft Co., Ltd.
 # SPDX-License-Identifier: Apache-2.0
-# pqcota tools/site(8a4e9bf0, v0.13.0)의 설정에서 가져왔다. pqcaton에는 앰블럼 그림이 없어 logo · favicon 줄을 뺐다.
+# pqcota tools/site(8a4e9bf0, v0.13.0)의 설정에서 가져왔다. 앰블럼과 파비콘은 pqcaton의 그림이다(docs/images, build.sh가 문서 트리로 복사한다).
 site_name: pqcaton
 docs_dir: docs
 theme:
   name: material
+  logo: assets/brand/mark-header.svg     # 머리의 앰블럼. 머리가 늘 밝으므로 다크 모드 판이 없는 것을 쓴다
+  favicon: assets/brand/favicon.svg
   palette:
     primary: white                       # 앰블럼 색(청록·강조색)이 머리 바탕에 묻히지 않게
   font: false

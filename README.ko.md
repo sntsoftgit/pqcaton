@@ -1,5 +1,13 @@
 [English](README.md) · 한국어
 
+<div align="center" markdown>
+
+![PqCATON](docs/images/logo.svg)
+
+*선언과 관측을 대조하고, 사람이 판정하고, 승인된 계획으로 바꿉니다.*
+
+</div>
+
 # pqcaton
 
 **개요** · [릴리스 노트](RELEASE_NOTES.ko.md) · [여정](docs/journey.ko.md) · [설계](docs/developers.ko.md) · [검증 기준](docs/testcases.ko.md) · [데모](demo/README.ko.md) · [구조 그림](#한-그림으로)
