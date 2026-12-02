@@ -35,7 +35,7 @@ jobs:
       # 관문 전부 → 빌드 → 테스트. 무엇을 재는지는 `Makefile`에 적혀 있다.
       - run: make
 
-      # 화면(`.templ`)을 고쳐 놓고 `make generate`를 안 돌린 날을 잡는다. `make`에 넣지
+      # 생성 원본(genpin · brandgen)을 고쳐 놓고 `make generate`를 안 돌린 날을 잡는다. `make`에 넣지
       # 않은 것은 이것만 망을 타기 때문이다 — CI는 망이 있으므로 여기서 본다.
       - run: make verify-generated
 

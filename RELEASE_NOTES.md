@@ -106,7 +106,7 @@ they are.
 - **A picture is checked before it is embedded.** When the SVG that `dot` wrote holds anything other than the elements, attributes and
   value forms Graphviz draws with, the whole picture is left out and the reason shows. If another version of Graphviz writes something
   outside this list, the reason can show in place of the picture. The tables and the DOT work regardless.
-- The order of the upgrade is in [operator guide, section 9, "v0.32.0 to v0.33.0"](docs/operator-guide.md#v0320-to-v0330).
+- The order of the upgrade is in [operator guide, section 9, "v0.32.0 to v0.33.0"](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.md#v0320-to-v0330).
 
 ### What was built
 
@@ -195,7 +195,7 @@ state format, the sessions and the plan format are the same as v0.31.1, so the w
   stays the contract word. On a narrow screen each item folds into one card.
 - **The six step cards and the inventory tab stand in one row in order.** The SSH key path field on 03 has a minimum width and widens
   when focused.
-- The order of the upgrade is in [operator guide, section 9, "v0.31.1 to v0.32.0"](docs/operator-guide.md#v0311-to-v0320).
+- The order of the upgrade is in [operator guide, section 9, "v0.31.1 to v0.32.0"](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.md#v0311-to-v0320).
 
 ### What was fixed
 
@@ -273,7 +273,7 @@ state format, the sessions and the plan format are the same as v0.31.1, so the w
   name and a sending side that is not under management are saved and pointed at as before too.
 - **The browser stops the same things first.** The `pattern` and `required` of the fields come from the same expressions as the
   server's check. A request that did not pass the browser's check is refused by the server.
-- The upgrade order is in [section 9 of the operator guide, "v0.31.0 to v0.31.1"](docs/operator-guide.md#v0310-to-v0311).
+- The upgrade order is in [section 9 of the operator guide, "v0.31.0 to v0.31.1"](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.md#v0310-to-v0311).
 
 ### What was fixed
 
@@ -342,7 +342,7 @@ created by a dedicated command while the query commands only read (v0.16.0).
   For an existing history, move the tables' owner to the schema role, then run `-init-schema`.
 - **06 does not take a collector signing key as the approval key.** A key made with `pqcota-keygen -collector` is refused in the approval
   key and verification key places with the state "collector".
-- The upgrade steps are in [operator guide section 9, "v0.30.0 to v0.31.0"](docs/operator-guide.md#v0300-to-v0310).
+- The upgrade steps are in [operator guide section 9, "v0.30.0 to v0.31.0"](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.md#v0300-to-v0310).
 
 ### What was fixed
 

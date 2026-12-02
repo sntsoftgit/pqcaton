@@ -38,9 +38,10 @@ If you cannot agree, **tell us in an issue instead of code.** Steps to reproduce
 The reason is not taste. Linking a copyleft library **makes the whole derivative follow its terms**, which blocks both distributing
 under BUSL and converting to Apache-2.0 on the Change Date.
 
-**It is not only Go modules.** The `.js` and `.css` the screen serves to the browser pass the same gate. They ship inside the binary, so
-they are part of the distribution. If you add such a file, write its path and SPDX identifier in `licenses.txt`, and **put the original
-LICENSE text it rests on next to the file** (`pkg/inventory/ui/static/LICENSE.htmx` is an example). Files we wrote are `BUSL-1.1`.
+**It is not only Go modules.** `.js` and `.css` files that ship inside the binary and go out to the browser pass the same gate, because
+they are part of the distribution. There are none in this repository now (the screen and its web assets are in the screen repository).
+If you add such a file, write its path and SPDX identifier in `licenses.txt`, and **put the original LICENSE text it rests on next to
+the file**. Files we wrote are `BUSL-1.1`.
 
 Do not replace them with CDN links. The screen breaks on a machine without a network, and a script coming from someone else's server
 is **something this gate cannot even see.**
@@ -93,36 +94,17 @@ English mixed in; left in Korean, the command speaks Korean.
 
 **Make them values, not sentences.** And one rule:
 
-> **The English belongs to the package that owns the fact, and the Korean belongs to the screen catalog (`pkg/inventory/ui/text*.go`).**
+> **The English belongs to the package that owns the fact, and the Korean belongs to the screen repository's text catalog.**
 
 With English in two places, one day only one side gets fixed, and that day the command and the screen describe the same problem
 differently. Code without Korean goes out in English, which is better than a blank.
 
 Examples are [`review.Warning`](pkg/inventory/review/build.go) (a code and an English sentence) and
-[`ui/text_more.go`](pkg/inventory/ui/text_more.go) (the Korean for that code). The declaration's problem list
+[`ui/text_more.go`](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/pkg/inventory/ui/text_more.go) (the Korean for that code). The declaration's problem list
 ([`decl.Problem`](pkg/inventory/decl/decl.go)) has only English, because the command prints where the problem is and the screen
 only reports the count.
 
-### Adding screen texts
-
-Write **both languages side by side** as `T{KO: …, EN: …}` in `pkg/inventory/ui/text.go`. Splitting them into files means one day only
-one side gets fixed. **IC-UI19** catches a missing one: it draws the whole screen in English and blocks if a single Korean character
-remains.
-
-## Changing the screen (`.templ`)
-
-Templates are written with [templ](https://templ.guide), and **the generated files (`*_templ.go`) are kept in the repository.** So a
-build needs no generator, and whoever runs `go get` on this repository installs no tool.
-
-If you changed a `.templ`:
-
-```
-make generate          # regenerate *_templ.go
-make verify-generated  # catch the day you changed it and forgot to run it
-```
-
-Put the generated files **in the same commit**. If you leave them out, the source is new but the screen shows the old one, and what you
-see no longer matches.
+How to add screen texts and how to change the screen (`.templ`) are in the contributing guide of the screen repository.
 
 ## About the base project (pqcota)
 
@@ -137,7 +119,7 @@ consumers.
 - One change per PR, split to a reviewable size
 - When you change code that has tests, change the tests with it
 - Run **`make`** before sending. It passes the license, text, style, document, case and format (`gofmt`) gates and goes on to build and
-  test. If you changed the screen (`.templ`), also run `make verify-generated`. **CI runs the same commands.** Green at your desk is
+  test. If you changed a generator (`tools/genpin`, `tools/brandgen`), also run `make verify-generated`. **CI runs the same commands.** Green at your desk is
   green there too
 - New source files (`.go`, `.sh`, `.py`, workflows) start with the two SPDX header lines, the same as the first two lines of other
   source files. If you forget, `make check-reuse` blocks it (it needs Docker, and CI runs it). For a new kind of file that cannot carry

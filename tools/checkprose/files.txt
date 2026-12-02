@@ -6,10 +6,6 @@
 # 화면이 갖는다」는 규칙에 따라 갈라 둔 것). ui-next.html 을 만들고 목록에 안 넣었더니 그 사이
 # 엠대시가 셋 들어갔다. 목록이라야 빠진 것이 보인다.
 
-pkg/inventory/ui/text.go
-pkg/inventory/ui/text_more.go
-pkg/inventory/ui/text_msg.go
-pkg/inventory/ui/text_notice.go
 
 docs/index.html
 docs/ui-next.html

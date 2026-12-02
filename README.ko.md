@@ -25,7 +25,8 @@ pqcota가 승인하고 실행할 수 있는 계획으로 만듭니다. 이 판�
 - 무엇이든 바꾸기 전에 **아무도 선언하지 않은 통신을 먼저 보려는 보안팀**
 - 계획을 받아 **조치마다 관측과 사람의 판정까지 되짚어야 하는 승인자와 감사자**
 
-코드를 읽지 않아도 됩니다. 화면(`pqcaton-ui`)이 단계를 따라 안내하고, 명령은 같은 일을 스크립트에서 합니다.
+이 리포에는 대조 · 판정 · 확정의 엔진과 그것을 부르는 명령이 있습니다. 단계를 따라 안내하는 검토 화면(`pqcaton-ui`)은 v0.33.0까지
+이 리포에 있었고, 그 뒤 판은 따로 배포합니다. v0.33.0의 화면과 운영자 안내서는 [그 태그](https://github.com/sntsoftgit/pqcaton/tree/v0.33.0)에서 볼 수 있습니다.
 
 ## 제공하는 결과
 
@@ -43,7 +44,7 @@ pqcota가 승인하고 실행할 수 있는 계획으로 만듭니다. 이 판�
 2. **대조와 리뷰.** pqcaton이 관측과 선언을 3-상태로 맞대고, 결정이 필요한 것을 리뷰 큐에 올립니다. 사람이 정책 단위나 항목
    단위로 판정합니다.
 3. **확정과 넘김.** 필수 판정과 서명이 모두 있어야 확정 관문을 지납니다. 계획은 pqcota의 승인 · 생성(`pqcota-approve` ·
-   `pqcota-provision`)으로 넘어가거나, 같은 기계에서 04 화면을 거칩니다.
+   `pqcota-provision`)으로 넘어가거나, 화면을 쓰면 04 화면을 거칩니다.
 
 ### 한 그림으로
 
@@ -63,14 +64,13 @@ flowchart LR
 
 ## 빠른 시작
 
-pqcaton 화면을 사용하려면 먼저 pqcota 이력용 PostgreSQL에 스키마와 조회 권한을 준비하고, `PQCOTA_DSN` 또는 `pqcota.env`로
-연결 정보를 설정해야 합니다. 화면은 시작할 때 연결과 필수 조회를 확인합니다. 처음 사용하는 분은 아래
-[데모 절차](#데모로-써-보기)를 따르거나, 운영자 안내서의 [pqcota 준비](docs/operator-guide.ko.md#pqcota-준비)부터 진행하십시오.
+처음 쓰는 분은 아래 데모로 한 바퀴 돌려 보거나, 이 리포를 빌드해 명령을 씁니다. 명령 가운데 pqcota 이력(PostgreSQL)을 읽는 것은
+`PQCOTA_DSN`으로 연결 정보를 받습니다([환경 변수](docs/environment-variables.ko.md)).
 
 | 길 | 이럴 때 | 끝나면 |
 |---|---|---|
-| [데모로 써 보기](#데모로-써-보기) | pqcota가 아직 없고, 먼저 한 바퀴 돌려 볼 때 | Docker로 띄운 노드 세 대와 pqcota 이력으로 01~04 화면을 한 바퀴 돕니다 |
-| [이 리포 빌드하기](#이-리포-빌드하기) | 내 노드를 관측하고 판정할 때 | 내 pqcota 이력에 연결된 화면이 뜹니다 |
+| [데모로 써 보기](#데모로-써-보기) | pqcota가 아직 없고, 먼저 한 바퀴 돌려 볼 때 | Docker로 띄운 노드 세 대와 pqcota 이력 위에서 대조부터 적용 · 되돌림까지 명령으로 한 바퀴 돕니다 |
+| [이 리포 빌드하기](#이-리포-빌드하기) | 내 노드의 관측 결과를 대조하고 판정할 때 | 명령 넷이 `bin/`에 만들어집니다 |
 
 <a id="써보기"></a>
 
@@ -80,7 +80,7 @@ pqcaton 화면을 사용하려면 먼저 pqcota 이력용 PostgreSQL에 스키�
 만듭니다.
 
 **필요한 것.** **Linux x86-64**(데모의 종단 검증을 한 곳입니다. macOS는 검증하지 않았습니다), Git, **Go**([`go.mod`](go.mod)에 적힌
-판), **Docker**, python3, **`gh`**(GitHub CLI 2.49 이상, `gh auth login`으로 로그인. 공식 수집기의 출처 증명을 확인할 때 씁니다).
+판), **Docker**, python3.
 
 **받기.** 이 리포와 상류 pqcota **v0.20.0**의 리포 다섯 개를 한 폴더 아래에 나란히 받습니다.
 
@@ -92,43 +92,37 @@ cd pqcaton/demo
 ```
 
 **다음.** 그 폴더(`pqcaton/demo`)에서 데모 안내의 [실행](demo/README.ko.md#실행) 절을 따릅니다. 끝나면
-`http://127.0.0.1:8765`에서 화면이 열립니다. 화면마다 무엇을 하는지는
-[화면을 차례로 지나기](demo/README.ko.md#화면을-차례로-지나기)에 있습니다.
+대조 결과와 거버넌스 토폴로지가 만들어집니다. 무엇을 하는지는
+[extend.sh가 하는 일](demo/README.ko.md#extendsh가-하는-일)에 있습니다.
 
 ### 이 리포 빌드하기
 
-pqcota 저장소를 별도로 받아 빌드할 필요는 없습니다. 아래 명령은 pqcaton을 빌드하고 도움말을 확인합니다. 화면을 실행하려면
-위의 이력 DB 준비가 필요합니다.
+pqcota 저장소를 별도로 받아 빌드할 필요는 없습니다. 아래 명령은 pqcaton을 빌드하고 도움말을 확인합니다.
 
 ```bash
 git clone --branch v0.33.0 https://github.com/sntsoftgit/pqcaton
 cd pqcaton
 go build -o bin/ ./inventory/cmd/...
-./bin/pqcaton-ui -h
+./bin/pqcaton-report -h
 ```
 
 마지막 줄이 도움말을 보이면 빌드된 것입니다. 도움말을 찍은 뒤 종료 코드 2로 끝나는 것은 정상입니다(`set -e`를 쓰는
-스크립트에서는 이 줄에서 멈춥니다). 명령은 `bin/`에 만들어지므로 `./bin/...`로 실행합니다(또는 `PATH`에 있는 폴더로
-옮깁니다).
-
-**화면 띄우기.** 운영자 안내서 [2절 「pqcota 준비」](docs/operator-guide.ko.md#pqcota-준비)의 1~5단계를 마친 뒤
-`./bin/pqcaton-ui -no-browser`를 실행합니다. `screen: http://127.0.0.1:8765/  (workspace …)` 줄이 나오면 화면이 뜬 것입니다.
-01 관측과 04 승인 서명에 필요한 준비도 [같은 2절](docs/operator-guide.ko.md#2-설치)에 있습니다.
+스크립트에서는 이 줄에서 멈춥니다). 명령은 `bin/`에 만들어지므로 `./bin/...`로 실행합니다(또는 `PATH`에 있는
+폴더로 옮깁니다).
 
 **빌드한 명령.**
 
 | 명령 | 하는 일 |
 |---|---|
-| `pqcaton-ui` | 화면(01 관측부터 04 프로비저닝까지) |
 | `pqcaton-decide` | 같은 판정 단계를 명령으로(`open` · `close` · `delta`) |
 | `pqcaton-report` | 모은 결과로 대조 보고서와 거버넌스 토폴로지를 만듭니다 |
 | `pqcaton-scope` | 자산 스코프 정책(계층 · 확정 · 활성화)을 명령으로 |
 | `pqcaton-collectors` | 상류 공식 수집기를 받고 확인합니다 |
 
-화면 없이 명령으로 한 바퀴 도는 방법은 [명령으로 한 바퀴](docs/journey.ko.md#명령으로-한-바퀴)에 있습니다. 코드를 고칠 때는
+명령으로 한 바퀴 도는 방법은 [명령으로 한 바퀴](docs/journey.ko.md#명령으로-한-바퀴)에 있습니다. 코드를 고칠 때는
 `make`를 씁니다. 리포의 관문을 먼저 돌린 뒤 빌드하고 시험합니다([빌드](docs/build.ko.md)).
 
-**받은 상류 모듈의 자리.** `go build`는 [`go.mod`](go.mod)에 적힌 상류 pqcota 모듈 넷도 함께 받습니다. 받은 모듈은 클론한 폴더가
+**받은 상류 모듈의 자리.** `go build`는 [`go.mod`](go.mod)에 적힌 상류 pqcota 모듈 셋도 함께 받습니다. 받은 모듈은 클론한 폴더가
 아니라 Go 모듈 캐시에 저장됩니다. 기본 위치는 `~/go/pkg/mod`이고, `go env GOMODCACHE`로 확인할 수 있습니다. 캐시는 이 기계의
 Go 프로젝트가 함께 쓰고 파일이 읽기 전용이라, 비울 때는 `rm` 대신 `go clean -modcache`를 씁니다. 그러면 모든 프로젝트의 캐시가
 지워지고, 다음 빌드 때 다시 받습니다.
@@ -137,7 +131,7 @@ Go 프로젝트가 함께 쓰고 파일이 읽기 전용이라, 비울 때는 `r
 
 | 하려는 것 | 읽을 곳 |
 |---|---|
-| 설치하고 매일 운영한다 | [운영자 안내서](docs/operator-guide.ko.md) |
+| 검토 화면(v0.33.0까지)을 설치하고 운영한다 | [v0.33.0 운영자 안내서](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md) |
 | 명령까지 처음부터 끝까지 따라간다 | [여정](docs/journey.ko.md) |
 | 왜 이렇게 만들었는지 본다 | [설계](docs/developers.ko.md) · [검증 기준](docs/testcases.ko.md) |
 | pqcota 데모 위에서 돌려 본다 | [데모](demo/README.ko.md) |
@@ -148,7 +142,7 @@ Go 프로젝트가 함께 쓰고 파일이 읽기 전용이라, 비울 때는 `r
 
 ## 맞는 조합
 
-이 리포는 pqcota **v0.20.0**(`pqcota-common` · `pqcota-inventory` · `pqcota-discovery` · `pqcota-provisioning` 넷을 같은 태그로,
+이 리포는 pqcota **v0.20.0**(`pqcota-common` · `pqcota-inventory` · `pqcota-discovery` 셋을 같은 태그로,
 `go.mod`가 고정)으로 만들고 그 판으로 종단 검증했습니다. pqcaton은 자기 안에 든 규칙 묶음(`pqcota-enrich/v4`)으로
 관측을 정규화하고 그 스냅샷 지문을 계획의 근거로 싣습니다. 그래서 상류의 `pqcota-ingest`와 `pqcota-provision`도 같은 규칙 묶음이어야
 합니다. 규칙 묶음이 v3인 pqcota v0.10.6 ~ v0.11.0에는 pqcaton [v0.28.0](https://github.com/sntsoftgit/pqcaton/tree/v0.28.0)을, v0.10.5
@@ -158,8 +152,8 @@ Go 프로젝트가 함께 쓰고 파일이 읽기 전용이라, 비울 때는 `r
 
 | 하지 않는 것 | 대신 |
 |---|---|
-| 수집 | pqcota의 수집기가 관측합니다. 화면은 운영자의 Ansible로 그것을 실행할 뿐입니다 |
-| 변경 적용 | 화면은 pqcota 생성기로 플레이북을 만들고, 별도 확인을 거쳐 L2 플레이북을 대상 노드에 적용합니다. 활성화와 되돌리기는 운영자가 수행합니다 |
+| 수집 | pqcota의 수집기가 관측합니다. 화면을 쓰면 화면이 운영자의 Ansible로 그것을 실행할 뿐입니다 |
+| 변경 적용 | 화면을 쓰면 화면이 pqcota 생성기로 플레이북을 만들고, 별도 확인을 거쳐 L2 플레이북을 대상 노드에 적용합니다. 활성화와 되돌리기는 운영자가 수행합니다 |
 | 대신 판정 | 판정할 것을 구조화할 뿐, **확정은 사람이 합니다** |
 | UNOBSERVED 확정 | 실재하는데 못 본 것인지 이미 없어진 것인지는 사람만 압니다 |
 

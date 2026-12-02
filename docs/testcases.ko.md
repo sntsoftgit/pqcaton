@@ -18,7 +18,7 @@
 
 ---
 
-검토 화면(`pqcaton-ui` · `pkg/inventory/ui`)의 케이스는 [화면 케이스 표](../inventory/cmd/pqcaton-ui/testcases.ko.md)에 있습니다.
+검토 화면(`pqcaton-ui`)의 케이스는 화면 리포(pqcaton-ui)의 케이스 표에 있습니다. 화면은 v0.33.0까지 이 리포에 있었고, 그때의 화면 케이스는 [v0.33.0 태그의 이 문서](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/testcases.ko.md)에 있습니다.
 
 ## 1. 테스트케이스
 
@@ -229,7 +229,7 @@
 | **[IC-W62](../pkg/inventory/rulesetround/activation_test.go) ✅** | 활성화를 적용 중 · 끝난 자리에서 멈춘 뒤 복구 · 정책 보관 자리가 이미 있음 | 정책 보관본 · 활성 정책 교체 · 옛 세션 보관본 · 새 세션 · 보고서 · 표지 · 영수증이 **다 있거나 다 없다.** 보관 자리가 있으면 `ErrExists`이고 아무것도 쓰지 않는다 |
 | **[IC-W63](../pkg/inventory/store/receipt_test.go) ✅** | 새 상태 디렉토리 · 옛 판(형식 1)의 상태 디렉토리에서 형식 1 영수증만 씀 · 정책 지문을 담은 확정(올리는 자리에서 멈춤 · 끝까지) · 형식 1 · 2가 아닌 상태 문서 | 새 상태 디렉토리는 형식 2다. 형식 1 영수증만 쓰는 동안 옛 상태는 형식 1로 남는다. **형식 2 영수증을 쓰기 직전에 상태 문서를 형식 2로 올린다**(ID와 0600 그대로). 올리는 자리에서 멈추면 영수증도 출력도 쓰지 않는다. 형식 1 · 2가 아니면 손상이다. v0.25.x 이하는 형식 1이 아니면 상태 디렉토리를 열지 않는다 |
 
-> IC-W37(`pqcaton-ui -recover-status`)은 화면이 재므로 [화면 케이스 표](../inventory/cmd/pqcaton-ui/testcases.ko.md)에 있습니다.
+> IC-W37(`pqcaton-ui -recover-status`)은 화면이 재므로 화면 리포의 케이스 표에 있습니다.
 
 ### P. 확정 계획 & 핸드오프 (§3.7, §5, [인벤토리 설계 §4](https://github.com/randyinthedev-hash/pqcota/blob/v0.9.1/inventory/design.md)) ✅
 | TC | Given → When | Then |
@@ -279,7 +279,7 @@
 | **[IC-P52](../pkg/inventory/review/upstream_v4_test.go) ✅** | JCA 결론이 있는 v3 세션을, JCA 자산이 배포본 둘(새 finding id)에 기대는 v4로 다시 세움 · 사라진 항목 하나 · 새 항목 하나 | **JCA 식별이 바뀐 항목의 결론은 현재 결론으로 넘어가지 않는다.** `Carry`는 아무것도 옮기지 않는다. 규칙 전환 회차는 현재 결론을 비우고 옛 결론을 참고값으로만 둔다. 보고서는 JCA 항목을 changed(근거 변경, 옛 finding과 새 finding, 옛 결론)로, 사라진 항목을 only-old로, 새 항목을 only-new로 가른다. 서명만으로는 확정되지 않는다. 옛 id와 새 id를 잇는 규칙은 없다 |
 | **[IC-P53](../pkg/inventory/rulesetround/rulesetround_test.go) ✅** | 상태 폴더 옆의 v0.28.0(v3) 세션 파일로 회차를 엶 · 같은 요청을 다시 | **v3 세션 파일로 v4 회차를 연다.** 세션 파일은 v4 새 세션이 되고(새 ID, 현재 결론 비움, 옛 결론은 참고값), 보관본은 v3 바이트 그대로이며, 보고서는 규칙 판이 v3에서 v4로 바뀌었다고 적는다. 같은 요청을 다시 보내면 아무것도 쓰지 않는다 |
 
-> IC-P34 ~ IC-P39(04 화면은 이 작업 폴더에서 확정한 계획에만 서명한다)는 화면이 재므로 [화면 케이스 표](../inventory/cmd/pqcaton-ui/testcases.ko.md)에 있습니다.
+> IC-P34 ~ IC-P39(04 화면은 이 작업 폴더에서 확정한 계획에만 서명한다)는 화면이 재므로 화면 리포의 케이스 표에 있습니다.
 
 ### E. 통신 엣지 대조와 토폴로지 ([인벤토리 설계 §6](https://github.com/randyinthedev-hash/pqcota/blob/v0.9.1/inventory/design.md)) 🔶: 엔진·렌더·저장 완료(unit); 라이브 관측은 network-collector([디스커버리 설계 §2.3](https://github.com/randyinthedev-hash/pqcota/blob/v0.9.1/discovery/design.md))가 공급
 | TC | Given → When | Then |
@@ -308,7 +308,7 @@
 | **[IC-X9](../tools/checklicenses/main_test.go) ✅** | `licenses.txt`에 적히지 않은 웹 자산 | 모듈과 똑같이 막는다. 관문을 넓힌 이유가 여기다. 예전에는 프런트 라이브러리를 받아 넣어도 초록이었다 |
 | [IC-X10](../tools/checklicenses/main_test.go) ✅ | 카피레프트 `.js` | 막는다. 프런트에는 GPL 라이브러리가 흔하다 |
 
-> IC-X11(싣고 있는 htmx의 기록)은 화면이 재므로 [화면 케이스 표](../inventory/cmd/pqcaton-ui/testcases.ko.md)에 있습니다.
+> IC-X11(싣고 있는 htmx의 기록)은 화면이 재므로 화면 리포의 케이스 표에 있습니다.
 
 ### T. 말의 경계 (`tools/checktext`) ✅
 | TC | Given → When | Then |
@@ -320,7 +320,7 @@
 
 ### U. 관측 실행부(`pkg/inventory/observerun`) ✅
 
-검토 화면이 부르는 01 관측 실행부입니다. 화면 자체의 케이스는 [화면 케이스 표](../inventory/cmd/pqcaton-ui/testcases.ko.md)에
+검토 화면이 부르는 01 관측 실행부입니다. 화면 자체의 케이스는 화면 리포의 케이스 표에
 있습니다. 양쪽 모두 옮기기 전의 번호를 그대로 씁니다.
 
 | TC | Given → When | Then |
@@ -401,12 +401,11 @@
 사람이 지키게 두었더니 백일흔넷 가운데 링크가 하나도 없었고, 두 주 동안 아무도 몰랐다.
 그래서 **약속을 지키는 일을 기계에 맡긴다.** 링크는 `-write`가 만든다.
 
-**케이스 표가 셋이다.** 인벤토리는 이 문서에, 검토 화면은
-[`inventory/cmd/pqcaton-ui/testcases.ko.md`](../inventory/cmd/pqcaton-ui/testcases.ko.md)에, 러너는
+**이 리포의 케이스 표는 둘이다.** 인벤토리는 이 문서에, 러너는
 [`saas/runner/README.md`](../saas/runner/README.md)에 있다. 코드가 거기 있으니 케이스도 거기
-있어야 한다. 관문이 셋을 함께 읽고, 문서마다 맡는 접두어(`IC` · `RUN`)만 그 문서에서 찾는다.
-인벤토리와 화면은 같은 `IC`를 쓰므로 표마다 읽는 시험 자리를 적고, 테스트 파일은 더 깊은 자리를
-적은 표에 속한다. 화면을 따로 된 리포로 옮기려고 표를 나눴고, 번호는 그대로다.
+있어야 한다. 관문이 둘을 함께 읽고, 문서마다 맡는 접두어(`IC` · `RUN`)만 그 문서에서 찾는다.
+같은 접두어를 표 둘이 나눠 맡을 때는 표마다 읽는 시험 자리를 적고, 테스트 파일은 더 깊은 자리를
+적은 표에 속한다. 화면 리포(pqcaton-ui)는 같은 엔진에 자기 표와 자리를 준다. 화면을 옮기며 표를 나눴고, 번호는 그대로다.
 
 **문서와 접두어의 목록은 코드가 아니라 [`tools/checkcases/docs.tsv`](../tools/checkcases/docs.tsv)에
 있다.** 엔진은 리포마다 같고 다른 것은 이 목록뿐이기 때문이다. 문서마다 접두어를 둘로 나눠 적는다.
@@ -557,6 +556,16 @@ SHA256SUMS)와, 증명 묶음이 파일의 다이제스트에 묶인 것을 흉�
 > **구현 위치**: 이 리포에는 엣지 대조 `pkg/inventory/reconcile/edge.go`와 토폴로지 DOT `pkg/inventory/reconcile/topology.go`가 있습니다. 등급 분류 pqcota-common의 `pkg/kernel/posture/`, 저장 pqcota-inventory의 `pkg/inventory/history`(Snapshot.Edges, Postgres `edges` JSONB), 관측 엣지 스키마 pqcota-common 계약의 `ObservedEdge`(CollectionResult.observed_edges)는 pqcota에 있습니다. 이 계약을 채우는 **network-collector(디스커버리 설계 §2.3, AF_PACKET)가 라이브 관측을 공급합니다**(대조 엔진은 합성 데이터로도 검증됩니다).
 
 ---
+
+### RC. 공개 문서의 판 (`tools/releasecheck`) ✅
+
+README · 판별 표 · 데모 안내 · `go.mod`가 같은 판을 가리키는지 잰다. 화면이 있을 때는 화면 시험이 함께 쟀고(v0.33.0 태그의
+IC-U112 · U144), 화면이 화면 리포로 간 뒤 공개 코어의 몫을 여기로 옮겼다. 발행 관문(`make release-check`)도 이 둘을 부른다.
+
+| TC | Given → When | Then |
+|---|---|---|
+| **[IC-RC1](../tools/releasecheck/versions_test.go) ✅** | 두 판 README의 `git clone --branch`와 릴리스 노트 맨 위 절의 판 | **같다.** 새 판을 내며 README를 두면 옛 판을 받게 된다 |
+| **[IC-RC2](../tools/releasecheck/versions_test.go) ✅** | 판별 표의 맨 위 줄, `go.mod`의 pqcota 계열 모듈, README · 데모 안내 · 맨 위 릴리스 노트 절이 적은 pqcota 판 | **판별 표의 pqcaton 판은 최신 릴리스이고, pqcota 판은 모두 `go.mod`가 고정한 하나의 판이다.** 모듈 하나만 다른 판이면 상류가 검증하지 않은 조합이 된다 |
 
 ## 2. 구현 순서 (pure 먼저)
 

@@ -27,7 +27,6 @@ SITE_FILES = {"docs/index.html": "", "docs/ui-next.html": "ui-next.html"}
 
 DEST = {
     "README.md": HOME,
-    "docs/operator-guide.md": "users/operator-guide.md",
     "docs/journey.md": "users/journey.md",
     "docs/compatibility.md": "users/compatibility.md",
     "demo/README.md": "demo/index.md",
@@ -147,7 +146,7 @@ def rewrite(text, src, ref, root, stats, problems):
 
 
 GROUPS = ["@home", "users/", "demo/", "developers/", "project/"]
-ORDER = ["users/operator-guide.md", "users/journey.md", "users/compatibility.md", "demo/index.md",
+ORDER = ["users/journey.md", "users/compatibility.md", "demo/index.md",
          "demo/expected-output/index.md", "developers/index.md", "developers/design.md", "developers/testcases.md",
          "developers/build.md", "developers/environment-variables.md", "developers/site.md", "developers/licensing.md",
          "project/release-notes.md", "project/contributing.md", "project/security.md", "project/cla.md"]

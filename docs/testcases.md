@@ -18,7 +18,7 @@ The implementation aims to pass these tests. The targets are `pkg/inventory/*` a
 
 ---
 
-The cases of the review screen (`pqcaton-ui`, `pkg/inventory/ui`) are in the [screen's case table](../inventory/cmd/pqcaton-ui/testcases.md).
+The cases of the review screen (`pqcaton-ui`) are in the case table of the screen repository (pqcaton-ui). The screen was part of this repository up to v0.33.0; its cases of that time are in [this document at the v0.33.0 tag](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/testcases.md).
 
 ## 1. Test cases
 
@@ -229,7 +229,7 @@ This is the single path that screens and commands go through when they change fi
 | **[IC-W62](../pkg/inventory/rulesetround/activation_test.go) ✅** | Activation stops mid-apply · at the finished point and recovers · the policy archive location already exists | Policy archive copy · active policy replacement · old session archive copy · new session · report · marker · processing record are **all present or all absent.** If the archive location exists, `ErrExists`, and nothing is written |
 | **[IC-W63](../pkg/inventory/store/receipt_test.go) ✅** | A new state directory · only format 1 processing records are written in a state directory of an old release (format 1) · a finalization carrying a policy fingerprint (stops at the upgrade point · runs to the end) · a state document that is neither format 1 nor 2 | A new state directory is format 2. While only format 1 processing records are written, the old state stays format 1. **The state document is upgraded to format 2 right before a format 2 processing record is written** (ID and 0600 unchanged). If it stops at the upgrade point, neither processing record nor output is written. If it is neither format 1 nor 2, it is corruption. v0.25.x and earlier do not open a state directory unless it is format 1 |
 
-> IC-W37 (`pqcaton-ui -recover-status`) is measured by the screen and is in the [screen's case table](../inventory/cmd/pqcaton-ui/testcases.md).
+> IC-W37 (`pqcaton-ui -recover-status`) is measured by the screen and is in the case table of the screen repository.
 
 ### P. Finalized plan & handoff (§3.7, §5, [Inventory design §4](https://github.com/randyinthedev-hash/pqcota/blob/v0.9.1/inventory/design.md)) ✅
 | TC | Given → When | Then |
@@ -279,7 +279,7 @@ This is the single path that screens and commands go through when they change fi
 | **[IC-P52](../pkg/inventory/review/upstream_v4_test.go) ✅** | A v3 session with a JCA conclusion, rebuilt under v4 where the JCA asset rests on two deployments (new finding ids) · one item gone · one new | **A conclusion whose JCA identity changed is not carried as current.** `Carry` moves nothing. The ruleset change round leaves the current conclusion empty and keeps the old one only as a reference value; the report marks the JCA item changed (evidence changed, old and new findings, previous conclusion), the gone item only-old and the new item only-new. A signature alone does not finalize. There is no rule linking old and new ids |
 | **[IC-P53](../pkg/inventory/rulesetround/rulesetround_test.go) ✅** | A round opened from a session file written by v0.28.0 (v3) next to the state folder · the same request again | **A v3 session file opens a v4 round.** The session file becomes a new v4 session (new id, current conclusions empty, old ones as reference values), the archive is the v3 bytes as they were, and the report says the ruleset went from v3 to v4. The same request again writes nothing |
 
-> IC-P34 to IC-P39 (the 04 screen signs only a plan that leads back to this workspace's finalize) are measured by the screen and are in the [screen's case table](../inventory/cmd/pqcaton-ui/testcases.md).
+> IC-P34 to IC-P39 (the 04 screen signs only a plan that leads back to this workspace's finalize) are measured by the screen and are in the case table of the screen repository.
 
 ### E. Communication edge reconciliation and topology ([Inventory design §6](https://github.com/randyinthedev-hash/pqcota/blob/v0.9.1/inventory/design.md)) 🔶: engine·render·store complete (unit); live observations are supplied by network-collector ([Discovery design §2.3](https://github.com/randyinthedev-hash/pqcota/blob/v0.9.1/discovery/design.md))
 | TC | Given → When | Then |
@@ -308,7 +308,7 @@ This is the single path that screens and commands go through when they change fi
 | **[IC-X9](../tools/checklicenses/main_test.go) ✅** | A web asset not listed in `licenses.txt` | Blocks it exactly like a module. This is why the gate was widened. Previously, dropping in a front-end library stayed green |
 | [IC-X10](../tools/checklicenses/main_test.go) ✅ | A copyleft `.js` | Blocks. GPL libraries are common on the front end |
 
-> IC-X11 (the vendored htmx is recorded) is measured by the screen and is in the [screen's case table](../inventory/cmd/pqcaton-ui/testcases.md).
+> IC-X11 (the vendored htmx is recorded) is measured by the screen and is in the case table of the screen repository.
 
 ### T. Text boundary (`tools/checktext`) ✅
 | TC | Given → When | Then |
@@ -321,7 +321,7 @@ This is the single path that screens and commands go through when they change fi
 ### U. Observation executor (`pkg/inventory/observerun`) ✅
 
 The 01 observation executor that the review screen calls. The screen's own cases are in the
-[screen's case table](../inventory/cmd/pqcaton-ui/testcases.md). Both keep the numbers they had before the move.
+case table of the screen repository. Both keep the numbers they had before the move.
 
 | TC | Given → When | Then |
 |---|---|---|
@@ -400,12 +400,12 @@ The opening of this document promises: **"the case number is the link to the tes
 people were left to keep that promise, not one of 174 cases had a link, and nobody noticed for two weeks.
 So **keeping the promise is left to a machine.** `-write` creates the links.
 
-**There are three case tables.** The inventory table is in this document, the review screen's in
-[`inventory/cmd/pqcaton-ui/testcases.md`](../inventory/cmd/pqcaton-ui/testcases.md), and the runner table in
+**This repository has two case tables.** The inventory table is in this document, and the runner table in
 [`saas/runner/README.md`](../saas/runner/README.md). The code is there, so its cases must be there
-too. The gate reads all three together and looks in each document only for the prefixes that document owns (`IC` · `RUN`).
-The inventory and the screen share `IC`, so each table lists the test roots it reads, and a test file belongs to the table
-with the deeper root. The tables were split so that the screen can move to its own repository; the numbers did not change.
+too. The gate reads both together and looks in each document only for the prefixes that document owns (`IC` · `RUN`).
+When two tables share a prefix, each lists the test roots it reads, and a test file belongs to the table with the deeper
+root. The screen repository (pqcaton-ui) gives the same engine its own table and roots. The tables were split when the
+screen moved; the numbers did not change.
 
 **The list of documents and prefixes is not in code but in [`tools/checkcases/docs.tsv`](../tools/checkcases/docs.tsv).**
 The engine is the same in every repository, and this list is the only thing that differs. Each document lists its prefixes in two groups.
@@ -556,6 +556,17 @@ each node's state from the run record, and tells whether the apply grant a previ
 > **Implementation location**: this repository contains edge reconciliation `pkg/inventory/reconcile/edge.go` and the topology DOT `pkg/inventory/reconcile/topology.go`. Grade classification (`pkg/kernel/posture/` in pqcota-common), storage (`pkg/inventory/history` in pqcota-inventory: Snapshot.Edges, Postgres `edges` JSONB), and the observed edge schema (`ObservedEdge` in the pqcota-common contract, CollectionResult.observed_edges) are in pqcota. **The network-collector (discovery design §2.3, AF_PACKET), which fills this contract, supplies live observations** (the reconciliation engine is also verified with synthetic data).
 
 ---
+
+### RC. Versions in the public documents (`tools/releasecheck`) ✅
+
+Checks that the README, the compatibility table, the demo guide and `go.mod` name the same versions. While the screen was
+here, the screen's tests measured this too (IC-U112 · U144 at the v0.33.0 tag); after the screen moved to its own
+repository, the public core's share moved here. The release gate (`make release-check`) runs both.
+
+| TC | Given → When | Then |
+|---|---|---|
+| **[IC-RC1](../tools/releasecheck/versions_test.go) ✅** | `git clone --branch` in both README editions and the version of the top section of the release notes | **They are the same.** Leaving the README as it was when releasing a new version makes people fetch the old one |
+| **[IC-RC2](../tools/releasecheck/versions_test.go) ✅** | The top row of the compatibility table, the pqcota modules in `go.mod`, and the pqcota version named by the README · the demo guide · the top release-notes section | **The table's pqcaton version is the latest release, and every pqcota version is the one version `go.mod` pins.** One module at another version makes a combination upstream never verified |
 
 ## 2. Implementation order (pure first)
 

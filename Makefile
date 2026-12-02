@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 SNT Soft Co., Ltd.
 # SPDX-License-Identifier: BUSL-1.1
-.PHONY: all e2e-demo test-pg check-licenses check-text check-prose prose-baseline check-lang check-docs check-cases check-fmt check-modzip check-releasecheck build test generate verify-generated check-reuse release-check release-check-fast release-verify
+.PHONY: all test-pg check-licenses check-text check-prose prose-baseline check-lang check-docs check-cases check-fmt check-modzip check-releasecheck build test generate verify-generated check-reuse release-check release-check-fast release-verify
 
 all: check-licenses check-text check-prose check-lang check-docs check-cases check-fmt check-modzip check-releasecheck build test
 
@@ -115,29 +115,15 @@ test-pg:
 	if printf '%s\n' "$$out" | grep -qF -- "$$PQCOTA_TEST_DSN"; then echo "✗ test-pg: the DSN appeared in the test output"; exit 1; fi; \
 	echo "✓ Postgres tests passed (no skips, IC-S26 and IC-S28 included): $(PG_PKGS)"
 
-# 데모 종단 검증(IC-U152). 상류 pqcota 데모를 처음부터 띄우므로 일반 make에는 넣지 않는다. 필요한 환경(PQCOTA_DIR과
-# 상류 다섯 리포 · docker · go · python3)이 없으면 건너뛰지 않고 실패한다. 릴리스 전에 전용 환경에서 반드시 통과시킨다.
-e2e-demo:
-	go test -tags e2edemo -count=1 -timeout 60m -v ./demo/e2e/
-
-# ── 화면 템플릿 ────────────────────────────────────────────────────────────
-#
-# templ이 .templ을 *_templ.go로 옮긴다. **생성물을 리포에 함께 둔다.** 그래서
-# 빌드에는 생성기가 필요 없고, 이 리포를 `go get` 하는 쪽도 도구를 깔지 않는다.
-# 화면(.templ)을 고친 사람만 이것을 돌리고 결과를 함께 커밋한다.
-TEMPL := github.com/a-h/templ/cmd/templ@v0.3.1020
-
+# 생성물: 수집기 판 고정(genpin)과 브랜드 그림(brandgen). **생성물을 리포에 함께 둔다.** 원본을 고친 사람이 이것을 돌리고
+# 결과를 함께 커밋한다. 화면 템플릿(templ)과 데모 종단 검증(e2e-demo)은 화면과 함께 화면 리포(pqcaton-ui)로 갔다.
 generate:
-	go run $(TEMPL) generate
 	go run ./tools/genpin
 	go run ./tools/brandgen
 
 # 고쳐 놓고 안 돌린 날을 잡는다. 그대로 두면 **화면은 예전 것이 뜨는데 소스는 새것**이라,
 # 무엇을 보고 있는지가 어긋난다. all에 넣지 않은 것은 이것만 망을 타기 때문이다.
 verify-generated:
-	@go run $(TEMPL) generate
-	@git diff --exit-code -- '*_templ.go' \
-		|| { echo "✗ .templ 을 고치고 make generate 를 안 돌렸다. 생성물을 함께 커밋할 것"; exit 1; }
 	@go run ./tools/genpin -check
 	@go run ./tools/brandgen -check
 

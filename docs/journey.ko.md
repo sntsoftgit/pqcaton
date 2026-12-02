@@ -107,7 +107,7 @@ flowchart TB
 | `pqcaton-decide open` *(지름길)* | **명령을 실행한 그 기계 자신**을 스캔해 같은 일을 합니다 | 선언 CSV | 리뷰 세션 |
 | `pqcaton-decide close` | **확정 관문**입니다. 결론과 서명이 다 있어야 계획이 나갑니다 | 사람이 채운 리뷰 세션 | **`plan.json`**(계약 형식) · 판정 원장 |
 | `pqcaton-decide delta` | 재관측 뒤 **근거가 바뀐 판정만** 골라 냅니다 | 판정 원장 · 지금 관측 | 근거가 바뀐 판정만 |
-| [`pqcaton-ui`](../inventory/cmd/pqcaton-ui) | 위 전부를 **화면에서** 다룹니다. 선언과 스코프 규칙을 고치고, 대조를 보고, 판정·확정하고, 인벤토리를 찾아봅니다. **세션도 화면이 엽니다** | 선언 · 관측 결과 · 계층 CSV · 판정 원장 | 같은 파일에 씁니다. **같은 관문입니다** |
+| [`pqcaton-ui`](https://github.com/sntsoftgit/pqcaton/tree/v0.33.0/inventory/cmd/pqcaton-ui) | 위 전부를 **화면에서** 다룹니다. 선언과 스코프 규칙을 고치고, 대조를 보고, 판정·확정하고, 인벤토리를 찾아봅니다. **세션도 화면이 엽니다** | 선언 · 관측 결과 · 계층 CSV · 판정 원장 | 같은 파일에 씁니다. **같은 관문입니다** |
 
 **사람이 하는 자리는 두 곳뿐입니다.** 스코프 세션과 리뷰 세션을 채우는 일입니다. 나머지 자리에서는
 앞 명령이 남긴 파일이 다음 명령의 입력이 됩니다. 그 파일들이 곧 감사 기록입니다.
@@ -409,7 +409,7 @@ PY
 | 실행 도구 | [`inventory/cmd`](../inventory/cmd) | **끝**. `pqcaton-report` · `pqcaton-decide` · `pqcaton-scope` · `pqcaton-ui` |
 | 적용 | pqcota `provisioning` | **끝**. 이 리포 밖입니다 |
 | 자산 스코프 거버넌스(리뷰 · 감사 · 정책 상속) | [`pkg/inventory/scope`](../pkg/inventory/scope) · `pqcaton-scope` | **끝** |
-| 사람이 쓰는 화면 | [`pkg/inventory/ui`](../pkg/inventory/ui) · `pqcaton-ui` | **끝**. 선언 · 암호 자산 스코프 · 대조 · 판정 · 인벤토리 조회 |
+| 사람이 쓰는 화면 | [`pkg/inventory/ui`](https://github.com/sntsoftgit/pqcaton/tree/v0.33.0/pkg/inventory/ui) · `pqcaton-ui` | **끝**. 선언 · 암호 자산 스코프 · 대조 · 판정 · 인벤토리 조회 |
 
 **엔진도 화면도 모두 동작합니다.** [데모](../demo/README.ko.md)가 pqcota의 디스커버리 데모 위에 그대로 얹혀
 3-상태 대조와 거버넌스 토폴로지를 보여 줍니다.

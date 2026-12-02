@@ -32,7 +32,7 @@ license text is in LICENSES/Apache-2.0.txt.
 pqcaton itself is licensed under the Business Source License 1.1 — see LICENSE.
 Third-party dependency licenses are recorded in licenses.txt.
 
-The brand images in docs/images and pkg/inventory/ui/static/favicon.svg are made
+The brand images in docs/images are made
 by tools/brandgen. Their shapes are derived from pqcota's mark (docs/images at
 commit d281aa60d779949ffcf239680b327019b7b3a9eb, v0.20.0) and were modified for
 pqcaton: a second, navy network was added behind the green one. The generator

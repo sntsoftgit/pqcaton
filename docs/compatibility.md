@@ -5,7 +5,7 @@ English · [한국어](compatibility.ko.md)
 <!-- SPDX-FileCopyrightText: 2026 SNT Soft Co., Ltd. -->
 <!-- SPDX-License-Identifier: BUSL-1.1 -->
 
-[Overview](../README.md) · [Release notes](../RELEASE_NOTES.md) · [Operator guide](operator-guide.md)
+[Overview](../README.md) · [Release notes](../RELEASE_NOTES.md) · [Operator guide](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.md)
 
 For each pqcaton version, the version of upstream [pqcota](https://github.com/randyinthedev-hash/pqcota) to use with it. **The latest
 upstream release is not automatically the right one.** pqcaton normalizes observation results with the ruleset of the upstream library
@@ -22,7 +22,7 @@ from start to finish (observe → reconcile → judge → approve → generate �
 the [release notes](../RELEASE_NOTES.md) (v0.27.1 and earlier: the Korean edition [RELEASE_NOTES.ko.md](../RELEASE_NOTES.ko.md)) and the ruleset constant read from that upstream version's source.
 
 **Each row uses the screen numbers of that version.** The screen numbers changed after v0.33.0; the mapping is in the table
-of [section 9 of the operator guide](operator-guide.md#9-upgrading).
+of [section 9 of the operator guide](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.md#9-upgrading).
 
 | pqcaton | Pinned pqcota | Ruleset | End-to-end | Conditions |
 |---|---|---|---|---|

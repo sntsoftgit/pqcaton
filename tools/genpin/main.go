@@ -23,12 +23,11 @@ import (
 	"strings"
 )
 
-// modules — 고정 값을 적을 상류 모듈.
+// modules — 고정 값을 적을 상류 모듈. pqcota-provisioning은 04 적용을 하는 화면 리포만 쓰므로 여기서는 빠졌다.
 var modules = []string{
 	"github.com/randyinthedev-hash/pqcota-common",
 	"github.com/randyinthedev-hash/pqcota-discovery",
 	"github.com/randyinthedev-hash/pqcota-inventory",
-	"github.com/randyinthedev-hash/pqcota-provisioning",
 }
 
 var requireLine = regexp.MustCompile(`^\s*(github\.com/randyinthedev-hash/pqcota[a-z-]*)\s+(v\S+)`)

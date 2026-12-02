@@ -15,5 +15,4 @@
 # 경로는 리포 루트 기준이다. 이 파일이 있는 자리가 기준이 아니다.
 
 docs/testcases.md	IC	-	.
-inventory/cmd/pqcaton-ui/testcases.md	IC	-	inventory/cmd/pqcaton-ui,pkg/inventory/ui,demo/e2e
 saas/runner/README.md	RUN	-

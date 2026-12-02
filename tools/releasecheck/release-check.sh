@@ -4,8 +4,10 @@
 #
 # release-check.sh full|fast — 태그를 달기 전에 「이 커밋을 그 판으로 내도 되는가」를 잰다.
 #
-#   make release-check      VERSION=vX.Y.Z [RELEASE_DATE=YYYY-MM-DD]   발행 근거. 종단 검증까지 한다
-#   make release-check-fast VERSION=vX.Y.Z [RELEASE_DATE=YYYY-MM-DD]   발행 근거 아님. 종단 검증만 뺀다
+#   make release-check      VERSION=vX.Y.Z [RELEASE_DATE=YYYY-MM-DD]   발행 근거
+#   make release-check-fast VERSION=vX.Y.Z [RELEASE_DATE=YYYY-MM-DD]   발행 근거 아님. 지금은 full과 단계가 같다
+#
+# 두 모드의 차이였던 데모 종단 검증은 화면과 함께 화면 리포(pqcaton-ui)로 갔다. fast는 부르는 쪽이 남아 있어 이름만 둔다.
 #
 # 왜 있는가: v0.26.2는 발행한 뒤에야 `go install` 로 받을 수 없다는 것이 드러났다. 빌드 · 시험 · 종단
 # 검증이 모두 체크아웃에서 돌아, go 명령이 모듈 zip 을 만들지 못하는 것을 아무도 보지 않았다. 그래서 여기서는
@@ -35,7 +37,7 @@ DRAFT_MARKER_EN='in progress'
 RELEASE_DATE="${RELEASE_DATE:-$(TZ=Asia/Seoul date +%F)}"
 
 if [ "$MODE" = fast ]; then
-	NOTICE="NOT RELEASE EVIDENCE: release-check-fast does not run the end-to-end demo"
+	NOTICE="NOT RELEASE EVIDENCE: release-check-fast"
 fi
 if [ -n "${RELEASE_CHECK_ALLOW_EXISTING_TAG:-}" ]; then
 	NOTICE="NOT RELEASE EVIDENCE: the existing-tag check was turned off (RELEASE_CHECK_ALLOW_EXISTING_TAG)${NOTICE:+; ${NOTICE#NOT RELEASE EVIDENCE: }}"
@@ -54,7 +56,7 @@ docker_state() {
 	echo --volumes--
 	docker volume ls -q | sort
 }
-ours() { { pgrep -x 'pqcaton-ui|pqcota-keygen' || true; pgrep -f -- "$WORK" || true; } | sort -u; }
+ours() { { pgrep -x 'pqcota-keygen' || true; pgrep -f -- "$WORK" || true; } | sort -u; }
 git -C "$REPO" rev-parse HEAD > "$START/head" 2>/dev/null || true
 git -C "$REPO" status --porcelain --untracked-files=all > "$START/status" 2>/dev/null || true
 docker_state > "$START/docker" 2>/dev/null || echo unavailable > "$START/docker"
@@ -101,7 +103,7 @@ st_checks() {
 }
 
 # 사전 조건. 무엇이 없어서 멈췄는지가 그 단계 이름으로 드러나게, 쓰는 단계보다 먼저 한곳에서 본다.
-# Docker 는 두 모드 모두 쓴다(REUSE 와 뒷정리 비교). 종단 검증의 조건은 demo/e2e/e2e_test.go 가 보는 것과 같고 full 에서만 본다.
+# Docker 는 REUSE 와 뒷정리 비교에 쓴다. 데모 종단 검증은 화면과 함께 화면 리포(pqcaton-ui)로 갔다.
 st_preflight() {
 	local bad=0 p
 	for p in git go make bash docker gh; do
@@ -110,32 +112,7 @@ st_preflight() {
 	# gh: 상류 공식 자산의 출처 증명(upstream-assets)을 확인한다. 로그인 정보는 찍지 않는다.
 	gh auth status >/dev/null 2>&1 || { echo "gh is not logged in (gh auth login): the upstream-assets step checks attestations with it"; bad=1; }
 	docker info >/dev/null 2>&1 || { echo "docker is not usable (docker info failed)"; bad=1; }
-	if [ "$MODE" != full ]; then
-		[ "$bad" -eq 0 ] && echo "✓ docker usable; end-to-end prerequisites not checked (release-check-fast)"
-		return "$bad"
-	fi
-	command -v python3 >/dev/null || { echo "missing: python3"; bad=1; }
-	docker image inspect docker:dind >/dev/null 2>&1 || { echo "missing: the docker:dind image (docker pull docker:dind)"; bad=1; }
-	local up
-	up="$(cd "$REPO" && go list -m -f '{{.Version}}' github.com/randyinthedev-hash/pqcota-common)"
-	if [ -z "${PQCOTA_DIR:-}" ]; then
-		echo "missing: PQCOTA_DIR (the upstream pqcota checkout at $up)"; bad=1
-	else
-		[ -f "$PQCOTA_DIR/demo/scripts/up.sh" ] || { echo "missing: PQCOTA_DIR/demo/scripts/up.sh"; bad=1; }
-		local r got
-		for r in pqcota pqcota-common pqcota-inventory pqcota-discovery pqcota-provisioning; do
-			got="$(git -C "$PQCOTA_DIR/../$r" describe --tags --exact-match HEAD 2>/dev/null || true)"
-			[ "$got" = "$up" ] || { echo "the upstream repository $r is at '${got:-?}', not at $up that go.mod pins"; bad=1; }
-		done
-	fi
-	# 종단 검증이 빌드하는 옛 판 태그. 판을 여기 박지 않고 종단 스크립트에서 읽는다(git 단계가 태그를 받아 두었다).
-	local need t
-	need="$(grep -oE "refs/tags/v[0-9]+\.[0-9]+\.[0-9]+\^\{commit\}" "$REPO/demo/scripts/e2e-scope.sh" | sed -E 's#refs/tags/##; s#\^\{commit\}##' | sort -u)"
-	[ -n "$need" ] || { echo "found no tag the end-to-end demo builds from (demo/scripts/e2e-scope.sh)"; bad=1; }
-	for t in $need; do
-		git -C "$REPO" rev-parse -q --verify "refs/tags/$t^{commit}" >/dev/null || { echo "the end-to-end demo needs tag $t, which is not here after fetching"; bad=1; }
-	done
-	[ "$bad" -eq 0 ] && echo "✓ docker, docker:dind, upstream at $up, tags for the end-to-end demo: $(echo $need)"
+	[ "$bad" -eq 0 ] && echo "✓ docker usable"
 	return "$bad"
 }
 
@@ -156,11 +133,11 @@ st_notes() {
 	echo "release body: $RUN/release-body.md ($(wc -l < "$RUN/release-body.md") lines)"
 	head -n 1 "$RUN/release-body.md"
 	cd "$REPO"
-	# 판 시험 IC-U112 · IC-U144: 안내서 · 판별 표 · go.mod · README · 데모 안내의 판. 같은 규칙을 여기서 다시 짜지 않는다.
+	# 판 시험 IC-RC1 · IC-RC2: README · 판별 표 · go.mod · 데모 안내의 판. 같은 규칙을 여기서 다시 짜지 않는다.
 	local out
-	out="$(go test -count=1 -v -run '^(TestOperatorGuideInstallsTheLatestRelease|TestCompatibilityTableIsCurrent)$' ./inventory/cmd/pqcaton-ui/)"
+	out="$(cd "$TOOLS" && go test -count=1 -v -run '^(TestReadmeClonesTheLatestRelease|TestCompatibilityTableIsCurrent)$' .)"
 	echo "$out"
-	for t in TestOperatorGuideInstallsTheLatestRelease TestCompatibilityTableIsCurrent; do
+	for t in TestReadmeClonesTheLatestRelease TestCompatibilityTableIsCurrent; do
 		grep -q -- "--- PASS: $t " <<<"$out" || { echo "$t did not pass"; return 1; }
 	done
 }
@@ -171,7 +148,6 @@ st_reuse() { make -C "$REPO" check-reuse; }
 st_vet() {
 	cd "$REPO"
 	go vet ./...
-	go vet -tags e2edemo ./demo/e2e/
 	(cd tools/checkmodzip && go vet ./...)
 	(cd "$TOOLS" && go vet ./...)
 	echo "✓ vet"
@@ -277,7 +253,6 @@ st_help() {
 	echo "✓ $n own binaries print usage for -h and create nothing (external upstream commands are not run)"
 }
 
-st_e2e() { make -C "$REPO" e2e-demo; }
 
 # upstream-assets: 데모 · 종단 검증과 같은 준비 도구(inventory/cmd/pqcaton-collectors)로 go.mod가 고정한 상류 판의 공식 릴리스 자산을 받아
 # 체크섬 · release manifest · 출처 증명을 확인하고(fetch), 받은 폴더를 다시 확인한다(verify). 대상은 이 기계의 Docker(데모
@@ -344,9 +319,4 @@ step help-output st_help
 step upstream-assets st_assets
 IFS=$'\t' read -r ASSET_TAG ASSET_TARGET < "$WORK/assets" 2>/dev/null || true
 note "upstream assets: ${ASSET_TAG:-?} for ${ASSET_TARGET:-?} (checksums, release manifest, attestations: verified)"
-if [ "$MODE" = full ]; then
-	step e2e-demo st_e2e
-else
-	skip e2e-demo "release-check-fast"
-fi
 step leftovers st_leftovers

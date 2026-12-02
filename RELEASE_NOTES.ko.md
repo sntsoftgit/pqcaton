@@ -108,7 +108,7 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
 - **그림은 검사한 뒤에 싣습니다.** `dot`이 낸 SVG에 Graphviz가 그릴 때 쓰는 요소 · 속성 · 값의 꼴 말고 다른 것이 하나라도 있으면
   그림 전체를 싣지 않고 까닭을 보입니다. 다른 판의 Graphviz가 이 목록에 없는 것을 내면 그림 대신 까닭이 보일 수 있습니다. 표와
   DOT은 그와 관계없이 됩니다.
-- 올리는 순서는 [운영자 안내서 9절 「v0.32.0에서 v0.33.0으로」](docs/operator-guide.ko.md#v0320에서-v0330으로)에 있습니다.
+- 올리는 순서는 [운영자 안내서 9절 「v0.32.0에서 v0.33.0으로」](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md#v0320에서-v0330으로)에 있습니다.
 
 ### 만든 것
 
@@ -183,7 +183,7 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
   그 사실을 알립니다. 조치 종류는 풀어 쓴 이름으로 보이며 저장하는 값은 계약 어휘 그대로입니다. 좁은 화면에서는 항목 하나가 카드
   하나로 접힙니다.
 - **절차 카드 여섯과 조회 탭이 한 줄에 차례대로 섭니다.** 03의 SSH 키 경로 칸에는 최소 폭이 있고, 포커스가 가면 넓어집니다.
-- 올리는 순서는 [운영자 안내서 9절 「v0.31.1에서 v0.32.0으로」](docs/operator-guide.ko.md#v0311에서-v0320으로)에 있습니다.
+- 올리는 순서는 [운영자 안내서 9절 「v0.31.1에서 v0.32.0으로」](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md#v0311에서-v0320으로)에 있습니다.
 
 ### 고친 것
 
@@ -252,7 +252,7 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
   쪽도 전처럼 저장하고 짚습니다.
 - **브라우저가 같은 기준으로 먼저 막습니다.** 칸의 `pattern` · `required`가 서버의 검사와 같은 식에서 나옵니다. 브라우저의 검사를
   지나지 않은 요청은 서버가 거절합니다.
-- 올리는 순서는 [운영자 안내서 9절 「v0.31.0에서 v0.31.1로」](docs/operator-guide.ko.md#v0310에서-v0311로)에 있습니다.
+- 올리는 순서는 [운영자 안내서 9절 「v0.31.0에서 v0.31.1로」](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md#v0310에서-v0311로)에 있습니다.
 
 ### 고친 것
 
@@ -314,7 +314,7 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
   스키마 역할로 옮긴 뒤 `-init-schema`를 돌립니다.
 - **06은 수집기 서명 키를 승인 키로 받지 않습니다.** `pqcota-keygen -collector`로 만든 키는 승인 키 · 확인용 공개 키 자리에서
   「collector」 상태로 거절합니다.
-- 올리는 순서는 [운영자 안내서 9절 「v0.30.0에서 v0.31.0으로」](docs/operator-guide.ko.md#v0300에서-v0310으로)에 있습니다.
+- 올리는 순서는 [운영자 안내서 9절 「v0.30.0에서 v0.31.0으로」](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md#v0300에서-v0310으로)에 있습니다.
 
 ### 고친 것
 
@@ -1171,7 +1171,7 @@ Ansible이 맡습니다. 계약과 확정 관문, 기존 파일 형식은 바뀌
 - **관측이 남긴 프로세스는 이 관측의 것임을 확인한 것만 끝냅니다.** 실행 표지(`PQCATON_RUN`)나 살아 있는 프로세스의
   계보로 확인하고, 확인할 수 없으면 관계없는 프로세스를 끝내지 않도록 관측을 「회수 필요」로 남깁니다. macOS에서는 일부
   Apple 기본 프로그램의 환경을 읽을 수 없어, 실행 표지 대신 부모와 프로세스 묶음의 살아 있는 증거로 확인합니다. 「회수
-  필요」가 보일 때 운영자가 할 일은 [운영자 안내서](docs/operator-guide.ko.md)의 「하루 절차」 03 관측에 적었습니다.
+  필요」가 보일 때 운영자가 할 일은 [운영자 안내서](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md)의 「하루 절차」 03 관측에 적었습니다.
 - 의존: `pqcota-provisioning` v0.10.4를 다른 세 상류 모듈과 같은 태그로 더했습니다(링크 모듈 16 → 17, Apache-2.0).
   chi를 v5.4.0으로 올렸습니다(GHSA-j6qf-3m9c-vwj3. 이 리포는 해당 함수를 쓰지 않아 영향이 없었습니다).
 - 운영자 안내서 두 판에 관측 실행 · 비정상 종료와 회수 · 승인 서명 · 신뢰 모델(한 OS 사용자 · 루프백 · 원격 root 관측 ·
@@ -1335,7 +1335,7 @@ Intel Mac(x86-64, macOS 26.6.2, Go 1.26.10, 로컬 APFS)에서 v0.23.0 코드로
   -diagnostics`와 같은 JSON)을 내려받게 합니다. 고치는 버튼은 두지 않습니다(M1 결정). 저장 요청은 그대로 503입니다.
 - **화면 머리의 모드**: 저장 가능 · 보기 전용 · 복구 필요 · 진단 전용을 실제 동작대로 적습니다. 「읽기·검토 모드」
   문구는 없앴습니다.
-- **운영자 안내서**: [docs/operator-guide.ko.md](docs/operator-guide.ko.md)와 [영어판](docs/operator-guide.md). 지원 플랫폼 ·
+- **운영자 안내서**: [docs/operator-guide.ko.md](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md)와 [영어판](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.md). 지원 플랫폼 ·
   설치(바이너리 · systemd 사용자 서비스 · 데스크톱 실행기, `packaging/`) · 작업 폴더 · 시작과 끝내기 · 다른 기계에서 보기 ·
   하루 절차 · 백업과 복원(화면을 끈 상태에서만) · 복구 · 판 올리기 · 오류 표. **안내서의 실행 표시가 붙은 명령은 시험이
   빈 홈 폴더에서 실제로 돌립니다**(IC-U108). 두 판의 차례 · 명령 · 오류 코드가 같은지, 플래그가 `-h`에 있는지, 화면
@@ -2892,7 +2892,7 @@ v0.1.0이 내건 *"관측을 판정으로 잇는다"*가 코드로는 거짓이�
 - **선언 자체 검사**([`pkg/inventory/decl`](pkg/inventory/decl)): 저장 전에 짚습니다.
   IP 없는 노드 · 겹친 IP · IP 아닌 값 · 스코프 밖을 가리키는 자산/엣지 · 포트 0.
   **막지는 않습니다**. 아직 IP를 모르는 노드를 적어 두는 것도 정당한 상태입니다.
-- **화면을 공용 패키지로**([`pkg/inventory/ui`](pkg/inventory/ui)): 그리는 것과 폼을 읽는
+- **화면을 공용 패키지로**([`pkg/inventory/ui`](https://github.com/sntsoftgit/pqcaton/tree/v0.33.0/pkg/inventory/ui)): 그리는 것과 폼을 읽는
   것만 둡니다. **두 배포 형태가 같은 화면을 씁니다**. 어디서 읽고 누가 들어오는지만
   부르는 쪽이 정합니다.
 - **선언 형식도 공용으로**([`pkg/inventory/decl`](pkg/inventory/decl)):
@@ -2924,7 +2924,7 @@ v0.1.0이 내건 *"관측을 판정으로 잇는다"*가 코드로는 거짓이�
 
 ### 만든 것
 
-- **리뷰 화면**([`pqcaton-ui`](inventory/cmd/pqcaton-ui)): 세션 파일을 열어 **정책 단위로**
+- **리뷰 화면**([`pqcaton-ui`](https://github.com/sntsoftgit/pqcaton/tree/v0.33.0/inventory/cmd/pqcaton-ui)): 세션 파일을 열어 **정책 단위로**
   결론을 채우고, 확정 버튼이 `pqcaton-decide close`와 **같은 관문**을 탑니다. 확정되지
   않으면 무엇이 남았는지 화면에 그대로 보입니다.
 - **확정 관문을 공용 패키지로**([`pkg/inventory/review`](pkg/inventory/review)): 파일

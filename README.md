@@ -26,7 +26,9 @@ pqcota **v0.20.0** ([version table](docs/compatibility.md)).
 - **Security teams** who want to see communication nobody declared before anything changes.
 - **Approvers and auditors** who receive the plan and need to trace every action back to an observation and a human judgment.
 
-You do not need to read code. The screen (`pqcaton-ui`) walks through the steps, and the commands do the same work for scripts.
+This repository holds the engine of reconciliation, judgment and finalization, and the commands that call it. The review screen
+(`pqcaton-ui`), which walks through the steps, was part of this repository up to v0.33.0 and is distributed separately after that.
+The screen and the operator guide of v0.33.0 stay at [that tag](https://github.com/sntsoftgit/pqcaton/tree/v0.33.0).
 
 ## What you receive
 
@@ -45,7 +47,7 @@ You do not need to read code. The screen (`pqcaton-ui`) walks through the steps,
 2. **Reconcile and review.** pqcaton matches observation with declaration in three states and puts what needs a decision in the review
    queue. People judge per policy or per item.
 3. **Finalize and hand over.** Finalizing passes a gate only with every mandatory judgment and a signature. The plan then goes to pqcota
-   for approval and generation (`pqcota-approve`, `pqcota-provision`), or through the 04 screen on the same machine.
+   for approval and generation (`pqcota-approve`, `pqcota-provision`), or through the 04 screen when you use the screen.
 
 ### How it fits together
 
@@ -65,15 +67,13 @@ own. A longer architecture page is [docs/index.html](docs/index.html).
 
 ## Quick start
 
-To use the pqcaton screen, first prepare a PostgreSQL database for the pqcota history with its schema and read privileges, and set
-the connection with `PQCOTA_DSN` or `pqcota.env`. The screen checks the connection and the required reads when it starts. If this
-is your first time, follow the [demo steps](#try-it-on-the-demo) below or start from
-[Preparing pqcota](docs/operator-guide.md#preparing-pqcota) in the operator guide.
+If this is your first time, go round once on the demo below, or build this repository and use the commands. The commands that read
+the pqcota history (PostgreSQL) take its connection from `PQCOTA_DSN` ([Environment variables](docs/environment-variables.md)).
 
 | Path | When | At the end |
 |---|---|---|
-| [Try it on the demo](#try-it-on-the-demo) | You have no pqcota yet and want to go round once first | You go once through the 01 to 04 screens with three nodes and a pqcota history brought up in Docker |
-| [Build this repository](#build-this-repository) | You observe and judge your own nodes | The screen starts, connected to your pqcota history |
+| [Try it on the demo](#try-it-on-the-demo) | You have no pqcota yet and want to go round once first | You go once from reconciliation to apply and roll back with the commands, on three nodes and a pqcota history brought up in Docker |
+| [Build this repository](#build-this-repository) | You reconcile and judge the observations of your own nodes | The four commands are built into `bin/` |
 
 <a id="써보기"></a>
 
@@ -83,8 +83,7 @@ The demo brings up three nodes imitating a payment service in Docker (upstream p
 makes the pqcota history too.
 
 **What you need.** **Linux x86-64** (where the demo was checked end to end; macOS was not checked), Git, **Go** (the version in
-[`go.mod`](go.mod)), **Docker**, python3 and **`gh`** (GitHub CLI 2.49 or later, logged in with `gh auth login`; it checks the
-attestations of the official collectors).
+[`go.mod`](go.mod)), **Docker** and python3.
 
 **Getting it.** Put this repository and the five repositories of upstream pqcota **v0.20.0** side by side in one folder:
 
@@ -95,44 +94,38 @@ for r in pqcota pqcota-common pqcota-inventory pqcota-discovery pqcota-provision
 cd pqcaton/demo
 ```
 
-**Next.** Follow [Running it](demo/README.md#running-it) in the demo guide from that folder (`pqcaton/demo`). At the end the screen
-opens at `http://127.0.0.1:8765`. What to do on each screen is in
-[Going through the screens](demo/README.md#going-through-the-screens).
+**Next.** Follow [Running it](demo/README.md#running-it) in the demo guide from that folder (`pqcaton/demo`). At the end the
+reconciliation and the governance topology are made. What it does is in
+[What extend.sh does](demo/README.md#what-extendsh-does).
 
 ### Build this repository
 
-You do not need to clone and build the pqcota repositories separately. The commands below build pqcaton and show its help. To run
-the screen, the history database above must be ready.
+You do not need to clone and build the pqcota repositories separately. The commands below build pqcaton and show its help.
 
 ```bash
 git clone --branch v0.33.0 https://github.com/sntsoftgit/pqcaton
 cd pqcaton
 go build -o bin/ ./inventory/cmd/...
-./bin/pqcaton-ui -h
+./bin/pqcaton-report -h
 ```
 
 When the last line shows the help, the build is done. It ends with exit code 2 after printing the help, which is normal (a script
-that uses `set -e` stops at that line). The commands are built into `bin/`, so run them as `./bin/...` (or copy them
-to a folder on your `PATH`).
-
-**Starting the screen.** After steps 1 to 5 of [section 2, "Preparing pqcota"](docs/operator-guide.md#preparing-pqcota) in the
-operator guide, run `./bin/pqcaton-ui -no-browser`. The line `screen: http://127.0.0.1:8765/  (workspace …)` means the screen is up.
-What 01 Observation and 04 approval signatures need is in [the same section 2](docs/operator-guide.md#2-installation) too.
+that uses `set -e` stops at that line). The commands are built into `bin/`, so run them as `./bin/...` (or copy
+them to a folder on your `PATH`).
 
 **The commands you built.**
 
 | Command | What it does |
 |---|---|
-| `pqcaton-ui` | The screen (01 Observation to 04 Provisioning) |
 | `pqcaton-decide` | The same judgment steps as commands (`open`, `close`, `delta`) |
 | `pqcaton-report` | The reconciliation report and the governance topology from collected results |
 | `pqcaton-scope` | The asset-scope policy (layers, finalize, activate) as commands |
 | `pqcaton-collectors` | Fetching and checking the official upstream collectors |
 
-Running the commands once without the screen is in [Running it once with commands](docs/journey.md#running-it-once-with-commands).
+Running the commands once is in [Running it once with commands](docs/journey.md#running-it-once-with-commands).
 To change the code, use `make`: it runs the repository's gates and then builds and tests ([Build](docs/build.md)).
 
-**Where the upstream modules go.** `go build` also downloads the four upstream pqcota modules listed in [`go.mod`](go.mod). They are
+**Where the upstream modules go.** `go build` also downloads the three upstream pqcota modules listed in [`go.mod`](go.mod). They are
 stored in the Go module cache, not in the cloned folder. The default location is `~/go/pkg/mod`, and `go env GOMODCACHE` shows where
 it is. The cache is shared by every Go project on the machine and its files are read-only, so clear it with `go clean -modcache`
 rather than `rm`. That removes the cache for all projects, and the next build downloads the modules again.
@@ -141,7 +134,7 @@ rather than `rm`. That removes the cache for all projects, and the next build do
 
 | To | Read |
 |---|---|
-| Install and run it day to day | [Operator guide](docs/operator-guide.md) |
+| Install and run the review screen (up to v0.33.0) | [Operator guide of v0.33.0](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.md) |
 | Follow the whole procedure with every command | [Journey](docs/journey.md) |
 | See why it is built this way | [Design](docs/developers.md) · [Acceptance criteria](docs/testcases.md) |
 | Try it on the pqcota demo | [Demo](demo/README.md) |
@@ -152,7 +145,7 @@ rather than `rm`. That removes the cache for all projects, and the next build do
 
 ## Matching versions
 
-This repository is built with pqcota **v0.20.0** (`pqcota-common`, `pqcota-inventory`, `pqcota-discovery` and `pqcota-provisioning` at the
+This repository is built with pqcota **v0.20.0** (`pqcota-common`, `pqcota-inventory` and `pqcota-discovery` at the
 same tag, pinned in `go.mod`) and was checked end to end with it. pqcaton normalizes observations with
 the ruleset built into it (`pqcota-enrich/v4`) and carries those snapshot fingerprints as the evidence of plans, so upstream's
 `pqcota-ingest` and `pqcota-provision` must use the same ruleset. For pqcota v0.10.6 to v0.11.0, whose ruleset is v3, use pqcaton
@@ -164,8 +157,8 @@ the ruleset built into it (`pqcota-enrich/v4`) and carries those snapshot finger
 
 | It does not | Instead |
 |---|---|
-| Collect | pqcota's collectors observe; the screen only runs them with your Ansible |
-| Apply changes | The screen generates playbooks with pqcota's generator and, after a separate confirmation, applies the L2 playbook to the target nodes. Activating and rolling back are the operator's job |
+| Collect | pqcota's collectors observe; the screen, when used, only runs them with your Ansible |
+| Apply changes | The screen, when used, generates playbooks with pqcota's generator and, after a separate confirmation, applies the L2 playbook to the target nodes. Activating and rolling back are the operator's job |
 | Judge for you | It structures what is to be judged; **people finalize** |
 | Decide UNOBSERVED | Whether something exists but was not seen, or is gone, only people know |
 

@@ -12,7 +12,6 @@ require (
 	github.com/randyinthedev-hash/pqcota-common v0.20.0
 	github.com/randyinthedev-hash/pqcota-discovery v0.20.0
 	github.com/randyinthedev-hash/pqcota-inventory v0.20.0
-	github.com/randyinthedev-hash/pqcota-provisioning v0.20.0
 )
 
 require (
@@ -21,8 +20,6 @@ require (
 )
 
 require (
-	github.com/a-h/templ v0.3.1020
-	github.com/go-chi/chi/v5 v5.4.0
 	golang.org/x/net v0.62.0
 	golang.org/x/sys v0.49.0
 )
