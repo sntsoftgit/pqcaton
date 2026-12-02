@@ -18,15 +18,14 @@ var (
 )
 
 // IC-U261 — **01 관측의 개념 설명은 접혀 있고, 제목 · 지금 상태 · 다음 동작은 접힌 채로 보인다.** 구역 제목 옆의 도움말은
-// details라 스크립트 없이 열리고, 처음에는 모두 닫혀 있으며, 화면 낭독기에 「대상 노드 도움말」처럼 구역 이름까지 전한다
-// (앞 번호는 뺀다). 구역 설명과 저장되는 파일의 이야기는 도움말 안에만 있다. 도움말을 모두 걷어 낸 화면에 대상 노드 수, 관측할
-// 노드 수, 노드 표(줄마다 노드 ID와 상태, 접속 정보의 칸)와 저장 단추, 「노드 추가 · 이름 변경 · 기대 상태 편집」이 남아 있다.
-// 상단의 「이 화면 도움말 펼치기」는 hidden으로 그려진다(스크립트가 돌 때만 보인다).
+// details라 스크립트 없이 열리고, 처음에는 모두 닫혀 있으며, 화면 낭독기에 「대상 노드 도움말」처럼 구역 이름까지 전한다.
+// 구역 설명은 도움말 안에만 있다. 도움말과 접힌 것을 모두 걷어 낸 화면에 노드 표(줄마다 노드 ID와 「수정」), 「노드 추가」,
+// 「기대 통신 편집」이 남아 있다. 01에는 고치는 양식이 없다. 상단의 「이 화면 도움말 펼치기」는 hidden으로 그려진다.
 func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
 	s, _ := fullServer(t)
-	for _, c := range []struct{ lang, nodes, run, lede, toggle, edit string }{
-		{"ko", `aria-label="대상 노드 도움말"`, `aria-label="관측 실행 도움말"`, "작업 폴더의 hosts.csv에 저장합니다", "이 화면 도움말 펼치기", "노드 추가 · 이름 변경 · 기대 상태 편집"},
-		{"en", `aria-label="Help: Target nodes"`, `aria-label="Help: Run the observation"`, "This is saved to hosts.csv in the workspace", "Show this screen&#39;s help", "Add a node · rename · edit the expected state"},
+	for _, c := range []struct{ lang, nodes, run, lede, toggle, add, edges string }{
+		{"ko", `aria-label="대상 노드 도움말"`, `aria-label="관측 실행 도움말"`, "관측할 노드의 목록입니다", "이 화면 도움말 펼치기", "노드 추가", "기대 통신 편집"},
+		{"en", `aria-label="Help: Target nodes"`, `aria-label="Help: Run the observation"`, "These are the nodes to observe", "Show this screen&#39;s help", "Add a node", "Edit expected communications"},
 	} {
 		body := get(t, s, ui.ScreenObserve+"?lang="+c.lang).Body.String()
 		for _, want := range []string{c.nodes, c.run, `data-help-all hidden`, c.toggle, c.lede} {
@@ -35,7 +34,7 @@ func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
 			}
 		}
 		tags := helpOpenTag.FindAllString(body, -1)
-		if len(tags) < 3 {
+		if len(tags) < 2 {
 			t.Errorf("%s: 01 has %d help blocks, want the sections' help", c.lang, len(tags))
 		}
 		for _, tag := range tags {
@@ -48,17 +47,20 @@ func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
 		if strings.Contains(closed, c.lede) {
 			t.Errorf("%s: the section explanation is shown outside the help", c.lang)
 		}
-		for _, want := range []string{"data-decl-counts", "data-decl-edit", c.edit, `class="metric`, `action="` + ui.HostsSavePath + `"`, `data-target-node=`, `data-target-text`} {
+		for _, want := range []string{"data-node-add data-decl-edit", ">" + c.add + "<", "data-edges-edit", ">" + c.edges + "<", `data-target-node=`, `data-node-edit=`} {
 			if !strings.Contains(closed, want) {
 				t.Errorf("%s: with every help closed, 01 lacks %s", c.lang, want)
 			}
 		}
+		if strings.Contains(body, `action="`+ui.HostsSavePath+`"`) || strings.Contains(body, `name="host.ip.`) || strings.Contains(body, "data-decl-counts") {
+			t.Errorf("%s: 01 still carries an editing form or the summary line", c.lang)
+		}
 	}
 }
 
-// IC-U273 — **01의 노드는 한 표에 한 번 나온다.** 줄 하나가 노드 하나이고, 노드 ID 바로 옆에 짧은 상태(준비됨 · 접속 정보 미입력 ·
-// 관측됨 · 관측 실패)가, 그 뒤에 접속 정보의 칸이 온다. 칸의 이름은 「표시 이름」 · 「접속 IP」다. 「대상 노드의 접속 준비」라는
-// 둘째 표는 없다.
+// IC-U273 — **01의 노드는 한 표에 한 번 나온다.** 줄 하나가 노드 하나이고 읽기만 한다: 노드 ID · 관측된 이름 · 별칭 · 접속 IP ·
+// 기대 자산 · 기대 통신, 그리고 그 노드를 고치는 화면으로 가는 「수정」. 관측 결과에 없는 노드의 「관측된 이름」은
+// 「관측되지 않음」이다. 「대상 노드의 접속 준비」라는 둘째 표는 없고, 줄에 결과의 시각을 되풀이하지 않는다.
 func TestObserveShowsEachNodeOnce(t *testing.T) {
 	s, _ := fullServer(t)
 	body := get(t, s, ui.ScreenObserve+"?lang=ko").Body.String()
@@ -67,7 +69,7 @@ func TestObserveShowsEachNodeOnce(t *testing.T) {
 	for _, m := range regexp.MustCompile(`<th[^>]*>([^<]*)</th>`).FindAllStringSubmatch(head, -1) {
 		cols = append(cols, m[1])
 	}
-	if got := strings.Join(cols, "|"); !strings.HasPrefix(got, "노드 ID|상태|표시 이름|접속 IP|") {
+	if got := strings.Join(cols, "|"); !strings.HasPrefix(got, "노드 ID|관측된 이름|별칭|접속 IP|기대 자산|기대 통신|") {
 		t.Errorf("the columns of the node table = %s", got)
 	}
 	if strings.Contains(body, `data-targets="rows"`) || strings.Contains(body, "대상 노드의 접속 준비</h3>") {
@@ -84,10 +86,13 @@ func TestObserveShowsEachNodeOnce(t *testing.T) {
 		}
 		seen[r[1]] = true
 		id := strings.Index(r[0], `data-host-node=`)
-		state := strings.Index(r[0], `data-target-text`)
-		ip := strings.Index(r[0], `name="host.ip.`)
-		if id < 0 || state < id || ip < state {
-			t.Errorf("the row of %s is not the node ID, then the state, then the access fields", r[1])
+		name := strings.Index(r[0], `data-observed=`)
+		edit := strings.Index(r[0], `data-node-edit="`+r[1]+`"`)
+		if id < 0 || name < id || edit < name || strings.Contains(r[0], "<input") {
+			t.Errorf("the row of %s is not the node ID, then the observed name, then the edit link, or it has an input", r[1])
+		}
+		if strings.Contains(r[0], `data-observed="false"`) != strings.Contains(r[0], "관측되지 않음") {
+			t.Errorf("the row of %s does not say 「관측되지 않음」 exactly when the node is not in the results", r[1])
 		}
 		if strings.Contains(r[0], "지금 결과는") || strings.Contains(r[0], "KST") {
 			t.Errorf("the row of %s repeats the time of the results", r[1])
@@ -203,18 +208,19 @@ func TestApproveHelpIsFoldedAndNamed(t *testing.T) {
 	}
 }
 
-// IC-U266 — **01에서 여는 두 화면(대상 노드와 기대 상태 · 자산 스코프)도 설명을 접어 둔다.** 화면 제목과 고치는 자리의 도움말은
-// 처음에 닫혀 있고 이름이 전달되며, 양식 안의 「도움말」도 무엇의 도움말인지 전한다. 화면을 설명하는 문장은 도움말 안에만 있다.
-// 접힌 것을 걷어 낸 화면에 지표, 적는 칸, 저장 단추가 남아 있고, 상단의 전체 펼치기 단추가 hidden으로 그려진다.
+// IC-U266 — **01 · 02에서 여는 두 화면(대상 노드와 기대 상태 · 자산 스코프)도 설명을 접어 둔다.** 고치는 자리의 도움말은
+// 처음에 닫혀 있고 이름이 전달되며, 양식 안의 「도움말」도 무엇의 도움말인지 전한다. 이름을 잇는 법의 도움말은 노드 표의
+// 「노드 ID」 열 옆에 있다. 화면을 설명하는 문장은 도움말 안에만 있다. 접힌 것을 걷어 낸 화면에 지표, 적는 칸, 저장 단추가 남아
+// 있고, 상단의 전체 펼치기 단추가 hidden으로 그려진다.
 func TestDeclAndScopeHelpIsFolded(t *testing.T) {
 	s := everyScreen(t)
 	for _, c := range []struct {
 		screen, title, edit, lede string
 		stay                      []string
 	}{
-		{ui.ScreenDecl, `aria-label="대상 노드와 기대 상태 도움말"`, `aria-label="선언 고치기 도움말"`, "대조 전에 이름을 맞추면",
+		{ui.ScreenDecl, `aria-label="노드 ID 도움말"`, `aria-label="선언 고치기 도움말"`, "관측에 나온 이름이 선언의 노드와 이어져 있어야",
 			[]string{`class="metrics"`, `action="/decl/save"`, `name="org"`}},
-		{ui.ScreenScope, `aria-label="암호 자산 스코프 도움말"`, `aria-label="규칙과 판정 도움말"`, "규칙 원본은 계층별 CSV에 남고",
+		{ui.ScreenScope, `aria-label="자산 스코프 규칙 고치기 도움말"`, `aria-label="규칙과 판정 도움말"`, "규칙 원본은 계층별 CSV에 남고",
 			[]string{`class="metrics"`, `name="reviewer"`, `name="signature"`}},
 	} {
 		body := get(t, s, c.screen+"?lang=ko").Body.String()

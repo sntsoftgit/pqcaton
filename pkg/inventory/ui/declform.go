@@ -65,6 +65,8 @@ const (
 	FieldEdgeSrcMissing   = "edge-src-missing"
 	FieldEdgeDstMissing   = "edge-dst-missing"
 	FieldPortMalformed    = "port-malformed"
+	// FieldNameDup — 노드 ID가 다른 노드와 겹친다. 이름을 바꾼 저장이 다른 노드를 덮지 않게 전체 저장을 거절한다.
+	FieldNameDup = "name-dup"
 )
 
 // DeclFieldError — 저장을 막은 칸 하나.
@@ -97,6 +99,8 @@ func (e DeclFieldError) Label(l Lang) string {
 // Text — 무엇이 틀렸고 어떻게 고치나.
 func (e DeclFieldError) Text(l Lang) string {
 	switch e.Code {
+	case FieldNameDup:
+		return tFieldNameDup.In(l)
 	case FieldNameMissing:
 		return tFieldNameMissing.In(l)
 	case FieldIPMissing:

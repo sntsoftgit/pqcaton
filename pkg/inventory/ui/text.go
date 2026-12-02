@@ -124,13 +124,14 @@ var (
 	tActivateStep1Body          = T{KO: "자산 스코프 화면에서 확정한 정책으로 pqcota를 다시 적재합니다. 먼저 첫 명령으로 결과의 수집기 서명을 확인하고(저장하지 않습니다, 거절될 결과가 있으면 종료 코드 1), 통과하면 둘째 명령으로 적재합니다. 두 명령 모두 PQCOTA_VERIFY_KEY를 01이 신뢰하는 공개 키(verify.pub)와 같은 값으로 주고, 연결 정보는 PQCOTA_DSN으로만 넘깁니다.", EN: "Ingest pqcota again with the policy finalized on the asset scope screen. First check the collector signatures of the results with the first command (it stores nothing and exits 1 if any result would be refused); when it passes, ingest with the second. Give both PQCOTA_VERIFY_KEY with the same value as the trusted public keys of 01 (verify.pub), and pass the connection only as PQCOTA_DSN."}
 	tActivateStep1Hint          = T{KO: "작업 폴더에서 실행합니다. 경로는 작업 폴더 기준의 상대 경로입니다.", EN: "Run it in the workspace folder; the paths are relative to it."}
 	tSurveyActivateHead         = T{KO: "자산 스코프 화면에서 확정한 정책이 아직 활성화되지 않았습니다", EN: "The policy finalized on the asset scope screen is not active yet"}
-	tSurveyActivateBody         = T{KO: "이 화면은 현재 활성 정책(scope-assets.csv)으로 대조했습니다. 자산 스코프 화면에서 확정한 정책(asset-scope.csv)은 아직 대조에 반영되지 않았습니다. 새 정책을 반영하려면 01에서 그 정책으로 다시 적재한 뒤 활성화하십시오.", EN: "This comparison uses the active policy (scope-assets.csv). The policy finalized on the asset scope screen (asset-scope.csv) has not yet been applied to reconciliation. To apply it, re-ingest under that policy on screen 01, then activate it there."}
+	tSurveyActivateBody         = T{KO: "이 화면은 현재 활성 정책(scope-assets.csv)으로 대조했습니다. 자산 스코프 화면에서 확정한 정책(asset-scope.csv)은 아직 대조에 반영되지 않았습니다. 새 정책을 반영하려면 이 화면 아래에서 그 정책으로 다시 적재한 뒤 활성화하십시오.", EN: "This comparison uses the active policy (scope-assets.csv). The policy finalized on the asset scope screen (asset-scope.csv) has not yet been applied to reconciliation. To apply it, re-ingest under that policy further down this screen, then activate it there."}
 	tSurveyActivatePolicy       = T{KO: "활성 정책 → 자산 스코프 화면에서 확정한 정책:", EN: "Active policy → policy finalized on the asset scope screen:"}
-	tSurveyActivateGo           = T{KO: "01에서 재적재 · 활성화 보기", EN: "View re-ingest and activation in 01"}
+	tSurveyActivateGo           = T{KO: "02에서 재적재 · 활성화 보기", EN: "View re-ingest and activation in 02"}
+	tSurveyActivateHere         = T{KO: "재적재 · 활성화 보기", EN: "View re-ingest and activation"}
 	tScopeNextHead              = T{KO: "다음 단계", EN: "Next"}
 	tScopeNextBody              = T{KO: "이 정책은 아직 대조에 반영되지 않았습니다. 먼저 02에서 현재 활성 정책으로 계산한 대조 결과를 확인하십시오.", EN: "This policy has not yet been applied to reconciliation. First review the reconciliation produced with the currently active policy in 02."}
 	tScopeNextSurvey            = T{KO: "02에서 현재 대조 보기", EN: "View current reconciliation in 02"}
-	tScopeNextSteps             = T{KO: "01에서 재적재 · 활성화 보기", EN: "View re-ingest and activation in 01"}
+	tScopeNextSteps             = T{KO: "02에서 재적재 · 활성화 보기", EN: "View re-ingest and activation in 02"}
 	tActivateNext               = T{KO: "정책 활성화 확인", EN: "Confirm policy activation"}
 	tActivateConfirmTitle       = T{KO: "정책 활성화 전 확인", EN: "Before activating the policy"}
 	tActivateConfirmBody        = T{KO: "아래 내용으로 자산 스코프 정책을 활성화합니다. 아직 아무것도 쓰지 않았습니다.", EN: "The asset-scope policy will be activated as below. Nothing has been written yet."}
@@ -190,7 +191,20 @@ var (
 	tRefused = T{KO: "요청하신 것을 하지 않았습니다. 이유는 이렇습니다.",
 		EN: "Not done — here is why."}
 	// 제거는 **묻고 지운다.** 잘못 누르면 적어 둔 것이 한 번에 사라지는 자리다.
-	tRemove        = T{KO: "제거", EN: "Remove"}
+	tRemove            = T{KO: "제거", EN: "Remove"}
+	tNodeRenameEdges   = T{KO: "노드 ID를 바꾸면 이 노드의 통신 엣지 %d개도 같은 저장에서 새 ID로 바뀝니다. 지난 관측 결과와 이력은 그때의 ID 그대로 남습니다.", EN: "Changing the node ID also moves this node's %d communication edges to the new ID in the same save. Past observations and the history keep the ID they had."}
+	tNodeDelete        = T{KO: "이 노드 삭제", EN: "Delete this node"}
+	tNodeDeleteHead    = T{KO: "노드 삭제", EN: "Delete the node"}
+	tNodeDeleteWarn    = T{KO: "아래의 것이 모두 지워지고 바로 저장됩니다. 되돌릴 수 없습니다. 지난 관측 결과와 이력은 그대로 남습니다.", EN: "Everything below is deleted and saved right away. It cannot be undone. Past observations and the history stay."}
+	tNodeDeleteChanged = T{KO: "확인한 뒤에 삭제 대상이 달라졌습니다. 아무것도 지우지 않았습니다. 아래 내용을 다시 확인하십시오.", EN: "The target changed after you confirmed. Nothing was deleted. Check the contents below again."}
+	tNodeDeleteNone    = T{KO: "없음", EN: "none"}
+	tNodeDeleteCount   = T{KO: "%d개", EN: "(%d)"}
+	tNodeDeleteGo      = T{KO: "삭제", EN: "Delete"}
+	tNodeDeleteCancel  = T{KO: "취소", EN: "Cancel"}
+	tNodeDeleted       = T{KO: "노드를 삭제했습니다", EN: "The node was deleted"}
+	tNodeDeleteAsk     = T{
+		KO: "노드 %s와 그 접속 정보 · 기대 자산 · 그 노드의 통신 엣지를 지우고 바로 저장합니다. 되돌릴 수 없습니다. 지울까요?",
+		EN: "This deletes node %s with its access details, expected assets and communication edges, and saves right away. It cannot be undone. Delete?"}
 	tRemoveNodeAsk = T{
 		KO: "이 노드와 그 안의 암호 자산을 표에서 지웁니다. 저장해야 파일에 반영됩니다. 지울까요?",
 		EN: "This removes the node and the crypto assets inside it from the table. It reaches the file only when you save. Remove?"}
@@ -323,6 +337,7 @@ var (
 	tDeclRefusedLede = T{
 		KO: "선언 파일은 그대로이고, 적으신 값은 이 화면에 남아 있습니다. 아래 칸을 고친 뒤 다시 저장하십시오.",
 		EN: "The declaration file is unchanged, and what you typed is still on this screen. Fix the fields below and save again."}
+	tFieldNameDup     = T{KO: "이 노드 ID는 다른 노드가 쓰고 있습니다. 저장하지 않았습니다", EN: "Another node already uses this node ID. Nothing was saved"}
 	tFieldNameMissing = T{
 		KO: "이름이 비어 있습니다. 이 노드와 그 안의 암호 자산을 지우려면 「제거」를 누르십시오.",
 		EN: "The name is empty. To delete this node and the crypto assets inside it, use Remove."}
@@ -898,9 +913,9 @@ var (
 		KO: "관측한 노드를 선언과 연결합니다",
 		EN: "Link observed nodes to the declaration"}
 	tNextDeclLede = T{
-		KO: "대조 전에 이름을 맞추면, 실제 자산을 다른 노드의 UNDECLARED로 오해하지 않습니다.",
-		EN: "Match the names before reconciling and a real asset will not be read as " +
-			"another node's UNDECLARED."}
+		KO: "관측에 나온 이름이 선언의 노드와 이어져 있어야 그 노드의 자산으로 대조합니다. 노드 이름과 다르면 「관측 이름」 칸에 적으십시오.",
+		EN: "An observed name must be linked to a declared node for its assets to be reconciled as that node's. " +
+			"If it differs from the node name, enter it under \"Observed as\"."}
 
 	tNextUnlinked = T{
 		KO: "선언 노드에 연결되지 않은 관측 이름이 %d개 있습니다",
@@ -1290,10 +1305,24 @@ var (
 	tObserveMetricHosts   = T{KO: "관측할 노드", EN: "nodes to observe"}
 	tObserveMetricUnready = T{KO: "접속 정보 없는 노드", EN: "nodes without access details"}
 
-	tHostsHead = T{KO: "접근 정보", EN: "Access"}
+	tHostsHead = T{KO: "접속 정보", EN: "Access details"}
 	tHostsLede = T{
 		KO: "작업 폴더의 hosts.csv에 저장합니다. 형식은 pqcota-hosts가 읽는 것과 같습니다.",
 		EN: "This is saved to hosts.csv in the workspace, in the same format pqcota-hosts reads."}
+	// 노드 블록 안의 접속 정보: 구역의 ?에는 전체에 걸친 것만, SSH 키와 비밀번호의 안내는 그 열 제목 옆 ?에 둔다.
+	tHostsHintRest = T{
+		KO: "접속 정보를 적지 않은 노드는 관측에서 빠집니다. 포트를 비우면 SSH는 22, WinRM은 5985입니다.<br>" +
+			"고치지 않은 행은 저장해도 파일의 글자 그대로 남습니다. 행을 고치거나 옮겨도 그 앞의 주석 줄(#)은 그대로 남습니다.",
+		EN: "A node without access details is left out of the observation. A blank port means 22 for SSH and 5985 for WinRM.<br>" +
+			"A row you did not change stays in the file exactly as it was. Comment lines (#) before a row stay when that row is changed or moved."}
+	tHostsKeyHelp = T{
+		KO: "개인 키 파일의 경로를 적습니다. 키 자체는 화면에 들어오지 않습니다.",
+		EN: "Write the path to the private key file. The key itself never enters the screen."}
+	tHostsPassHelp = T{
+		KO: "비밀번호는 이 화면에서 적지 않습니다. 파일에 있으면 「있음」으로만 보이고 저장해도 그대로 남습니다. " +
+			"WinRM 노드처럼 비밀번호가 필요하면 hosts.csv의 ssh_pass 열에 직접 적습니다.",
+		EN: "Passwords are not written on this screen. If the file has one, it shows only as 「set」 and is kept as is when you save. " +
+			"When a node needs a password, as WinRM nodes do, write it in the ssh_pass column of hosts.csv directly."}
 	tHostsLegend = T{KO: "노드", EN: "Nodes"}
 	tHostsHint   = T{
 		KO: "<b>줄은 「대상 노드와 기대 상태」에 등록한 노드입니다.</b> 노드 ID는 선언의 노드 이름이고 여기서 고치지 않습니다. 접속 정보를 적지 않은 줄은 저장되지 않고, 그 노드는 관측에서 빠집니다.<br>" +
@@ -1337,10 +1366,31 @@ var (
 
 	tStepObserveNoHosts  = T{KO: "아직 접근 정보가 없습니다", EN: "no access written yet"}
 	tStepObserveNoRemote = T{KO: "작업 폴더 없이 열림", EN: "opened without a workspace"}
-	tObsPartDecl         = T{KO: "1. 대상 노드", EN: "1. Target nodes"}
-	tObsPartAccess       = T{KO: "2. 관측 실행", EN: "2. Run the observation"}
-	tObsPartScope        = T{KO: "3. 자산 스코프와 이력 적재", EN: "3. Asset scope and ingest into the history"}
-	tObsDeclLede         = T{
+	tObsPartDecl         = T{KO: "대상 노드", EN: "Target nodes"}
+	tObsPartAccess       = T{KO: "관측 실행", EN: "Run the observation"}
+	tObsPartScope        = T{KO: "자산 스코프와 이력 적재", EN: "Asset scope and ingest into the history"}
+	// 01의 「대상 노드」 도움말. 표는 읽기만 하고, 고치는 일은 「노드 추가」 · 「수정」으로 여는 화면에서 한다.
+	tRunChecksPassed = T{KO: "시작 전 점검 %d개 통과", EN: "%d pre-start checks passed"}
+	tEdgesEdit       = T{KO: "기대 통신 편집", EN: "Edit expected communications"}
+	// 02: 대조에 쓴 결과와 마지막 관측 실행을 구별해 적는다. 결과가 화면 밖에서 왔으면 관측 시각을 지어내지 않는다.
+	tUsedHead      = T{KO: "대조에 사용한 결과", EN: "Results used for this reconciliation"}
+	tUsedFromRun   = T{KO: "화면에서 돌린 관측의 결과 · 종료 %s · 노드 %d곳 · 파일 %d개", EN: "Results of an observation run from this screen · ended %s · %d nodes · %d files"}
+	tUsedNone      = T{KO: "대조할 결과가 없습니다.", EN: "There are no results to reconcile."}
+	tUsedOutside   = T{KO: "화면 밖에서 받은 결과 · 관측 시각 확인 불가", EN: "Results received outside this screen · observation time cannot be confirmed"}
+	tLastRunHead   = T{KO: "마지막 관측 실행", EN: "Last observation run"}
+	tLastRunOther  = T{KO: "이 실행의 결과는 지금 대조에 쓰이지 않습니다. 대조에 쓴 결과는 위에 적힌 것입니다.", EN: "The results of this run are not the ones used now. The results in use are the ones above."}
+	tPolicyNodes   = T{KO: "노드별 참조 %d곳", EN: "Per-node references (%d)"}
+	tRunLastInfo   = T{KO: "마지막 관측 정보", EN: "Last observation"}
+	tRunLastInfoGo = T{KO: "마지막 관측 정보 보기", EN: "See the last observation"}
+	tObsNodesHelp  = T{
+		KO: "관측할 노드의 목록입니다. 노드를 더하려면 「노드 추가」를, 노드의 정보 · 접속 정보 · 기대 자산을 고치거나 노드를 지우려면 그 줄의 「수정」을 누릅니다. " +
+			"접속 정보를 적지 않은 노드는 관측에서만 빠지고, 대조에는 등록한 모든 노드가 남습니다.",
+		EN: "These are the nodes to observe. Use \"Add a node\" to add one, and \"Edit\" on a row to change a node's details, access details and expected assets, or to delete it. " +
+			"A node without access details is only left out of the observation; reconciliation keeps every registered node."}
+	tObsNodesCols = T{
+		KO: "「관측된 이름」은 마지막 관측 결과에서 그 노드가 나온 이름이고, 결과에 없으면 「관측되지 않음」입니다. 「기대 통신」은 그 노드가 한쪽 끝인 통신의 수입니다.",
+		EN: "\"Observed as\" is the name the node appeared under in the last observation, or \"not observed\" when it is not in the results. \"Expected communications\" counts those with the node at either end."}
+	tObsDeclLede = T{
 		KO: "관측할 노드를 한 번 등록하고, 그 노드에 있어야 할 암호 자산과 통신을 적습니다. 접속 정보는 같은 노드에 아래에서 채웁니다. 대조는 접속 준비나 관측의 성공과 무관하게 여기 등록한 전부를 대상으로 합니다.",
 		EN: "Register each node to observe once, and write the crypto assets and communications that should be on it. Access details are filled in below for the same node. Reconciliation covers everything registered here, whether or not a node is ready or was observed."}
 	tObsDeclCounts = T{KO: "대상 노드 %d곳 · 기대 자산 %d개 · 기대 통신 %d개", EN: "%d target nodes · %d expected assets · %d expected communications"}
@@ -1399,13 +1449,23 @@ var (
 	tTargetUnready   = T{KO: "접속 정보 미입력(아직 관측하지 않는 노드)", EN: "no access details (not observed yet)"}
 	tTargetReady     = T{KO: "준비됨", EN: "ready"}
 	// 노드 표의 상태 칸에 적는 짧은 말. 결과의 시각과 실패한 실행의 시각은 표 위에 한 번씩 적는다.
-	tTargetShortUnready    = T{KO: "접속 정보 미입력", EN: "no access details"}
-	tTargetShortObserved   = T{KO: "관측됨", EN: "observed"}
-	tTargetShortFailed     = T{KO: "관측 실패", EN: "observation failed"}
-	tTargetsCurrent        = T{KO: "현재 결과 · %s", EN: "Current results · %s"}
-	tTargetsCurrentOut     = T{KO: "현재 결과 · 화면 밖에서 받은 결과", EN: "Current results · received outside the screen"}
-	tTargetsLastFailed     = T{KO: "최근 실패 · %s", EN: "Latest failure · %s"}
-	tColDisplayName        = T{KO: "표시 이름", EN: "Display name"}
+	tTargetShortUnready  = T{KO: "접속 정보 미입력", EN: "no access details"}
+	tTargetShortObserved = T{KO: "관측됨", EN: "observed"}
+	tTargetShortFailed   = T{KO: "관측 실패", EN: "observation failed"}
+	tTargetsCurrent      = T{KO: "마지막 관측 · %s", EN: "Last observation · %s"}
+	tTargetsCurrentOut   = T{KO: "마지막 관측 · 시각 모름(화면 밖에서 받은 결과)", EN: "Last observation · time unknown (results received outside the screen)"}
+	tTargetsLastFailed   = T{KO: "최근 실패 · %s", EN: "Latest failure · %s"}
+	// 01의 노드 표에서 쓰는 단추와, 노드 하나만 고치는 화면의 제목.
+	tColWantAssets         = T{KO: "기대 자산", EN: "Expected assets"}
+	tColWantEdges          = T{KO: "기대 통신", EN: "Expected communications"}
+	tColObservedName       = T{KO: "관측된 이름", EN: "Observed as"}
+	tNotObserved           = T{KO: "관측되지 않음", EN: "not observed"}
+	tNodeEdit              = T{KO: "수정", EN: "Edit"}
+	tNodeAdd               = T{KO: "노드 추가", EN: "Add a node"}
+	tNodeEditAll           = T{KO: "전체 편집", EN: "Edit everything"}
+	tNodeEditing           = T{KO: "노드 수정", EN: "Edit the node"}
+	tNodeEditAllGo         = T{KO: "모든 노드와 통신 엣지 보기", EN: "Show every node and the communication edges"}
+	tColDisplayName        = T{KO: "별칭", EN: "Alias"}
 	tColAccessIP           = T{KO: "접속 IP", EN: "Access IP"}
 	tTargetObserved        = T{KO: "관측됨: 지금 결과는 %s에 끝난 관측의 것", EN: "observed: the current results come from the observation that finished at %s"}
 	tTargetObservedOutside = T{KO: "지금 결과에 있음(화면 밖에서 받은 결과)", EN: "in the current results (received outside the screen)"}
@@ -1435,7 +1495,7 @@ var (
 	tSurveySrcAt         = T{KO: "이 대조는 %s에 끝난 관측의 결과로 했습니다(노드 %d곳).", EN: "This reconciliation used the results of the observation that finished at %s (%d nodes)."}
 	tSurveySrcOutside    = T{KO: "이 대조는 화면 밖에서 받은 결과로 했습니다(노드 %d곳). 그 결과의 관측 시각은 화면이 알지 못합니다.", EN: "This reconciliation used results received outside the screen (%d nodes). The screen does not know when they were observed."}
 	tSurveySrcEmpty      = T{KO: "아래의 선언 자산은 관측과 견준 것이 아닙니다. 성공한 관측에서 찾지 못했다는 뜻이 아닙니다.", EN: "The declared assets below were not compared with an observation. This does not mean that a successful observation failed to find them."}
-	tSurveySrcFailed     = T{KO: "가장 최근 실행은 %s에 「%s」로 끝나 결과를 바꾸지 않았습니다.", EN: "The most recent run ended at %s as \"%s\" and did not replace the results."}
+	tSurveySrcFailed     = T{KO: "가장 최근 실행은 %s에 끝났고(%s) 결과를 바꾸지 않았습니다.", EN: "The most recent run ended at %s as \"%s\" and did not replace the results."}
 	tSurveySrcAbsent     = T{KO: "대조에 쓴 결과에 없는 선언 노드 %d곳: %s. 이 노드들의 미관측은 그 노드를 관측하지 않았다는 뜻입니다.", EN: "Declared nodes that are not in the results used (%d): %s. Their unobserved assets mean the node itself was not observed."}
 	tRunStateShort       = map[RunState]T{
 		RunFailed: {KO: "실패", EN: "failed"}, RunStopped: {KO: "중지됨", EN: "stopped"},
@@ -2145,8 +2205,10 @@ var (
 	tObsScopeUnknown   = T{KO: "현재 활성 정책 파일을 읽을 수 없습니다.", EN: "The active policy file cannot be read."}
 	tObsScopeFile      = T{KO: "파일 %s · 규칙 %d개", EN: "file %s · %d rules"}
 	tObsScopeState     = T{KO: "규칙 편집: %s · 확정 상태: %s", EN: "Rule editing: %s · finalization: %s"}
+	tScopeEditTitle    = T{KO: "자산 스코프 규칙 고치기", EN: "Edit the asset scope rules"}
 	tObsScopeEdit      = T{KO: "규칙 고치기", EN: "Edit the rules"}
 	tScopeBackObserve  = T{KO: "01 관측으로 돌아가기", EN: "Back to 01 Observation"}
+	tScopeBackSurvey   = T{KO: "02 대조로 돌아가기", EN: "Back to 02 Reconciliation"}
 	tIngestFoldSummary = T{KO: "현재 활성 정책으로 다시 적재", EN: "Ingest again under the active policy"}
 	tIngestFoldWarn    = T{
 		KO: "여기서 적재하면 이력의 최신 참조가 현재 활성 정책의 것으로 돌아갑니다. 그 뒤에 활성화할 확정 정책을 활성화하려면 그 정책으로 다시 적재해야 합니다.",
@@ -2154,8 +2216,8 @@ var (
 	tIngestFoldGo           = T{KO: "현재 활성 정책으로 다시 적재: 확인으로", EN: "Ingest again under the active policy: go to the confirmation"}
 	tActivateRefusedHead    = T{KO: "정책을 활성화하지 않았습니다", EN: "The policy was not activated"}
 	tActivateHistoryChanged = T{
-		KO: "확인 후 이력의 최신 참조가 달라졌습니다. 현재 활성 정책은 그대로입니다. 아래 링크로 돌아가 01의 「활성화할 확정 정책: 재적재와 활성화」에서 노드별 대조 결과를 확인하십시오.",
-		EN: "The latest references in the history changed after the confirmation. The active policy is unchanged. Follow the link below and check the per-node comparison under \"Finalized policy to activate: re-ingest and activate\" on screen 01."}
+		KO: "확인 후 이력의 최신 참조가 달라졌습니다. 현재 활성 정책은 그대로입니다. 아래 링크로 돌아가 02의 「활성화할 확정 정책: 재적재와 활성화」에서 노드별 대조 결과를 확인하십시오.",
+		EN: "The latest references in the history changed after the confirmation. The active policy is unchanged. Follow the link below and check the per-node comparison under \"Finalized policy to activate: re-ingest and activate\" on screen 02."}
 	tPolicyStep2 = T{KO: "정책 활성화", EN: "Activate the policy"}
 	tPolicyReady = T{
 		KO: "재적재가 확인됐습니다. 현재 활성 정책은 아직 그대로입니다. 확인 페이지에서 바뀌는 파일과 되돌리기 제한을 본 뒤 활성화합니다. 활성화 직전에 이력을 처음부터 다시 대조하고, 최신 참조가 달라졌으면 활성화하지 않습니다.",

@@ -11,12 +11,15 @@ templ scopeNextPage(v ScopeView) {
 	@nextShell(v.Page.withHelpAll()) {
 		<div class="ui-next">
 			@scopeRulesUnsaved(v)
-			if v.Page.ObserveOpen() {
+			// 자산 스코프는 02 대조에서 연다. 02가 아직 열리지 않으면(선언이 없다) 01로 돌아간다.
+			if v.Page.SurveyOpen() {
+				<p class="hint"><a href={ templ.SafeURL(ScreenSurvey + "?" + LangParam + "=" + string(v.Page.Lang) + "#observe-scope") } data-scope-back>{ tScopeBackSurvey.In(v.Page.Lang) }</a></p>
+			} else if v.Page.ObserveOpen() {
 				<p class="hint"><a href={ templ.SafeURL(ScreenObserve + "?" + LangParam + "=" + string(v.Page.Lang) + "#observe-scope") } data-scope-back>{ tScopeBackObserve.In(v.Page.Lang) }</a></p>
 			}
 			<div class="helped">
-				<h2 class="eyebrow">{ tNextScopeEyebrow.In(v.Page.Lang) }</h2>
-				@help(v.Page.Lang, v.Page.Title) {
+				<h3>{ tScopeEditTitle.In(v.Page.Lang) }</h3>
+				@help(v.Page.Lang, tScopeEditTitle.In(v.Page.Lang)) {
 					<p class="hint">{ tNextScopeLede.In(v.Page.Lang) }</p>
 				}
 			</div>
@@ -125,7 +128,7 @@ templ scopeActivationNext(v ScopeView) {
 			</div>
 			<div class="next-actions">
 				<a class="primary" href={ templ.SafeURL(ScreenSurvey) }>{ tScopeNextSurvey.In(v.Page.Lang) }</a>
-				<a class="quiet" href={ templ.SafeURL(ScreenObserve + "#" + scopeActivateAnchor) }>{ tScopeNextSteps.In(v.Page.Lang) }</a>
+				<a class="quiet" href={ templ.SafeURL(ScreenSurvey + "#" + scopeActivateAnchor) }>{ tScopeNextSteps.In(v.Page.Lang) }</a>
 			</div>
 		</div>
 	}

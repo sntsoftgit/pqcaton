@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"runtime/debug"
+	"strings"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/ui"
 )
@@ -115,6 +116,11 @@ func recoverPanic(next http.Handler) http.Handler {
 
 // redirect: 화면으로 돌려보낸다. 알림은 코드로만 싣는다(ui.EncodeNotices).
 func redirect(w http.ResponseWriter, r *http.Request, to string, msgs, problems []ui.Notice) {
+	// 주소 끝의 #자리는 질의 뒤로 옮긴다(질의를 # 뒤에 붙이면 서버에 가지 않는다).
+	frag := ""
+	if i := strings.IndexByte(to, '#'); i >= 0 {
+		to, frag = to[:i], to[i:]
+	}
 	u := to
 	sep := "?"
 	if len(msgs) > 0 {
@@ -124,7 +130,7 @@ func redirect(w http.ResponseWriter, r *http.Request, to string, msgs, problems 
 	if len(problems) > 0 {
 		u += sep + ui.ProblemParam + "=" + url.QueryEscape(ui.EncodeNotices(problems))
 	}
-	http.Redirect(w, r, u, http.StatusSeeOther)
+	http.Redirect(w, r, u+frag, http.StatusSeeOther)
 }
 
 // problemsFor: 저장 · 확정이 막힌 까닭을 알림으로. 관문 오류는 그 말로 옮기고, 나머지는 참조 번호를 붙인

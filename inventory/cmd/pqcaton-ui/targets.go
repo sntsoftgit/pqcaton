@@ -176,6 +176,7 @@ func (s *server) surveySource(wd *world) ui.SurveySource {
 				seen[n.Node] = true
 			}
 			src.At, src.Nodes = cur.Ended, len(cur.Nodes)
+			src.RunID, src.Files = cur.ID, cur.Received
 		} else {
 			src.Outside, src.Nodes = true, len(seen)
 		}

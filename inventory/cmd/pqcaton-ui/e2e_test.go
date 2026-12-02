@@ -491,14 +491,14 @@ func TestRoundsAcrossARestart(t *testing.T) {
 		reviews = append(reviews, sessionIDOf(t, session))
 		scopes = append(scopes, sessionIDOf(t, scopeSession))
 		page := b.open(ui.ScreenReview)
-		if c, sc := cards(t, page), scopeLine(b.open(ui.ScreenObserve)); !strings.HasSuffix(c["03"], "| Finalized") || !strings.HasSuffix(sc, "finalization: Finalized") {
+		if c, sc := cards(t, page), scopeLine(b.open(ui.ScreenSurvey)); !strings.HasSuffix(c["03"], "| Finalized") || !strings.HasSuffix(sc, "finalization: Finalized") {
 			t.Fatalf("after finalizing: %v, asset scope %q", c, sc)
 		}
 	}
 	newRounds := func() {
 		b.openNewRound(ui.ScreenReview, ui.ReviewNewPath)
 		b.openNewRound(ui.ScreenScope, ui.ScopeNewPath)
-		if c, sc := cards(t, b.open(ui.ScreenReview)), scopeLine(b.open(ui.ScreenObserve)); !strings.HasSuffix(c["03"], "| Not finalized") || !strings.HasSuffix(sc, "finalization: Not finalized") {
+		if c, sc := cards(t, b.open(ui.ScreenReview)), scopeLine(b.open(ui.ScreenSurvey)); !strings.HasSuffix(c["03"], "| Not finalized") || !strings.HasSuffix(sc, "finalization: Not finalized") {
 			t.Fatalf("after the new rounds: %v, asset scope %q", c, sc)
 		}
 	}

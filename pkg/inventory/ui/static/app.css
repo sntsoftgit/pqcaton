@@ -202,6 +202,27 @@ body.wb .brand span { color: var(--blue); }
 .ui-next .help-body { clear: both; margin-top: .5rem; padding: .6rem .9rem; border-radius: 8px; background: var(--blue-soft);
   overflow-wrap: anywhere; }
 .ui-next .help-body .hint { margin: 0; color: var(--ink); }
+/* 표의 열 제목 옆 ?(노드 표의 「이름」): 제목과 한 줄에 두고, 내용은 열 폭에 갇히지 않게 표 위에 띄운다. */
+.ui-next th > details.help { display: inline-block; position: relative; margin-left: .35rem; vertical-align: middle; }
+.ui-next th > details.help > .help-body { position: absolute; top: 100%; left: 0; z-index: 5; width: min(26rem, 78vw); white-space: normal;
+  font-weight: 400; text-align: left; box-shadow: 0 2px 10px rgba(0,0,0,.12); }
+@media (min-width: 721px) { .ui-next .node > .table-wrap { overflow: visible; } }
+/* 오른쪽 끝 열의 ?는 내용을 왼쪽으로 펼친다. 옆으로 스크롤되는 표 안에서는 펼친 내용이 잘리지 않게 아래에 자리를 낸다. */
+.ui-next th.help-right > details.help > .help-body { left: auto; right: 0; }
+/* 노드 블록 안의 접속 정보 표는 상자 폭에 들어오게 키 경로 칸을 좁힌다(초점을 받으면 넓어지는 것은 그대로). */
+body.wb .ui-next .access table.editable input.wide, body.wb .ui-next .access table.editable input.wide:focus { min-width: 9rem; }
+body.wb .ui-next .access table.editable:has(input.wide:focus) { min-width: 0; }
+@media (min-width: 721px) { .ui-next .node .access > .table-wrap, .ui-next .node .access > .table-wrap:has(th > details.help[open]) { overflow: visible; padding-bottom: 0; } }
+body.wb .ui-next .access table.editable input.w-ip { min-width: 7rem; }
+body.wb .ui-next .access table.editable input.w-user { min-width: 4rem; }
+.ui-next .table-wrap:has(th > details.help[open]) { padding-bottom: 8rem; }
+.ui-next .node > .table-wrap:has(th > details.help[open]) { padding-bottom: 0; }
+/* 좁은 화면(편집 표가 카드로 접히는 폭)에서는 칸 이름표 옆의 ?를 쓴다. */
+.ui-next .help-narrow { display: none; }
+@media (max-width: 650px) {
+  body.wb .ui-next table.editable td.has-help[data-label]::before { float: left; margin: 0 .4rem 0 0; line-height: 1.7rem; }
+  .ui-next .help-narrow { display: block; margin-bottom: .2rem; }
+}
 .ui-next .help-body .hint + .hint { margin-top: .5rem; }
 .ui-next .checks .fix { margin: .2rem 0 0; }
 /* 정책 지문처럼 끊을 자리가 없는 긴 값은 좁은 화면에서 줄을 넘긴다(375px에서 가로로 넘쳤다). */
@@ -221,6 +242,8 @@ body.wb table.editable input.w-user { min-width: 5rem; }
 @media (max-width: 650px) {
   body.wb table.editable input.w-name, body.wb table.editable input.w-ip, body.wb table.editable input.w-user { min-width: 0; }
 }
+/* 01의 노드 표: 읽기만 하는 표라 줄 간격을 넉넉히 둔다. */
+body.wb table.nodes td { padding: .55rem .5rem; vertical-align: middle; }
 /* 틀 없이 칸만 묶는 fieldset(01의 노드 표). */
 body.wb fieldset.plain { border: 0; padding: 0; margin: .6rem 0; }
 body.wb button.langbtn { background: transparent; cursor: pointer; font-family: inherit; }
@@ -413,7 +436,7 @@ body.wb table.editable:has(input.wide:focus) { min-width: calc(100% + 18rem); }
    - 훅과 되돌림 메모의 칸은 이름표 아래 한 줄을 다 쓴다.
    - 650px 이하에서는 항목 하나가 카드 하나다. 읽고 판정하고 저장하기까지 표를 옆으로 밀 일이 없다. 줄마다 그리던
      테는 카드(tbody)로 옮긴다. */
-body.wb table.editable tr[hidden] { display: none; }
+body.wb table.editable tr[hidden], body.wb table.editable td[hidden], body.wb table.editable th[hidden] { display: none; }
 body.wb table.judge tr.hooks label, body.wb table.judge tr.rollback label { display: block; margin: .3rem 0; }
 body.wb table.judge tbody.item > tr:not(:first-child) > td { border-top: 0; padding-top: 0; }
 @media (max-width: 650px) {
@@ -437,3 +460,26 @@ body.wb .ingest-fold > summary { cursor: pointer; font-weight: 600; width: max-c
 body.wb table.provrun td { vertical-align: top; }
 body.wb table.provrun ul { margin: 0; padding-left: 1.1rem; }
 body.wb table.provrun .why { display: block; color: var(--muted, inherit); font-size: .9em; }
+/* 적을 수 있는 칸은 흰 바탕이다(숫자 칸 · 고르는 칸과 같다). 읽기만 하는 칸은 바탕색 그대로 둔다. */
+body.wb input[type=text], body.wb input[type=number], body.wb input[type=search], body.wb input[type=password], body.wb textarea, body.wb select { background: var(--surface); color: var(--ink); }
+body.wb input[readonly], body.wb input:disabled, body.wb textarea[readonly], body.wb textarea:disabled, body.wb select:disabled { background: transparent; color: var(--muted); }
+/* 노드 블록 맨 아래의 「이 노드 삭제」: 오른쪽 끝에 따로 둔다. */
+.ui-next .node > .node-delete { display: flex; justify-content: flex-end; margin: .6rem 0 0; }
+/* 지우는 단추(저장 줄의 「이 노드 삭제」): 붉은 글자와 테두리, 줄의 오른쪽 끝. */
+.ui-next button.danger, .ui-next a.danger { color: var(--red); border: 1px solid var(--red); background: var(--surface); border-radius: 8px;
+  padding: .5rem .9rem; font: inherit; font-weight: 600; cursor: pointer; margin-left: auto; }
+.ui-next button.danger:hover, .ui-next button.danger:focus-visible, .ui-next a.danger:hover, .ui-next a.danger:focus-visible { background: var(--red); color: var(--surface); }
+/* 노드 하나만 다루는 화면에서는 노드 블록의 테두리를 두지 않는다. */
+body.wb .ui-next fieldset.plain .node { border: 0; padding: 0; }
+/* 「마지막 관측 정보」: 단추 꼴의 summary. 누르면 지난 실행의 요약과 로그가 그 아래에 펼쳐진다. */
+.ui-next details.last-run { margin: .6rem 0; }
+.ui-next details.last-run > summary { display: inline-block; list-style: none; cursor: pointer; padding: .5rem .9rem; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--surface); font-weight: 600; user-select: none; }
+.ui-next details.last-run > summary::-webkit-details-marker { display: none; }
+.ui-next details.last-run[open] > summary { border-color: var(--blue); color: var(--blue); margin-bottom: .6rem; }
+.ui-next a.danger { text-decoration: none; display: inline-block; }
+/* 삭제 확인 화면의 대상 목록. */
+.ui-next dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1rem; margin: 0; }
+.ui-next dl.kv dt { color: var(--muted); }
+.ui-next dl.kv dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 650px) { .ui-next dl.kv { grid-template-columns: 1fr; } }

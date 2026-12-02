@@ -241,9 +241,13 @@ func TestObservationRunsAndHandsOverResults(t *testing.T) {
 	if cur := s.currentRun(); cur == nil || cur.ID != st.ID || len(cur.Nodes) != 2 || cur.Nodes[1].Node != "db" {
 		t.Errorf("the current mark = %+v", cur)
 	}
+	// 끝난 조각은 02로 가는 단추만 싣는다. 요약(받은 파일 수)은 02 대조의 「마지막 관측 실행」에 있다.
 	frag := get(t, s, ui.RunPath+"?lang=ko").Body.String()
-	if !strings.Contains(frag, "파일 4개가 지금 결과가 됐습니다") || !strings.Contains(frag, ui.ScreenSurvey) || strings.Contains(frag, "every 2s") {
+	if !strings.Contains(frag, ui.ScreenSurvey+"?lang=ko#"+ui.LastRunAnchor) || strings.Contains(frag, "every 2s") {
 		t.Errorf("the finished fragment:\n%s", frag)
+	}
+	if page := get(t, s, ui.ScreenSurvey+"?lang=ko").Body.String(); !strings.Contains(page, "파일 4개가 지금 결과가 됐습니다") || !strings.Contains(page, `data-used="run"`) {
+		t.Error("02 does not show the last run and the results it used")
 	}
 }
 

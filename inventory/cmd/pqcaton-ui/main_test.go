@@ -409,7 +409,7 @@ func TestDeclHiddenWithoutFile(t *testing.T) {
 	if body := get(t, s2, "/review").Body.String(); !strings.Contains(body, `href="/observe"`) {
 		t.Error("선언 파일을 줬는데 01 관측으로 가는 카드가 없다")
 	}
-	if body := get(t, s2, ui.ScreenObserve+"?lang=ko").Body.String(); !strings.Contains(body, `href="/decl?lang=ko" data-decl-edit`) {
+	if body := get(t, s2, ui.ScreenObserve+"?lang=ko").Body.String(); !strings.Contains(body, `data-node-add data-decl-edit`) || !strings.Contains(body, `data-edges-edit`) {
 		t.Error("01 관측에 「대상 노드와 기대 상태」로 가는 길이 없다")
 	}
 }
@@ -599,7 +599,8 @@ func TestScopeTabComesBeforeSurvey(t *testing.T) {
 	if strings.Contains(body, "data-scope-tab") || len(cards(t, body)) != 4 {
 		t.Error("with the observation screen open the asset scope should be reached from 01, not from an unnumbered link")
 	}
-	observe := get(t, s, ui.ScreenObserve+"?lang=ko").Body.String()
+	// 대상 노드로 가는 길은 01에, 자산 스코프로 가는 길은 02에 있다.
+	observe := get(t, s, ui.ScreenObserve+"?lang=ko").Body.String() + get(t, s, ui.ScreenSurvey+"?lang=ko").Body.String()
 	if !strings.Contains(observe, "data-decl-edit") || !strings.Contains(observe, "data-scope-edit") {
 		t.Error("01 does not lead to the target nodes screen and the asset scope screen")
 	}

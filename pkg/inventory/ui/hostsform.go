@@ -97,6 +97,11 @@ func HostRowsFrom(prev []inventory.Host, f url.Values) []HostRow {
 			Key: get("key"), OS: get("os"), Conn: get("conn"), Was: get("was"), Move: f.Get("host.move." + strconv.Itoa(i)),
 			Declared: get("row") == hostRowDeclared, Orphan: get("row") == hostRowOrphan}
 		r.Line, _ = strconv.Atoi(get("line"))
+		r.NewFor = get("new")
+		if r.NewFor != "" {
+			out = append(out, r)
+			continue
+		}
 		if r.NodeID == "" {
 			continue // 노드 ID를 비우면 지운 줄이다(이 판 이전의 양식이 그렇게 보낸다)
 		}
@@ -429,4 +434,53 @@ func EncodeHostsKeeping(raw []byte, prev, saved []inventory.Host, from []int) ([
 		b.Write(one)
 	}
 	return b.Bytes(), nil
+}
+
+// HasHostFields — 양식에 접속 정보의 칸이 실려 왔는가.
+func HasHostFields(f url.Values) bool { return len(formRows(f, "host.id.", "")) > 0 }
+
+// HostFormForDecl — 노드를 고치는 양식에 함께 실려 온 접속 정보를 **저장할 선언에 맞춘다.** 같은 양식에서 노드 이름을 바꿨으면
+// 그 노드의 접속 정보가 새 이름을 따라가고, 노드를 지웠으면 그 접속 정보도 함께 빠진다. 선언에 없던 행(따로 보이는 행)은
+// 건드리지 않는다. olds는 이름이 바뀐 노드의 옛 이름이다: ApplyHosts가 그 행을 「선언에 없는 행」으로 보지 않게 함께 넘긴다.
+func HostFormForDecl(f url.Values, names []string) (out url.Values, olds []string) {
+	rename := map[string]string{}
+	for _, i := range formRows(f, "node.name.", "") {
+		at := strconv.Itoa(i)
+		was, name := strings.TrimSpace(f.Get("node.was."+at)), strings.TrimSpace(f.Get("node.name."+at))
+		if was != "" && name != "" && was != name {
+			rename[was] = name
+		}
+	}
+	declared := map[string]bool{}
+	for _, n := range names {
+		declared[n] = true
+	}
+	out = url.Values{}
+	for k, v := range f {
+		out[k] = append([]string(nil), v...)
+	}
+	for _, i := range formRows(f, "host.id.", "") {
+		at := strconv.Itoa(i)
+		if f.Get("host.row."+at) != hostRowDeclared {
+			continue
+		}
+		id := strings.TrimSpace(f.Get("host.id." + at))
+		// 새로 더한 노드의 줄: 노드 ID는 그 노드 줄에 적은 이름이다.
+		if nf := strings.TrimSpace(f.Get("host.new." + at)); nf != "" {
+			id = strings.TrimSpace(f.Get("node.name." + nf))
+			out.Set("host.id."+at, id)
+			out.Del("host.new." + at)
+		}
+		if to, ok := rename[id]; ok {
+			olds = append(olds, id)
+			id = to
+			out.Set("host.id."+at, to)
+		}
+		if !declared[id] {
+			for _, field := range []string{"was", "id", "row", "line", "name", "ip", "port", "user", "key", "os", "conn", "move"} {
+				out.Del("host." + field + "." + at)
+			}
+		}
+	}
+	return out, olds
 }

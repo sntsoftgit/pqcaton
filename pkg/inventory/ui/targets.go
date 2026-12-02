@@ -123,6 +123,9 @@ type SurveySource struct {
 	At      time.Time
 	Outside bool
 	Nodes   int
+	// RunID · Files — 대조에 쓴 결과를 낸 실행의 ID와 받은 파일 수(화면에서 돌린 관측일 때).
+	RunID string
+	Files int
 	// LastFailedAt · LastFailedState — 가장 최근 실행이 결과를 바꾸지 못하고 끝났으면 그 실행이 끝난 때와 상태. 아니면 비어 있다.
 	LastFailedAt    time.Time
 	LastFailedState RunState
@@ -168,7 +171,8 @@ func (t ObserveTargets) Row(node string) TargetRow {
 	return TargetRow{}
 }
 
-func targetTime(t time.Time) string { return t.Local().Format("2006-01-02 15:04 MST") }
+// targetTime — 화면의 다른 시각과 같이 UTC로 적는다(실행의 시작 · 종료 시각과 같은 꼴).
+func targetTime(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") }
 
 // CurrentText — 지금 결과가 언제의 것인가. 표 위에 한 번 적는다. 결과에 든 노드가 없으면 빈 값이다. 화면 밖에서 받은 결과는
 // 시각을 모르므로 그렇게 적는다.

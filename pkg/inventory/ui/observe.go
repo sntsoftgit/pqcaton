@@ -38,6 +38,14 @@ type HostRow struct {
 	HasPass bool
 	// Declared — 선언의 노드가 정한 줄이다(노드 ID는 선언의 이름이고 고칠 수 없다). Orphan — 접근 정보에는 있고 선언에는 없는
 	// 행이다. Line은 그 행이 시작하는 파일의 줄 번호(모르면 0), Move는 운영자가 고른 처리다(HostMove…).
+	// ObservedAs — 지금 결과에서 이 노드가 나온 이름. 결과에 없으면 비어 있다. 01의 노드 표가 보인다.
+	ObservedAs string
+	// WantAssets · WantEdges — 이 노드에 선언한 기대 자산의 수와, 이 노드가 한쪽 끝인 기대 통신의 수.
+	WantAssets, WantEdges int
+	// Hidden — 양식에는 싣되 보이지 않는다(노드 하나만 고치는 화면에서 다른 노드의 줄).
+	Hidden bool
+	// NewFor — 새로 더하는 노드의 접속 정보 줄이다. 값은 그 노드 줄의 차례(양식의 node.name.N의 N).
+	NewFor           string
 	Declared, Orphan bool
 	Line             int
 	Move             string
@@ -70,6 +78,10 @@ type ObserveView struct {
 	Decl *ObserveDecl
 	// Remote — 접속 준비와 원격 관측을 쓸 수 있다(작업 폴더 모드). 거짓이면 둘째 구역 대신 그 까닭 한 줄을 보인다.
 	Remote bool
+	// Single — 노드 하나만 고치는 화면이다. 접속 정보 표가 노드 ID · 상태 열을 되풀이하지 않는다.
+	Single bool
+	// NameAbove — 표시 이름 칸이 접속 정보 표가 아니라 노드 줄(노드 ID 옆)에 있다.
+	NameAbove bool
 }
 
 // ObserveScope — 관측 화면의 「자산 스코프」 구역. 현재 활성 정책(파일 · 규칙 수 · 지문)과, 규칙 편집의 상태 · 확정 상태를
@@ -183,6 +195,19 @@ func (f CollectorFile) Title(l Lang) string {
 }
 
 // RunCheck — 점검 하나. Blocking이 아닌 것은 빠져도 시작하지만 그 관측이 빠진다는 것을 알린다.
+// Passed · Failed — 통과한 점검과 통과하지 못한 점검의 수.
+func (r ObserveRun) Passed() int {
+	n := 0
+	for _, c := range r.Checks {
+		if c.OK {
+			n++
+		}
+	}
+	return n
+}
+
+func (r ObserveRun) Failed() int { return len(r.Checks) - r.Passed() }
+
 type RunCheck struct {
 	Item     RunItem
 	OK       bool

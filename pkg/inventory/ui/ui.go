@@ -320,7 +320,15 @@ func plannable(it review.Item) bool { return review.ManagedOf(it) != reconcile.E
 // 오타 하나면 선언은 있는데 아무 노드에도 붙지 않는 자산이 된다.
 type DeclView struct {
 	Page
-	Org string
+	// Focus — 비어 있지 않으면 그 노드 하나만 보인다. 나머지(조직 · 다른 노드 · 통신 엣지)는 양식에 숨은 채로 실려, 저장해도
+	// 그대로 남는다.
+	Focus string
+	// Adding — 새 노드 하나를 더하는 화면이다(Focus는 NodeNew). 맨 끝의 빈 노드 줄만 보인다.
+	Adding bool
+	// Access — 노드의 접속 정보 양식(작업 폴더 모드에서만). 노드를 고치는 이 화면에서 함께 고친다. 저장은 따로 한다
+	// (접속 정보는 hosts.csv에, 노드와 기대 상태는 선언 파일에 쓴다).
+	Access *ObserveView
+	Org    string
 	// Nodes — 관리 대상 노드와, 그 노드에 선언한 자산.
 	Nodes []DeclNode
 	// Edges — 통신 엣지. 노드 둘을 잇는 것이라 노드 안에 넣지 않는다.
@@ -683,6 +691,16 @@ func (s ReviewSummary) Ready() bool {
 
 // reviewEditAnchor — 요약에서 판정 폼으로 보내는 자리.
 const reviewEditAnchor = "review-edit"
+
+// SurveyOpen — 대조 화면이 열려 있는가(절차 카드로 안다). 자산 스코프 화면이 돌아갈 곳을 낼 때 쓴다.
+func (p Page) SurveyOpen() bool {
+	for _, st := range p.Steps {
+		if st.Href == ScreenSurvey {
+			return st.Open
+		}
+	}
+	return false
+}
 
 // ObserveOpen — 관측 화면이 열려 있는가(절차 카드로 안다). 자산 스코프 화면이 돌아갈 곳을 낼 때 쓴다.
 func (p Page) ObserveOpen() bool {

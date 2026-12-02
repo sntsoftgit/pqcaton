@@ -16,6 +16,10 @@ import (
 )
 
 var (
+	inputTag       = regexp.MustCompile(`(?s)<input\b[^>]*>`)
+	inputType      = regexp.MustCompile(`\stype="([^"]*)"`)
+	inputName      = regexp.MustCompile(`\sname="([^"]*)"`)
+	inputValue     = regexp.MustCompile(`\svalue="([^"]*)"`)
 	textInput      = regexp.MustCompile(`<input\s+type="text"\s+name="([^"]*)"\s+value="([^"]*)"`)
 	selectedOption = regexp.MustCompile(`(?s)<select name="([^"]*)"[^>]*>(?:\s*<option[^>]*>[^<]*</option>)*?\s*<option value="([^"]*)" selected`)
 )
@@ -35,8 +39,21 @@ func screenForm(t *testing.T, body string) url.Values {
 // formOf: 화면이 그린 양식의 값(숨은 칸 · 글 칸 · 고른 선택). 토큰은 뺀다(보내는 쪽 도우미가 쿠키와 같은 값으로 싣는다).
 func formOf(body string) url.Values {
 	out := hiddenFields(body)
-	for _, m := range textInput.FindAllStringSubmatch(body, -1) {
-		out.Set(htmlUnescape(m[1]), htmlUnescape(m[2]))
+	// 글 칸과 숫자 칸. 속성의 순서와 사이에 낀 속성(class 등)에 기대지 않는다.
+	for _, tag := range inputTag.FindAllString(body, -1) {
+		typ := "text"
+		if m := inputType.FindStringSubmatch(tag); m != nil {
+			typ = m[1]
+		}
+		name := inputName.FindStringSubmatch(tag)
+		if name == nil || (typ != "text" && typ != "number") {
+			continue
+		}
+		value := ""
+		if m := inputValue.FindStringSubmatch(tag); m != nil {
+			value = m[1]
+		}
+		out.Set(htmlUnescape(name[1]), htmlUnescape(value))
 	}
 	for _, m := range selectedOption.FindAllStringSubmatch(body, -1) {
 		out.Set(htmlUnescape(m[1]), htmlUnescape(m[2]))

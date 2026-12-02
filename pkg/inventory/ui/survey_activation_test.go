@@ -26,7 +26,7 @@ func TestSurveyActivationNote(t *testing.T) {
 			t.Fatal(err)
 		}
 		page := html.UnescapeString(b.String())
-		for _, want := range []string{body[lang], from, to, `href="` + ui.ScreenObserve + `#scope-activate"`} {
+		for _, want := range []string{body[lang], from, to, `href="#scope-activate"`} {
 			if !strings.Contains(page, want) {
 				t.Errorf("%s: the notice does not show %q", lang, want)
 			}

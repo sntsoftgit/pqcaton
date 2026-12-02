@@ -45,7 +45,7 @@ func TestActivateTheFinalizedPolicy(t *testing.T) {
 	useUpstream(s, ingestedUnder(t, s, s.scopeOut, nil))
 
 	page := get(t, s, ui.ScreenReview+"?lang=ko").Body.String()
-	if hasForm(page, ui.ReviewScopeActivateConfirmPath) || !strings.Contains(page, `href="`+ui.ScreenObserve+`#scope-activate"`) {
+	if hasForm(page, ui.ReviewScopeActivateConfirmPath) || !strings.Contains(page, `href="`+ui.ScreenSurvey+`#scope-activate"`) {
 		t.Fatal("the review screen should point to 01 and carry no activation form")
 	}
 	dir := filepath.Dir(s.path)
@@ -115,12 +115,15 @@ func TestSurveyTellsThePolicyIsNotActiveYet(t *testing.T) {
 	from, _ := scope.PolicyFileDigest(s.scopeAssets)
 	to, _ := scope.PolicyFileDigest(s.scopeOut)
 
-	link := `href="` + ui.ScreenObserve + `#scope-activate"`
+	// 02 자신의 안내는 같은 화면 아래의 구역으로 간다.
+	link := `href="#scope-activate"`
 	shown := func(t *testing.T, lang string) bool {
 		t.Helper()
 		page := get(t, s, ui.ScreenSurvey+"?lang="+lang).Body.String()
-		if hasForm(page, ui.ReviewScopeActivateConfirmPath) || hasForm(page, ui.ReviewScopeActivatePath) {
-			t.Fatalf("%s: the reconciliation screen has an activation form", lang)
+		// 활성화는 02 아래의 「재적재와 활성화」 구역에서 한다. 안내 상자에는 양식이 없고 그 구역으로 가는 링크만 있다.
+		// 활성화 자체(확인 뒤의 주소)의 양식은 02에 없다.
+		if hasForm(page, ui.ReviewScopeActivatePath) {
+			t.Fatalf("%s: the reconciliation screen has the activation form itself", lang)
 		}
 		return strings.Contains(page, link)
 	}
@@ -182,7 +185,7 @@ func TestScopeFinalizeLeadsToTheActivationSteps(t *testing.T) {
 	finalizeCandidate(t, s, policyB)
 
 	finalized := url.QueryEscape(ui.EncodeNotices([]ui.Notice{ui.N(ui.NoticeFinalizedPolicy, 2, "policy")}))
-	survey, steps := `href="`+ui.ScreenSurvey+`"`, `href="`+ui.ScreenObserve+`#scope-activate"`
+	survey, steps := `href="`+ui.ScreenSurvey+`"`, `href="`+ui.ScreenSurvey+`#scope-activate"`
 	next := func(t *testing.T, lang, query string) (string, bool) {
 		t.Helper()
 		page := get(t, s, ui.ScreenScope+"?lang="+lang+query).Body.String()
@@ -204,11 +207,11 @@ func TestScopeFinalizeLeadsToTheActivationSteps(t *testing.T) {
 	}
 
 	review := get(t, s, ui.ScreenReview+"?lang=ko").Body.String()
-	if !strings.Contains(review, "01에서 재적재 · 활성화 보기") || !strings.Contains(review, steps) || strings.Contains(review, "activation-steps") {
-		t.Error("the 03 notice box should point to 01 and show no steps of its own")
+	if !strings.Contains(review, "02에서 재적재 · 활성화 보기") || !strings.Contains(review, steps) || strings.Contains(review, "activation-steps") {
+		t.Error("the 03 notice box should point to 02 and show no steps of its own")
 	}
-	if page := get(t, s, ui.ScreenSurvey+"?lang=ko").Body.String(); !strings.Contains(page, "01에서 재적재 · 활성화 보기") {
-		t.Error("the reconciliation screen's button is not 「01에서 재적재 · 활성화 보기」")
+	if page := get(t, s, ui.ScreenSurvey+"?lang=ko").Body.String(); !strings.Contains(page, ">재적재 · 활성화 보기<") || !strings.Contains(page, "activation-steps") {
+		t.Error("the reconciliation screen's button is not 「재적재 · 활성화 보기」, or the steps are not on 02")
 	}
 
 	setPolicy(t, s, policyA+"exclude,*,*,/opt/legacy*,hand edit\n")

@@ -664,37 +664,53 @@ In 02, the meaning of the state words (CONFIRMED, UNDECLARED, UNOBSERVED) and ho
 the screen title. 02 counts the assets that diverge from the declaration and go to the review queue as the items for
 required judgment, and 03 counts those still without a conclusion as the required judgments left.
 
-**01 Observation has three sections.**
+**01 Observation has two sections.**
 
-1. **Target nodes.** One row of the table is one node. Next to the node ID is its state (ready, no access details, observed,
-   observation failed), and the access details are edited on the same row (display name, access IP, port, user, SSH key path,
-   OS, connection). The time of the current results is written once above the table. Adding or renaming a node and writing
-   the expected assets and communications happen on the screen opened by "Add a node · rename · edit the expected state".
-   Nodes and the expected state are saved in `declaration.json`, the access details in `hosts.csv`. A node without access
-   details is only left out of this observation; reconciliation keeps everything registered.
-2. **Run the observation.** Look at the checks and start an observation. The phases while it runs and the result when it
-   ends show here.
-3. **Asset scope and ingest into the history.** "Asset scope" shows the active policy (file, number of rules, fingerprint)
-   and the state of the rule editing and its finalization, and "Edit the rules" opens the asset scope screen. Below it are
-   "Finalized policy to activate" (when a finalized policy differs from the active one) and "Ingest into the history".
+1. **Target nodes.** One row of the table is one node, and it is read-only: the node ID, the observed name, the alias, the access
+   IP, the expected assets and the expected communications. "Observed as" is the name the node appeared under in the current
+   results, or "not observed" when it is not in them. "Edit" on a row opens the screen for that one node, and "Add a node" opens
+   a screen for one new node. "Edit expected communications" goes to the screen where the edges are edited. A node without
+   access details is only left out of the observation; reconciliation keeps every registered node.
+2. **Run the observation.** Only the pre-start checks that block are shown; the ones that passed are folded under "N pre-start
+   checks passed". The steps show here while it runs. When an observation ends well the screen moves to "Last observation run"
+   on 02 Reconciliation, and a run that failed or was stopped stays here. "See the last observation" opens that place on 02.
 
-The target nodes screen and the asset scope screen have no card of their own. On them the 01 card is the current step and
-there is "Back to 01 Observation". **01 also opens when the screen is started with only a declaration and no workspace**, so
-the target nodes and expected state can be viewed; access and remote observation need a workspace. When only the scope is
+**The asset scope and the ingest into the history are on 02 Reconciliation.** The box at the top of 02 states "Results used for
+this reconciliation" and "Last observation run" separately, and below the reconciliation are "Asset scope" (the active policy
+and "Edit the rules"), "Finalized policy to activate: re-ingest and activate" (when a finalized policy differs from the active
+one) and "Ingest into the history". Results that came from outside the screen read "Results received outside this screen ·
+observation time cannot be confirmed", and an empty results folder reads "There are no results to reconcile". In a workspace
+that has no declaration yet, where 02 does not open, the line that leads to the asset scope is on 01.
+
+The node edit screen and the asset scope screen have no card of their own. The node edit screen has "Back to 01 Observation" and
+the asset scope screen has "Back to 02 Reconciliation". **01 also opens when only a declaration is given, without a workspace**, so
+the target nodes can be seen. Access details and remote observation need a workspace. When only a scope is
 given, with neither a declaration nor a workspace, an unnumbered "Crypto asset scope" link sits at the top instead.
 
 **The numbers of the list below are the order of work, not screen numbers.** Each item names in bold the screen where it is
 done.
 
-1. **Target nodes and expected state: done inside 01 Observation.** Press "Edit the target nodes and expected state" in the
-   first section of the 01 screen to open it. The first time, enter the organization name to create an empty declaration. Write the managed nodes
-   and their IPs, the crypto assets used on each node, and the communication edges, and save. The screen points at the
-   fields that do not add up (a shared IP, port 0 and the like). Saving is not blocked, but left as is,
-   reconciliation is wrong without any error. A row with its name or IP emptied, an IP that is not an address, and a port that is
-   not a number are not saved; the screen points at the field and keeps what you typed. To delete a node or an asset, use
-   Remove.
-2. **Editing the asset scope: done inside 01 Observation.** Press "Edit the rules" in the "Asset scope" section of the 01
-   screen to open the asset scope screen, and come back with "Back to 01 Observation". The first time, enter a layer name to create an empty layer. Write the rules, a conclusion for each
+1. **Target nodes: screens opened from 01 Observation.** The first time, enter the organization name on 01 to create an empty
+   declaration. Add nodes one at a time with "Add a node" and change one with "Edit" on its row. One screen holds everything of
+   that node: the node ID, alias, IPs and observed names, the access details (access IP, port, user, SSH key path, OS, connection)
+   and the expected crypto assets. **One "Save" writes the declaration (`declaration.json`) and the access details (`hosts.csv`)
+   together.** Changing only access details leaves the declaration file untouched. Changing the node ID moves that node's access
+   row and the edges that name it as source or destination to the new ID in the same save, and the screen says how many edges
+   will follow before you save. Past observations and the history keep the ID they had. A new ID that another node uses is not
+   saved. A row with an empty name or IP, or an IP that is not an address, is not saved; the field is pointed out and what you
+   typed stays. If another tab or a hand edit changed either file after the screen was opened, the save is refused (the screen is
+   stale). Open it again and re-enter the change.
+
+   **"Delete this node" goes through a confirmation page.** The page shows what will be deleted: the node ID, the access row, the
+   expected assets and the edges with the node at either end. "Delete" removes the node, its ID in the `scope` list, its expected
+   assets, those edges and the access row at once and saves right away. It cannot be undone. If either file changed after the page
+   was shown, nothing is deleted and you are asked again. "Cancel" changes nothing.
+
+   The edges and the organization name are edited on the full edit screen that "Edit expected communications" opens. Places that
+   do not add up (an IP used twice, port 0 and the like) are pointed out field by field. The save is not blocked, but left as they
+   are the reconciliation is wrong without an error.
+2. **Editing the asset scope: a screen opened from 02 Reconciliation.** Press "Edit the rules" in the "Asset scope" section of the 02
+   screen to open the asset scope screen, and come back with "Back to 02 Reconciliation". The first time, enter a layer name to create an empty layer. Write the rules, a conclusion for each
    changed rule, sign, and finalize. Finalizing creates `asset-scope.csv`.
 
    **The policy finalized on the asset scope screen is not used for reconciliation right away.** Reconciliation (02, 03) uses the active
@@ -720,13 +736,13 @@ done.
    PQCOTA_DSN='postgres://pqcota_ingest@<host>:5432/pqcota' PQCOTA_ORG='<organization of the judgments>' PQCOTA_AUTO_DDL=0 pqcota-ingest -scope-assets '<workspace>/asset-scope.csv' '<workspace>/results'
    ```
 
-   When ingesting from the screen is not set up, "Finalized policy to activate: re-ingest and activate" on 01 shows the same two
+   When ingesting from the screen is not set up, "Finalized policy to activate: re-ingest and activate" on 02 shows the same two
    commands (with paths relative to the workspace).
 
-   **Re-ingesting and activating are done on the 01 observation screen.** After finalizing the asset scope, "Next" under the finalize
-   notice leads to "View current reconciliation in 02" and "View re-ingest and activation in 01", and until it is activated
+   **Re-ingesting and activating are done on the 02 reconciliation screen.** After finalizing the asset scope, "Next" under the finalize
+   notice leads to "View current reconciliation in 02" and "View re-ingest and activation in 02", and until it is activated
    the top of 02 and of 03 also show "The policy finalized on the asset scope screen is not active yet", so those screens are read as made under
-   the active policy. "Finalized policy to activate: re-ingest and activate" on 01 shows **the fingerprints of the active
+   the active policy. "Finalized policy to activate: re-ingest and activate" on 02 shows **the fingerprints of the active
    policy and of the finalized policy to activate side by side** and has two steps.
 
    1. **Re-ingest under the finalized policy to activate.** When ingesting from the screen is set up, press "Re-ingest under
@@ -793,34 +809,28 @@ done.
    state loaded last the node's latest, and the activation can be done (pqcota v0.13.1 or later). Rounds that v0.27.x or earlier opened on an operator statement (`operator-statement`)
    are still read as past records, and 03 shows "It was not reconciled with the pqcota history" under "The policy change
    that opened this round".
-3. **01 Observation.** The rows of the access details table are the nodes registered on the target nodes screen. For each node write how to
-   reach it (IP, port, user, SSH key path, OS), and save. The node ID is the declared name and is not edited here, and a row
-   without access details is not saved. With a
-   Windows node the observation does not start ("Getting ready to run observations" in section 2). They are saved to `hosts.csv` in the workspace, in the format `pqcota-hosts` reads. Passwords are not written
-   on the screen: if the file has one, it shows only as "set" and is kept as is when you save. "Start the observation" runs in
-   this order. While it runs, the log is shown and "Stop" stops it.
+3. **01 Observation.** The nodes to observe are the ones registered in step 1, and only the nodes with access details are observed
+   this time. With a Windows node the observation does not start ("Preparing to run an observation" in section 2). Passwords are
+   not written on the screen. If `hosts.csv` has one, the screen shows only "set" and keeps it as is when you save; when one is
+   needed, write it in the `ssh_pass` column of that file directly. Pressing "Start observation" runs the following in order. The
+   log shows while it runs, and "Stop" stops it.
 
-   **The nodes to observe are the nodes registered on the target nodes screen.** Access details belong to a node when their node ID equals the
-   declared node name, including case (they are not tied through `observed_as` or the IP). "Access readiness of the target
-   nodes" shows a state per declared node: "no access details" (not observed yet), "ready", "observed" (with the time of the
-   observation that produced the current results) and "observation failed" (with the time of the failed run). A node
-   without access details is only left out of this observation; **reconciliation keeps every declared node.** The start
-   form lists the targets of this observation and the nodes left out. A `hosts.csv` made elsewhere is used as it is, without
-   saving it again, when all its IDs are in the declaration. **When an ID is not in the declaration**, the row and the ID are
-   shown under "Rows not in the declaration" and no observation is started even if other nodes are ready
-   (`run-hosts-undeclared`). The same holds when a node was renamed in the declaration and the old ID is left behind. The
-   check is made again against the current declaration when the start request is handled. The preview, apply and recheck of
-   04 are not started either while such a row exists.
+   Access details belong to a node when their node ID equals the declared node name, including case (they are not linked through
+   `observed_as` or the IP). A node without access details is only left out of this observation, and **reconciliation keeps
+   every declared node.** The start form lists the nodes observed this time and the ones left out. A `hosts.csv` made outside is
+   used as it is, without saving again, when every ID is in the declaration. **When an ID is not in the declaration**, 01 says so
+   and the observation does not start even if other nodes are ready (`run-hosts-undeclared`). The check is made again, against the
+   declaration at that moment, when the start request is handled. The preview, the apply and the recheck of 04 do not start
+   either while such a row exists.
 
-   **The operator sorts out the rows that are not in the declaration.** The screen does not change `hosts.csv` by itself, and
-   opening the screen does not change the file. A row shows as "Access details, line 4: a node that is not in the
-   declaration, `db-old`", with the line in the file and the ID, and for each row you choose "Leave it", "Remove this row" or
-   "Move to the declared node …". If you renamed a node in the declaration, move the row with the old ID to the node with the
-   new name. You choose the target yourself (the screen does not pick one by IP or observed name), and the file changes only
-   when you press Save. A move changes only the node ID of that row; the address, account, key path, password and the other
-   rows are kept. When the target node already has access details, nothing is overwritten and the save is refused. The save
-   is judged again against the declaration as it is then, so if the declaration changed after the form was opened the save
-   is refused and the file is unchanged. Rows you did not change stay in the file exactly as they were.
+   **Rows outside the declaration are for the operator to sort out.** Changing a node ID on the screen moves its access row along,
+   so no such row appears that way. A row left by editing the declaration or `hosts.csv` outside is not fixed automatically, and
+   opening a screen does not change the file. The full edit screen that "Edit expected communications" opens shows the line
+   number in the file and the ID, as in "access details row 4: node `db-old` is not in the declaration", and for each row you
+   choose "keep as is", "remove this row" or "move to declared node …". You pick the target yourself (the screen does not pick
+   it by IP or observed name), and the file changes only when you press "Save". Moving changes only the node ID of that row; the
+   address, user, key path, password and the other rows stay. A target that already has access details is not overwritten and
+   the save is refused. A row you did not change stays in the file exactly as it was.
 
    1. **Node check.** Every node is checked without any key ("Node check" in section 2). If one does not pass, it ends here, no node
       is observed, and the node cleanup is "not needed".

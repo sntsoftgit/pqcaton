@@ -593,7 +593,7 @@ func writeSync(p string, v any) error {
 
 // ingestReady: 지금 적재할 수 있는가. 막히면 거절을 그리고 false다. 기대 참조와 이력 상태까지 채운 묶음을 돌려준다.
 func (s *server) ingestReady(w http.ResponseWriter, r *http.Request, role string) (ingestPlan, dsnConfig, []upstream.NodeState, bool) {
-	back := ui.ScreenObserve
+	back := ui.ScreenSurvey
 	cfg, err := s.loadDSNs()
 	if err != nil || cfg.ingest == "" {
 		s.refuse(w, r, http.StatusConflict, ui.RefusedIngestNotReady, back, nil)
@@ -604,7 +604,7 @@ func (s *server) ingestReady(w http.ResponseWriter, r *http.Request, role string
 
 // ingestReadyWith: 이미 잰 묶음으로 ingestReady의 나머지를 본다.
 func (s *server) ingestReadyWith(w http.ResponseWriter, r *http.Request, p ingestPlan, cfg dsnConfig) (ingestPlan, dsnConfig, []upstream.NodeState, bool) {
-	back := ui.ScreenObserve
+	back := ui.ScreenSurvey
 	if p.block != "" || len(p.problems) > 0 || s.run.running() {
 		s.refuse(w, r, http.StatusConflict, ui.RefusedIngestNotReady, back, nil)
 		return p, cfg, nil, false
@@ -629,7 +629,7 @@ func (s *server) ingestReadyWith(w http.ResponseWriter, r *http.Request, p inges
 
 // ingestConfirm: 적재 전 확인(POST). 아무것도 쓰지 않는다.
 func (s *server) ingestConfirm(w http.ResponseWriter, r *http.Request) {
-	back := ui.ScreenObserve
+	back := ui.ScreenSurvey
 	if s.hosts == "" || s.results == "" {
 		notFound(w, r)
 		return
@@ -668,7 +668,7 @@ var errIngestBusy = errors.New("an ingest is already running")
 
 // ingestStart: 확인을 거친 적재(POST).
 func (s *server) ingestStart(w http.ResponseWriter, r *http.Request) {
-	back := ui.ScreenObserve
+	back := ui.ScreenSurvey
 	if s.hosts == "" || s.results == "" {
 		notFound(w, r)
 		return
@@ -725,7 +725,12 @@ func (s *server) ingestStart(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		errorPage(w, r, http.StatusInternalServerError, ui.ErrInternal, err)
 	default:
-		http.Redirect(w, r, back+"?"+ui.LangParam+"="+string(ui.PickLang(r))+"#observe-ingest", http.StatusSeeOther)
+		// 02의 그 구역으로 돌아간다: 확정 정책의 재적재였으면 「재적재와 활성화」, 아니면 「이력에 적재」.
+		at := "#observe-ingest"
+		if r.PostForm.Get(ui.IngestPolicyField) == ui.IngestPolicyCandidate {
+			at = "#" + ui.ScopeActivateAnchor
+		}
+		http.Redirect(w, r, back+"?"+ui.LangParam+"="+string(ui.PickLang(r))+at, http.StatusSeeOther)
 	}
 }
 
@@ -740,7 +745,7 @@ func (s *server) ingestUsed(token string) (string, bool) {
 
 // ingestReplayed: 이미 쓴 확인의 거절. 돌아가는 주소가 그 확인이 시작한 실행의 기록이다.
 func (s *server) ingestReplayed(w http.ResponseWriter, r *http.Request, id string) {
-	back := ui.ScreenObserve + "?" + ui.LangParam + "=" + string(ui.PickLang(r))
+	back := ui.ScreenSurvey + "?" + ui.LangParam + "=" + string(ui.PickLang(r))
 	if runIDPattern.MatchString(id) {
 		back += "&" + ui.IngestRunParam + "=" + id
 	}

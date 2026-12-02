@@ -79,7 +79,9 @@ func (s *server) observe(w http.ResponseWriter, r *http.Request) {
 	v := ui.NewObserveView(hosts, page)
 	v.Remote = remote
 	v.Decl = s.observeDecl(page.Lang, st, wd)
-	if s.scope != "" || remote {
+	// 자산 스코프는 02 대조에 있다. 다만 선언이 아직 없는 작업 폴더에서는 02가 열리지 않으므로, 그동안은 자산 스코프로
+	// 가는 줄을 01에 둔다(계층을 먼저 만들 수 있어야 한다).
+	if (s.scope != "" || remote) && s.workspace != "" && !s.declReady() {
 		v.Scope = s.observeScope(page.Lang, st)
 	}
 	if !remote {
@@ -89,14 +91,42 @@ func (s *server) observe(w http.ResponseWriter, r *http.Request) {
 	// 양식의 줄은 선언의 노드가 정한다(ui/hostsform.go). 선언에 없는 행은 파일의 줄 번호와 함께 따로 온다.
 	names, declKnown := s.declaredNodes()
 	v.Hosts = ui.HostFormRows(names, declKnown, hosts, s.hostLines(len(hosts)))
+	// 표에 보일 「관측된 이름」: 지금 결과에서 그 노드가 나온 이름(노드 이름 그대로이거나 선언에 적은 관측 이름).
+	// 노드별 기대 자산 · 기대 통신의 수. 통신은 양쪽 끝 노드에 한 번씩 센다.
+	if wd != nil && wd.declErr == nil {
+		for i := range v.Hosts {
+			id := v.Hosts[i].NodeID
+			for _, a := range wd.decl.Assets {
+				if a.Node == id {
+					v.Hosts[i].WantAssets++
+				}
+			}
+			for _, e := range wd.decl.Edges {
+				if e.Src == id || e.Dst == id {
+					v.Hosts[i].WantEdges++
+				}
+			}
+		}
+	}
+	if wd != nil && wd.declErr == nil && wd.res != nil {
+		for i := range v.Hosts {
+			for _, n := range wd.decl.Nodes {
+				if n.Name != v.Hosts[i].NodeID {
+					continue
+				}
+				for _, name := range append([]string{n.Name}, n.ObservedAs...) {
+					if _, ok := wd.res.SeenBy[name]; ok {
+						v.Hosts[i].ObservedAs = name
+						break
+					}
+				}
+			}
+		}
+	}
 	v.Targets = s.observeTargets(hosts, wd)
 	v.Run = s.runView()
 	if wd.res != nil {
 		v.Run.JCAUnconfirmed = wd.res.JCAUnconfirmed
-	}
-	if s.results != "" {
-		v.HasResults, v.Ingest = true, s.ingestView(r.URL.Query().Get(ui.IngestRunParam))
-		v.Policy = s.policyView()
 	}
 	html(w, r, func(out io.Writer) error { return ui.RenderObserve(out, v) })
 }
@@ -179,6 +209,12 @@ func (s *server) runStatusFragment(w http.ResponseWriter, r *http.Request) {
 		}
 		// 실행이 끝났으면 화면을 통째로 새로 받게 한다. 이 상자 밖에도 달라지는 것이 있다: 01 카드의 「관측 중」이 걷히고
 		// 「관측 시작」 양식이 다시 나온다. 조각만 갈면 새로 고칠 때까지 카드는 「관측 중」으로 남는다.
+		// 잘 끝났으면 02 대조로 옮겨 간다: 방금 받은 결과를 대조한 화면이고, 실행의 요약도 거기 있다.
+		if st != nil && st.Folded() {
+			w.Header().Set("HX-Redirect", ui.ScreenSurvey+"?"+ui.LangParam+"="+string(ui.PickLang(r))+"#"+ui.LastRunAnchor)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if st == nil || st.Over() {
 			w.Header().Set("HX-Refresh", "true")
 			w.WriteHeader(http.StatusNoContent)
@@ -252,7 +288,8 @@ func (s *server) runStop(w http.ResponseWriter, r *http.Request) {
 // hostsSave: 접근 정보를 저장한다. 막는 자리가 있으면 쓰지 않고, **받은 값 그대로** 문제와 함께 다시 그린다
 // (422). 리다이렉트하면 적던 것이 날아간다.
 func (s *server) hostsSave(w http.ResponseWriter, r *http.Request) {
-	back := ui.ScreenObserve
+	// 접속 정보는 노드를 고치는 화면에서 저장한다. 거절과 끝난 뒤의 이동도 그 화면으로 간다.
+	back := ui.ScreenDecl
 	if s.hosts == "" {
 		notFound(w, r)
 		return
@@ -287,12 +324,23 @@ func (s *server) hostsSave(w http.ResponseWriter, r *http.Request) {
 		return []store.Change{{Path: s.hosts, Content: b}}, err
 	})
 	if errors.Is(err, errProblems) {
-		page := s.nextPage(r, back, s.hosts, s.steps(s.load()))
-		page.Rev = r.PostForm.Get(ui.RevField)
-		// 받은 값 그대로 다시 그린다. 비밀번호는 양식에 없고(「있음」 표시뿐), 응답에도 싣지 않는다.
-		v := ui.ObserveView{Page: page, Hosts: ui.HostRowsFrom(prev, r.PostForm), Problems: problems, Run: s.runView(), Remote: true}
-		v.Targets = s.observeTargets(prev, nil)
-		writePage(w, http.StatusUnprocessableEntity, func(out io.Writer) error { return ui.RenderObserve(out, v) })
+		// 받은 값 그대로, 노드를 고치는 화면에 다시 그린다. 비밀번호는 양식에 없고(「있음」 표시뿐), 응답에도 싣지 않는다.
+		wd := s.load()
+		page := s.nextPage(r, back, s.decl, s.steps(wd))
+		page.Org = wd.decl.OrgOrDefault()
+		if in := s.inputsFor(ui.ScreenDecl); in != nil {
+			if rev, rerr := store.Rev(in); rerr == nil {
+				page.Rev = rev
+			}
+		}
+		dv := ui.NewDeclView(wd.decl, page).WithObserved(wd.seen, wd.unmatched)
+		ap := page
+		ap.Rev = r.PostForm.Get(ui.RevField)
+		ap.Self = ui.ScreenDecl
+		av := ui.ObserveView{Page: ap, Hosts: ui.HostRowsFrom(prev, r.PostForm), Problems: problems, Remote: true}
+		av.Targets = s.observeTargets(prev, nil)
+		dv.Access = &av
+		writePage(w, http.StatusUnprocessableEntity, func(out io.Writer) error { return ui.RenderDecl(out, dv) })
 		return
 	}
 	if err != nil {

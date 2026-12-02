@@ -1,0 +1,60 @@
+package ui
+
+import "strings"
+
+// nodeDeletePage — 노드 삭제의 확인 화면. **스크립트 없이도 확인을 거친다**: 삭제 단추는 이 화면으로 오는 링크이고, 실제
+// 삭제는 여기의 양식이 한다. 취소는 아무것도 보내지 않는 링크다.
+templ nodeDeletePage(v NodeDeleteView) {
+	@nextShell(v.Page) {
+		<div class="ui-next">
+			<h3 data-node-delete-confirm={ v.Node }>{ tNodeDeleteHead.In(v.Page.Lang) } <code>{ v.Node }</code></h3>
+			if v.Changed {
+				<p class="msg bad" data-node-delete-changed>{ tNodeDeleteChanged.In(v.Page.Lang) }</p>
+			}
+			<p class="msg bad">{ tNodeDeleteWarn.In(v.Page.Lang) }</p>
+			<div class="box">
+				<dl class="kv" data-node-delete-target>
+					<dt>{ tColNodeID.In(v.Page.Lang) }</dt>
+					<dd><code>{ v.Node }</code> { strings.Join(v.IPs, ", ") }</dd>
+					<dt>{ tHostsHead.In(v.Page.Lang) }</dt>
+					<dd>
+						if v.HasAccess {
+							<code>{ v.Access }</code>
+						} else {
+							{ tNodeDeleteNone.In(v.Page.Lang) }
+						}
+					</dd>
+					<dt>{ tColWantAssets.In(v.Page.Lang) } { tNodeDeleteCount.F(v.Page.Lang, len(v.Assets)) }</dt>
+					<dd>
+						if len(v.Assets) == 0 {
+							{ tNodeDeleteNone.In(v.Page.Lang) }
+						}
+						for _, a := range v.Assets {
+							<div><code>{ a.Runtime }</code> <code>{ a.Component }</code></div>
+						}
+					</dd>
+					<dt>{ tDeclEdges.In(v.Page.Lang) } { tNodeDeleteCount.F(v.Page.Lang, len(v.Edges)) }</dt>
+					<dd>
+						if len(v.Edges) == 0 {
+							{ tNodeDeleteNone.In(v.Page.Lang) }
+						}
+						for _, e := range v.Edges {
+							<div><code>{ e.Src }</code> → <code>{ e.Dst }</code> <code>{ e.Port }</code> { e.Proto }</div>
+						}
+					</dd>
+				</dl>
+			</div>
+			<form method="post" action={ templ.SafeURL(NodeDeletePath + "?" + LangParam + "=" + string(v.Page.Lang)) }>
+				<input type="hidden" name={ CSRFField } value={ v.Page.CSRF }/>
+				<input type="hidden" name={ NodeParam } value={ v.Node }/>
+				<input type="hidden" name={ NodeDeleteTokenField } value={ v.Token() }/>
+				// 확인 화면이 본 두 파일의 rev. 삭제할 때 다시 재어, 화면에 보이지 않는 값(키 경로 · 별칭)만 바뀌어도 다시 확인받는다.
+				<input type="hidden" name={ RevField } value={ v.Page.Rev }/>
+				<div class="actions">
+					<a class="quiet" href={ templ.SafeURL(nodeEditHref(ScreenDecl, v.Page.Lang, v.Node)) } data-node-delete-cancel>{ tNodeDeleteCancel.In(v.Page.Lang) }</a>
+					<button class="danger" data-node-delete-go>{ tNodeDeleteGo.In(v.Page.Lang) }</button>
+				</div>
+			</form>
+		</div>
+	}
+}

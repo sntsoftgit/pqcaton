@@ -20,11 +20,11 @@ import (
 // 있다. 재적재가 확인되기 전에는 둘째 단계에 단추가 없고, 확인되면 활성화 확인으로 가는 단추가 그 단계 안에 있다(운영자 확인
 // 칸은 없다).
 func TestActivationStepsAndLinks(t *testing.T) {
-	survey, steps := `href="`+ui.ScreenSurvey+`"`, `href="`+ui.ScreenObserve+`#scope-activate"`
+	survey, steps := `href="`+ui.ScreenSurvey+`"`, `href="`+ui.ScreenSurvey+`#scope-activate"`
 	type texts struct{ next, s1, s2, hint, go03, wait string }
 	want := map[ui.Lang]texts{
-		ui.KO: {"이 정책은 아직 대조에 반영되지 않았습니다", "활성화할 확정 정책으로 재적재", "정책 활성화", "작업 폴더 기준의 상대 경로입니다", "01에서 재적재 · 활성화 보기", "그 전에는 현재 활성 정책이 유지됩니다"},
-		ui.EN: {"This policy has not yet been applied to reconciliation", "Re-ingest under the finalized policy to activate", "Activate the policy", "the paths are relative to it", "View re-ingest and activation in 01", "Until then the active policy stays as it is"},
+		ui.KO: {"이 정책은 아직 대조에 반영되지 않았습니다", "활성화할 확정 정책으로 재적재", "정책 활성화", "작업 폴더 기준의 상대 경로입니다", "02에서 재적재 · 활성화 보기", "그 전에는 현재 활성 정책이 유지됩니다"},
+		ui.EN: {"This policy has not yet been applied to reconciliation", "Re-ingest under the finalized policy to activate", "Activate the policy", "the paths are relative to it", "View re-ingest and activation in 02", "Until then the active policy stays as it is"},
 	}
 	render := func(t *testing.T, f func(*strings.Builder) error) string {
 		t.Helper()
@@ -60,7 +60,12 @@ func TestActivationStepsAndLinks(t *testing.T) {
 		ov.HasResults = true
 		ov.Policy = &ui.ObservePolicy{Offer: offer, ActiveFile: "scope-assets.csv", CandidateFile: "asset-scope.csv", ActivateRev: "r1",
 			Ingest: ui.IngestView{Files: 1, Observed: 2, Managed: 1, Nodes: []ui.IngestNode{{Node: "web", Want: "abc"}}}}
-		page = render(t, func(b *strings.Builder) error { return ui.RenderObserve(b, ov) })
+		page = render(t, func(b *strings.Builder) error {
+			// 「자산 스코프와 이력 적재」 구역은 02 대조가 싣는다.
+			sv := ui.NewSurveyView(&report.Result{}, ui.Page{Lang: lang})
+			sv.ScopeIngest = &ov
+			return ui.RenderSurvey(b, sv)
+		})
 		if a, c := strings.Index(page, offer.From), strings.Index(page, offer.To); a < 0 || c < a || !strings.Contains(page, `id="scope-activate"`) {
 			t.Fatalf("%s: 01 does not show the two fingerprints side by side", lang)
 		}
@@ -86,7 +91,12 @@ func TestActivationStepsAndLinks(t *testing.T) {
 		}
 		// 재적재가 확인되면 둘째 단계에 활성화 확인으로 가는 단추가 있고, 01에서 냈다는 표시와 활성화의 rev를 싣는다.
 		ov.Policy.Ingest.AllCurrent = true
-		page = render(t, func(b *strings.Builder) error { return ui.RenderObserve(b, ov) })
+		page = render(t, func(b *strings.Builder) error {
+			// 「자산 스코프와 이력 적재」 구역은 02 대조가 싣는다.
+			sv := ui.NewSurveyView(&report.Result{}, ui.Page{Lang: lang})
+			sv.ScopeIngest = &ov
+			return ui.RenderSurvey(b, sv)
+		})
 		second := strings.Split(page[strings.Index(page, `<ol class="activation-steps">`):], "<li ")[2]
 		for _, has := range []string{"<button", `action="` + ui.ReviewScopeActivateConfirmPath + `"`, `name="` + ui.ActivateFromField + `" value="` + ui.ActivateFromObserve + `"`,
 			`name="` + ui.RevField + `" value="r1"`} {
@@ -97,7 +107,9 @@ func TestActivationStepsAndLinks(t *testing.T) {
 
 		sv := ui.NewSurveyView(&report.Result{}, ui.Page{Lang: lang})
 		sv.Activation = &ui.ActivationOffer{From: "a", To: "b"}
-		if page := render(t, func(b *strings.Builder) error { return ui.RenderSurvey(b, sv) }); !strings.Contains(page, w.go03) {
+		// 02 자신의 단추는 같은 화면 아래 구역으로 가므로 「02에서」를 붙이지 않는다.
+		here := strings.TrimPrefix(strings.TrimSuffix(w.go03, " in 02"), "02에서 ")
+		if page := render(t, func(b *strings.Builder) error { return ui.RenderSurvey(b, sv) }); !strings.Contains(page, ">"+here+"<") {
 			t.Errorf("%s: the reconciliation button is not %q", lang, w.go03)
 		}
 	}

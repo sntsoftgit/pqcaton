@@ -85,7 +85,8 @@ func TestEveryCardIsFilledTheSameWay(t *testing.T) {
 	if !strings.HasSuffix(first["03"], " | 미확정") {
 		t.Errorf("the finalizing step does not show its state: 03 %q", first["03"])
 	}
-	observe := get(t, s, ui.ScreenObserve+"?lang=ko").Body.String()
+	// 자산 스코프 구역은 02 대조에 있다.
+	observe := get(t, s, ui.ScreenSurvey+"?lang=ko").Body.String()
 	if got := scopeLine(observe); !strings.HasPrefix(got, "규칙 편집: ") || !strings.HasSuffix(got, "확정 상태: 미확정") || strings.Contains(got, "확인할 수 없음") {
 		t.Errorf("the asset scope section of 01 = %q, want the editing state and the finalization", got)
 	}
@@ -93,8 +94,8 @@ func TestEveryCardIsFilledTheSameWay(t *testing.T) {
 		t.Error("01 does not lead to the asset scope screen with its own link, or also shows the unnumbered tab")
 	}
 	scopePage := get(t, s, ui.ScreenScope+"?lang=ko").Body.String()
-	if !regexp.MustCompile(`aria-current="step"[^>]*>(?s:.{0,300}?)<span class="step-num">01</span>`).MatchString(scopePage) || !strings.Contains(scopePage, "data-scope-back") {
-		t.Error("on the asset scope screen the 01 card is not the current step, or there is no way back to 01")
+	if !regexp.MustCompile(`aria-current="step"[^>]*>(?s:.{0,300}?)<span class="step-num">02</span>`).MatchString(scopePage) || !strings.Contains(scopePage, "data-scope-back") {
+		t.Error("on the asset scope screen the 02 card is not the current step, or there is no way back to 02")
 	}
 }
 
@@ -154,7 +155,7 @@ func TestOneBrokenInputDimsOneCard(t *testing.T) {
 			t.Errorf("card %s went unavailable with the scope session", num)
 		}
 	}
-	if line := scopeLine(get(t, s, ui.ScreenObserve+"?lang=ko").Body.String()); !strings.HasPrefix(line, "규칙 편집: 확인할 수 없음") {
+	if line := scopeLine(get(t, s, ui.ScreenSurvey+"?lang=ko").Body.String()); !strings.HasPrefix(line, "규칙 편집: 확인할 수 없음") {
 		t.Errorf("the asset scope section of 01 = %q, want unavailable", line)
 	}
 }

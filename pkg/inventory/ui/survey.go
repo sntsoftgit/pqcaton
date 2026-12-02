@@ -20,7 +20,11 @@ import (
 // 읽는 사람이 가를 수 없다(§2.6 갭 ≠ 부재) — 그 답이 관측 절에 있다.
 type SurveyView struct {
 	Page
-	R *report.Result
+	// LastRun — 지금 결과를 만든 마지막 관측(잘 끝난 것). 02가 그 요약과 로그를 보인다. 화면에서 돌린 적이 없으면 nil이다.
+	LastRun *RunStatus
+	// ScopeIngest — 「자산 스코프와 이력 적재」 구역의 값. 대조 결과 아래에 싣는다.
+	ScopeIngest *ObserveView
+	R           *report.Result
 
 	Confirmed, Undeclared, Unobserved int
 	PQC, Classical, Unknown           int

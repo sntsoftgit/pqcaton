@@ -26,6 +26,34 @@ templ surveyNextPage(v SurveyView) {
 					}
 				}
 			</div>
+			// 마지막 관측 정보: 이 대조가 본 결과를 만든 실행. 01의 「마지막 관측 정보 보기」가 여기로 오고, 관측이 끝나면
+			// 화면이 여기로 옮겨 온다.
+			// **대조에 쓴 결과와 마지막 관측 실행은 다른 것일 수 있다.** 결과가 화면 밖에서 왔으면 그 관측 시각은 알 수 없고,
+			// 폴더의 수정 시각이나 앞선 실행의 종료 시각으로 대신하지 않는다.
+			// 판정은 surveySource의 것이다: 빈 폴더는 「대조할 결과가 없습니다」, 결과가 있고 실행 표식이 없을 때만 「화면 밖에서
+			// 받은 결과」다.
+			if v.Source != nil || v.LastRun != nil {
+				<div class="box" id={ LastRunAnchor } data-last-run>
+					if v.Source != nil {
+						<h3>{ tUsedHead.In(v.Page.Lang) }</h3>
+						if v.Source.Empty {
+							<p data-used="none"><strong>{ tUsedNone.In(v.Page.Lang) }</strong> { tSurveySrcEmpty.In(v.Page.Lang) }</p>
+						} else if v.Source.Outside {
+							<p data-used="outside">{ tUsedOutside.In(v.Page.Lang) }</p>
+						} else {
+							<p data-used="run" data-used-run={ v.Source.RunID }>{ tUsedFromRun.F(v.Page.Lang, v.Source.At.UTC().Format("2006-01-02 15:04:05 UTC"), v.Source.Nodes, v.Source.Files) }</p>
+						}
+					}
+					if v.LastRun != nil {
+						<h3>{ tLastRunHead.In(v.Page.Lang) }</h3>
+						if v.Source == nil || v.Source.RunID != v.LastRun.ID {
+							<p class="msg bad" data-last-run-other>{ tLastRunOther.In(v.Page.Lang) }</p>
+						}
+						@runSummary(v.Page.Lang, v.LastRun)
+						@runLog(v.Page.Lang, v.LastRun)
+					}
+				</div>
+			}
 			@surveySource(v)
 			@surveyNextMetrics(v)
 			@surveyActivationNote(v)
@@ -37,6 +65,10 @@ templ surveyNextPage(v SurveyView) {
 				}
 			</div>
 			@surveyBody(v)
+			// 대조를 본 뒤에 하는 일: 자산 스코프를 바꾸고, 그 정책으로 다시 적재해 활성화하고, 이력에 적재한다.
+			if v.ScopeIngest != nil {
+				@scopeIngest(*v.ScopeIngest)
+			}
 		</div>
 	}
 }
@@ -73,7 +105,7 @@ templ surveyActivationNote(v SurveyView) {
 				<span>{ tSurveyActivateBody.In(v.Page.Lang) }</span>
 				<span class="hint">{ tSurveyActivatePolicy.In(v.Page.Lang) } <code>{ v.Activation.From }</code> → <code>{ v.Activation.To }</code></span>
 			</div>
-			<a class="primary" href={ templ.SafeURL(ScreenObserve + "#" + scopeActivateAnchor) }>{ tSurveyActivateGo.In(v.Page.Lang) }</a>
+			<a class="primary" href={ templ.SafeURL("#" + scopeActivateAnchor) }>{ tSurveyActivateHere.In(v.Page.Lang) }</a>
 		</div>
 	}
 }
@@ -123,17 +155,12 @@ templ surveyNextTodo(v SurveyView) {
 // 세대로 바뀐다. 그래서 가장 최근 실행이 실패했으면 그 앞의 성공 결과로 대조하고 있다: 대조에 쓴 결과의 시각과 실패한 실행의
 // 시각을 따로 적는다. 성공 결과가 한 번도 없으면 그것을 먼저 말한다(선언 자산의 미관측이 「찾지 못했다」로 읽히지 않게).
 templ surveySource(v SurveyView) {
-	if v.Source != nil {
+	// 결과의 출처(없음 · 화면 밖 · 화면에서 돌린 관측)는 맨 위 상자의 「대조에 사용한 결과」가 적는다. 여기에는 그 밖의 두
+	// 가지만 남는다: 결과를 바꾸지 못하고 끝난 최근 실행, 선언에는 있고 결과에는 없는 노드.
+	if v.Source != nil && (!v.Source.LastFailedAt.IsZero() || (len(v.Source.Absent) > 0 && !v.Source.Empty)) {
 		<div class="msg" data-survey-source={ surveySourceKind(*v.Source) }>
-			if v.Source.Empty {
-				<p><strong>{ tSurveySrcEmpty.In(v.Page.Lang) }</strong></p>
-			} else if v.Source.Outside {
-				<p>{ tSurveySrcOutside.F(v.Page.Lang, v.Source.Nodes) }</p>
-			} else {
-				<p data-survey-source-at>{ tSurveySrcAt.F(v.Page.Lang, v.Source.At.Local().Format("2006-01-02 15:04 MST"), v.Source.Nodes) }</p>
-			}
 			if !v.Source.LastFailedAt.IsZero() {
-				<p data-survey-last-failed>{ tSurveySrcFailed.F(v.Page.Lang, v.Source.LastFailedAt.Local().Format("2006-01-02 15:04 MST"), v.Source.LastFailedState.Short(v.Page.Lang)) }</p>
+				<p data-survey-last-failed>{ tSurveySrcFailed.F(v.Page.Lang, v.Source.LastFailedAt.UTC().Format("2006-01-02 15:04:05 UTC"), v.Source.LastFailedState.Short(v.Page.Lang)) }</p>
 			}
 			if len(v.Source.Absent) > 0 && !v.Source.Empty {
 				<p data-survey-absent>{ tSurveySrcAbsent.F(v.Page.Lang, len(v.Source.Absent), nodeNames(v.Source.Absent)) }</p>

@@ -33,8 +33,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -50,6 +52,8 @@ import (
 
 	kscope "github.com/randyinthedev-hash/pqcota-common/pkg/kernel/scope"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
+
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/collectorver"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
@@ -558,6 +562,8 @@ func (s *server) handler() http.Handler {
 	r.Get(ui.RowPath, s.declRow)
 	r.Get(ui.RemovePath, s.declRemove)
 	r.Post("/decl/save", s.declSave)
+	r.Get(ui.NodeDeletePath, s.nodeDeleteConfirm)
+	r.Post(ui.NodeDeletePath, s.nodeDelete)
 	r.Post(ui.DeclCreatePath, s.declCreate)
 	r.Post(ui.LayerCreatePath, s.layerCreate)
 	r.Get(ui.ScreenScope, s.scopeEdit)
@@ -1344,6 +1350,32 @@ func (s *server) survey(w http.ResponseWriter, r *http.Request) {
 	page := s.nextPage(r, ui.ScreenSurvey, s.results, s.steps(wd))
 	page.Org = res.Org
 	v := ui.NewSurveyView(res, page).WithSource(s.surveySource(wd))
+	// 잘 끝난 마지막 관측의 요약과 로그는 여기서 보인다(01은 여기로 오는 단추만 둔다).
+	if s.hosts != "" {
+		if st := s.run.status(); st != nil && st.Folded() {
+			v.LastRun = st
+		}
+	}
+	// 자산 스코프와 이력 적재(전에는 01에 있었다).
+	if s.scope != "" || s.hosts != "" {
+		ov := ui.ObserveView{Page: page, Remote: s.hosts != ""}
+		ov.Scope = s.observeScope(page.Lang, s.steps(wd))
+		if s.hosts != "" && s.results != "" {
+			// 적재 확인의 rev는 접근 정보의 것이다(01에 있을 때와 같다). 02의 rev를 그대로 실으면 적재 양식이 늘 「화면이
+			// 오래됐다」로 거절된다. 그 구역의 모델과 같은 시점의 rev를 잰다.
+			rev, err := s.snapshot(ui.IngestConfirmPath, func() error {
+				ov.HasResults, ov.Ingest = true, s.ingestView(r.URL.Query().Get(ui.IngestRunParam))
+				ov.Policy = s.policyView()
+				return nil
+			})
+			if err != nil {
+				errorPage(w, r, http.StatusInternalServerError, ui.ErrInputBroken, err)
+				return
+			}
+			ov.Page.Rev = rev
+		}
+		v.ScopeIngest = &ov
+	}
 	// 03과 같은 판정이다. 할 수 없으면(같은 정책 · 확정하지 않은 후보 · 잠긴 세션) 알리지 않는다.
 	if o, err := s.activationOffer(); err == nil {
 		v.Activation = o
@@ -1567,7 +1599,58 @@ func (s *server) declScreen(w http.ResponseWriter, r *http.Request) {
 	page.Org = d.OrgOrDefault()
 	page.Rev = rev
 	v := ui.NewDeclView(d, page).WithObserved(seen, unmatched)
+	v.Access = s.declAccess(page, wd)
+	// 노드 하나만 고치는 화면: 주소의 노드가 선언에 있을 때만.
+	if want := r.URL.Query().Get(ui.NodeParam); want != "" {
+		for _, n := range d.Nodes {
+			if n.Name == want {
+				v.Focus = want
+			}
+		}
+		// 새 노드 하나를 더하는 화면: 맨 끝에 빈 노드 줄과 그 접속 정보 줄을 하나씩 둔다.
+		if want == ui.NodeNew {
+			v.Focus, v.Adding = ui.NodeNew, true
+			v.Nodes = append(v.Nodes, ui.DeclNode{})
+		}
+		if v.Focus != "" && v.Access != nil {
+			v.Access.Single = true
+			for i := range v.Access.Hosts {
+				if v.Access.Hosts[i].NodeID != v.Focus {
+					v.Access.Hosts[i].Hidden = true
+				}
+			}
+			if v.Adding {
+				v.Access.Hosts = append(v.Access.Hosts, ui.HostRow{NewFor: strconv.Itoa(len(v.Nodes) - 1), Declared: true})
+			}
+		}
+	}
 	html(w, r, func(out io.Writer) error { return ui.RenderDecl(out, v) })
+}
+
+// declAccess: 노드를 고치는 화면에 함께 싣는 접속 정보 양식. 작업 폴더 모드가 아니면(접근 정보의 자리가 없다) nil이다.
+// 양식의 rev는 접근 정보 저장이 견주는 것(01 관측의 입력)이다.
+func (s *server) declAccess(page ui.Page, wd *world) *ui.ObserveView {
+	if s.hosts == "" {
+		return nil
+	}
+	// 접근 정보의 rev는 읽기 전과 뒤에 재어 같을 때만 싣는다. 다르면(읽는 사이 파일이 바뀌었다) 빈 값이고, 그 양식의
+	// 저장은 「화면이 오래됐다」로 거절된다.
+	before, _ := store.Rev(s.hostsInputs())
+	hosts, err := s.loadHosts()
+	if err != nil {
+		return nil
+	}
+	page.Rev = ""
+	if after, err := store.Rev(s.hostsInputs()); err == nil && after == before {
+		page.Rev = after
+	}
+	page.Self = ui.ScreenDecl
+	v := ui.NewObserveView(hosts, page)
+	v.Remote = true
+	names, declKnown := s.declaredNodes()
+	v.Hosts = ui.HostFormRows(names, declKnown, hosts, s.hostLines(len(hosts)))
+	v.Targets = s.observeTargets(hosts, wd)
+	return &v
 }
 
 // observedFrom — 노드마다 **관측된** 자산. 컴포넌트 칸의 후보다. 대조 결과는 부르는 쪽이 이미 만든 것을 받는다.
@@ -1671,25 +1754,101 @@ func (s *server) declSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var (
-		d   decl.Declaration
-		bad []ui.DeclFieldError
+		d         decl.Declaration
+		bad       []ui.DeclFieldError
+		hostPrev  []inventory.Host
+		hostForm  url.Values
+		hostIssue []ui.HostProblem
 	)
+	// 접속 정보가 같은 양식에 실려 왔으면 같은 저장에서 함께 쓴다(선언은 선언 파일에, 접속 정보는 hosts.csv에).
+	withHosts := s.hosts != "" && ui.HasHostFields(r.PostForm)
+	paths := []string{s.decl}
+	if withHosts {
+		paths = append(paths, s.hosts)
+	}
 	id := store.Identity{Kind: kindDecl, Org: s.orgName(), SessionID: "declaration"}
-	err := s.st.SaveChecked(id, []string{s.decl}, s.check(r), s.waitTime(), func() ([]store.Change, error) {
+	err := s.st.SaveChecked(id, paths, s.check(r), s.waitTime(), func() ([]store.Change, error) {
 		prev, err := decl.Load(s.decl)
 		if err != nil {
 			return nil, err
 		}
 		// **틀린 칸이 하나라도 있으면 쓰지 않는다.** 이름이나 IP를 비운 줄을 지운 것으로, 숫자가 아닌 포트를 0으로 읽어
 		// 저장하지 않는다. rev는 이미 맞았으므로(이 build는 그 뒤에 불린다) 거절한 화면은 같은 rev로 다시 저장할 수 있다.
-		if d, bad = ui.ApplyDecl(prev, r.PostForm); len(bad) > 0 {
+		// 양식을 연 뒤 접근 정보 파일이 바뀌었으면 저장하지 않는다(양식에 숨어 실린 옛 값이 그 변경을 덮는다).
+		if withHosts {
+			if cur, rerr := store.Rev(s.hostsInputs()); rerr != nil || cur != r.PostForm.Get(ui.HostsRevField) {
+				return nil, fmt.Errorf("%w: the access details changed after this form was opened", store.ErrStale)
+			}
+		}
+		// 노드 ID를 바꿨으면 그 노드의 통신 엣지도 같은 저장에서 새 ID를 따른다. 새 ID가 다른 노드와 겹치면 전체를 거절한다.
+		if _, bad = ui.RenameInForm(r.PostForm); len(bad) > 0 {
+			return nil, errDeclForm
+		}
+		// 노드 하나를 고치는 화면의 저장은 그 노드의 것만 바꾼다. 숨겨 실린 다른 줄에 전부터 있던 흠이 이 저장을 막지 않는다.
+		if focus := r.PostForm.Get(ui.NodeParam); focus != "" {
+			d, bad = ui.ApplyDeclNode(prev, r.PostForm, focus)
+		} else {
+			d, bad = ui.ApplyDecl(prev, r.PostForm)
+		}
+		if len(bad) > 0 {
 			return nil, errDeclForm
 		}
 		b, err := decl.Encode(d)
-		return []store.Change{{Path: s.decl, Content: b}}, err
+		if err != nil {
+			return nil, err
+		}
+		// **선언이 달라지지 않았으면 선언 파일을 쓰지 않는다.** 접속 정보만 고친 저장은 선언 파일의 바이트를 그대로 둔다
+		// (다시 인코딩하면 끝의 줄바꿈 같은 것이 달라진다).
+		var changes []store.Change
+		if pb, perr := decl.Encode(prev); perr != nil || !bytes.Equal(pb, b) {
+			changes = append(changes, store.Change{Path: s.decl, Content: b})
+		}
+		if !withHosts {
+			if len(changes) == 0 {
+				return nil, errNothingChanged
+			}
+			return changes, nil
+		}
+		// 접속 정보: 지금 파일을 다시 읽고, 양식의 줄을 저장할 선언에 맞춘 뒤(이름 변경 · 노드 제거) 적용한다. 고치지 않은
+		// 행은 파일의 바이트를 그대로 둔다. 달라진 것이 없으면 쓰지 않는다.
+		if hostPrev, err = s.loadHosts(); err != nil {
+			return nil, err
+		}
+		raw, rerr := os.ReadFile(s.hosts)
+		if rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+			return nil, rerr
+		}
+		// 스코프 목록에만 있는 노드도 선언의 노드다(그 노드의 접속 행을 선언 밖의 것으로 보지 않는다).
+		names := ui.DeclNodeNames(d)
+		var olds []string
+		hostForm, olds = ui.HostFormForDecl(r.PostForm, names)
+		saved, from, problems := ui.ApplyHosts(hostPrev, hostForm, append(append([]string(nil), names...), olds...), true)
+		if len(problems) > 0 {
+			hostIssue = problems
+			return nil, errHostsForm
+		}
+		hb, err := ui.EncodeHostsKeeping(raw, hostPrev, saved, from)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(hb, raw) {
+			changes = append(changes, store.Change{Path: s.hosts, Content: hb})
+		}
+		if len(changes) == 0 {
+			return nil, errNothingChanged
+		}
+		return changes, nil
 	})
+	// 바뀐 것이 없으면 아무 파일도 쓰지 않았다. 저장한 것으로 알리고 돌아간다.
+	if errors.Is(err, errNothingChanged) {
+		err = nil
+	}
 	if errors.Is(err, errDeclForm) {
-		s.declRefused(w, r)
+		s.declRefused(w, r, nil, nil, bad)
+		return
+	}
+	if errors.Is(err, errHostsForm) {
+		s.declRefused(w, r, hostPrev, hostIssue, nil)
 		return
 	}
 	if err != nil {
@@ -1702,13 +1861,23 @@ func (s *server) declSave(w http.ResponseWriter, r *http.Request) {
 	if p := decl.Check(d); len(p) > 0 {
 		msg = append(msg, ui.N(ui.NoticeDeclStillOff, len(p)))
 	}
+	// 노드 하나를 고치는 화면에서 저장했으면 01의 노드 표로 돌아간다.
+	if r.PostForm.Get(ui.NodeParam) != "" && s.hosts != "" {
+		back = ui.ScreenObserve
+	}
 	redirect(w, r, back, msg, nil)
 }
+
+// errNothingChanged: 저장할 내용이 파일과 같다. 아무것도 쓰지 않는다(오류가 아니다).
+var errNothingChanged = errors.New("nothing changed")
+
+// errHostsForm: 함께 실려 온 접속 정보에 저장을 막는 줄이 있다. 아무것도 쓰이지 않는다.
+var errHostsForm = errors.New("the access details in the form cannot be saved")
 
 // declRefused — 저장을 거절한 선언 화면(422). **돌려보내지 않고 그 자리에서 그린다**: 돌려보내면 화면이 파일에서 다시
 // 그려져 사람이 적은 값이 사라진다. 양식의 값은 요청에 실려 온 그대로이고, 절차 카드와 관측 후보만 파일에서 읽는다.
 // 파일은 바뀌지 않았으므로 요청이 들고 온 rev를 그대로 싣는다.
-func (s *server) declRefused(w http.ResponseWriter, r *http.Request) {
+func (s *server) declRefused(w http.ResponseWriter, r *http.Request, hostPrev []inventory.Host, hostIssue []ui.HostProblem, bad []ui.DeclFieldError) {
 	wd := s.load()
 	page := s.nextPage(r, ui.ScreenDecl, s.decl, s.steps(wd))
 	if wd.declErr == nil {
@@ -1716,6 +1885,52 @@ func (s *server) declRefused(w http.ResponseWriter, r *http.Request) {
 	}
 	page.Rev = r.PostForm.Get(ui.RevField)
 	v := ui.NewDeclFormView(r.PostForm, page).WithObserved(wd.seen, wd.unmatched)
+	// 노드 하나를 고치는 저장을 막는 것은 그 노드의 칸뿐이다. 숨겨 실린 다른 줄의 흠은 저장을 막지 않았으므로 짚지 않는다.
+	if f := r.PostForm.Get(ui.NodeParam); f != "" {
+		if own := v.OwnErrors(f); len(own) > 0 || len(bad) == 0 {
+			v.FieldErrors, v.Refused = own, true
+		}
+	}
+	// 양식을 읽는 것만으로는 드러나지 않는 거절(다른 노드와 겹치는 노드 ID)도 그 칸의 오류로 보인다.
+	if len(v.FieldErrors) == 0 && len(bad) > 0 {
+		v.FieldErrors, v.Refused = bad, true
+	}
+	// 접속 정보의 칸도 받은 값 그대로 다시 그린다. 비밀번호는 양식에 없고 응답에도 싣지 않는다.
+	if s.hosts != "" && ui.HasHostFields(r.PostForm) {
+		if hostPrev == nil {
+			hostPrev, _ = s.loadHosts()
+		}
+		ap := page
+		ap.Rev = r.PostForm.Get(ui.HostsRevField)
+		av := ui.ObserveView{Page: ap, Hosts: ui.HostRowsFrom(hostPrev, r.PostForm), Problems: hostIssue, Remote: true}
+		av.Targets = s.observeTargets(hostPrev, nil)
+		v.Access = &av
+	}
+	// 노드 하나만 다루는 화면에서 저장했더라도, 막은 칸이 숨겨진 다른 줄에 있으면 전체를 보인다(까닭이 보여야 한다).
+	focus := r.PostForm.Get(ui.NodeParam)
+	if focus != "" && v.ErrorsOutside(focus) {
+		focus = ""
+	}
+	if focus != "" {
+		v.Focus = focus
+		if focus == ui.NodeNew {
+			v.Adding = true
+			if len(v.Nodes) == 0 || v.Nodes[len(v.Nodes)-1].Was != "" {
+				v.Nodes = append(v.Nodes, ui.DeclNode{})
+			}
+		}
+		if v.Access != nil {
+			v.Access.Single = true
+			for i := range v.Access.Hosts {
+				if v.Access.Hosts[i].NewFor != "" {
+					continue
+				}
+				if v.Access.Hosts[i].NodeID != focus && v.Access.Hosts[i].Was != focus {
+					v.Access.Hosts[i].Hidden = true
+				}
+			}
+		}
+	}
 	var buf bytes.Buffer
 	if err := ui.RenderDecl(&buf, v); err != nil {
 		errorPage(w, r, http.StatusInternalServerError, ui.ErrInternal, fmt.Errorf("rendering: %w", err))

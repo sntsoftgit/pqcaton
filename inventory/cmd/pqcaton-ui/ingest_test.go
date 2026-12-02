@@ -134,7 +134,7 @@ func ingestStates(page, id string) string {
 
 func observePage(t *testing.T, s *server) string {
 	t.Helper()
-	return get(t, s, ui.ScreenObserve+"?lang=ko").Body.String()
+	return get(t, s, ui.ScreenSurvey+"?lang=ko").Body.String()
 }
 
 func ingestRunCount(s *server) int { return len(s.ingestRuns()) }
@@ -687,7 +687,7 @@ func TestReingestUnderTheNewPolicyAndActivationAreSeparate(t *testing.T) {
 		t.Errorf("the record should say which policy was used and that it failed:\n%s", section(page, "ingest-last"))
 	}
 	if w := postFormLang(t, s, ui.ReviewScopeActivateConfirmPath, "ko", url.Values{ui.ActivateFromField: {ui.ActivateFromObserve}}); w.Code != http.StatusConflict ||
-		!strings.Contains(w.Body.String(), `href="`+ui.ScreenObserve+`"`) || !strings.Contains(w.Body.String(), "정책을 활성화하지 않았습니다") ||
+		!strings.Contains(w.Body.String(), `href="`+ui.ScreenSurvey+`"`) || !strings.Contains(w.Body.String(), "정책을 활성화하지 않았습니다") ||
 		strings.Contains(w.Body.String(), "저장하지 않았습니다") {
 		t.Errorf("activation confirm after a failed re-ingest = %d, want 409 headed as an activation refusal and leading back to 01\n%s", w.Code, w.Body.String())
 	}
@@ -741,7 +741,7 @@ func TestReingestUnderTheNewPolicyAndActivationAreSeparate(t *testing.T) {
 		t.Fatalf("activation after the latest references changed = %d, want 409\n%s", w3.Code, w3.Body.String())
 	}
 	for _, want := range []string{ui.RefusedActivateHistoryChanged, "정책을 활성화하지 않았습니다", "확인 후 이력의 최신 참조가 달라졌습니다. 현재 활성 정책은 그대로입니다.",
-		`href="` + ui.ScreenObserve + `?lang=ko#scope-activate"`} {
+		`href="` + ui.ScreenSurvey + `?lang=ko#scope-activate"`} {
 		if !strings.Contains(w3.Body.String(), want) {
 			t.Errorf("the refusal after the latest references changed lacks %q\n%s", want, w3.Body.String())
 		}
@@ -764,7 +764,7 @@ func TestReingestUnderTheNewPolicyAndActivationAreSeparate(t *testing.T) {
 	same("after the second re-ingest")
 	aform, _ = activate()
 	w := postForm(t, s, ui.ReviewScopeActivatePath, aform)
-	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), ui.ScreenObserve) {
+	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), ui.ScreenSurvey) {
 		t.Fatalf("activate = %d to %q, want 303 back to 01\n%s", w.Code, w.Header().Get("Location"), w.Body.String())
 	}
 	if readFile(t, s.scopeAssets) != policyAll {

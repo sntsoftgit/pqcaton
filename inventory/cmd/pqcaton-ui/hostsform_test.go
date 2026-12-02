@@ -17,12 +17,13 @@ import (
 )
 
 var (
-	anyInput   = regexp.MustCompile(`<input[^>]*>`)
-	attrName   = regexp.MustCompile(` name="([^"]*)"`)
-	attrValue  = regexp.MustCompile(` value="([^"]*)"`)
-	anySelect  = regexp.MustCompile(`(?s)<select[^>]* name="([^"]*)"[^>]*>(.*?)</select>`)
-	anyOption  = regexp.MustCompile(`<option value="([^"]*)"( selected)?`)
-	hostsBlock = regexp.MustCompile(`(?s)<form method="post" action="` + regexp.QuoteMeta(ui.HostsSavePath) + `".*?</form>`)
+	anyInput  = regexp.MustCompile(`<input[^>]*>`)
+	attrName  = regexp.MustCompile(` name="([^"]*)"`)
+	attrValue = regexp.MustCompile(` value="([^"]*)"`)
+	anySelect = regexp.MustCompile(`(?s)<select[^>]* name="([^"]*)"[^>]*>(.*?)</select>`)
+	anyOption = regexp.MustCompile(`<option value="([^"]*)"( selected)?`)
+	// 접속 정보의 칸은 노드를 고치는 화면의 양식(/decl/save)에 있다.
+	hostsBlock = regexp.MustCompile(`(?s)<form[^>]*action="/decl/save[^"]*".*?</form>`)
 )
 
 // hostsForm: 01의 접근 정보 양식을 브라우저가 보낼 그대로 읽는다(숨은 칸 · 글 칸 · 숫자 칸 · 고른 값).
@@ -60,6 +61,13 @@ func hostsForm(t *testing.T, page string) url.Values {
 	// 요청 보호 토큰과 rev는 시험의 보내는 쪽이 싣는다(postForm · withRev).
 	out.Del(ui.CSRFField)
 	out.Del(ui.RevField)
+	// 시험 선언에는 스코프에만 있고 IP가 없는 노드가 있다. 선언 양식은 기존 노드의 빈 IP를 저장하지 않으므로 채워 보낸다
+	// (접속 정보의 시험은 그 노드를 다루지 않는다).
+	for k, v := range out {
+		if n := strings.TrimPrefix(k, "node.ips."); n != k && len(v) == 1 && v[0] == "" && out.Get("node.was."+n) != "" {
+			out.Set(k, "10.9.9."+n)
+		}
+	}
 	return out
 }
 
@@ -100,15 +108,15 @@ func TestAccessRowsAreTheDeclaredNodes(t *testing.T) {
 	if readFile(t, s.hosts) != externalHosts {
 		t.Fatal("opening the screens changed hosts.csv")
 	}
-	page := get(t, s, ui.ScreenObserve+"?lang=ko").Body.String()
+	page := get(t, s, ui.ScreenDecl+"?lang=ko").Body.String()
 	for _, want := range []string{`data-host-node="web-gw" data-host-access="false"`, `data-host-node="web" data-host-access="true"`,
 		`data-host-node="app" data-host-access="false"`, `data-host-node="db" data-host-access="true"`, "접속 정보 미입력"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the form lacks %q", want)
 		}
 	}
-	if regexp.MustCompile(`<input type="text" name="host\.id\.`).MatchString(page) || strings.Contains(page, ">노드 추가<") {
-		t.Error("the node ID is still an input, or the form still offers to add a row")
+	if regexp.MustCompile(`<input type="text"[^>]*name="host\.id\.`).MatchString(page) {
+		t.Error("the node ID of an access row is still an input")
 	}
 	if strings.Contains(page, "s3cret-pw") {
 		t.Fatal("the screen carries the password")
@@ -119,7 +127,7 @@ func TestAccessRowsAreTheDeclaredNodes(t *testing.T) {
 
 	// 아무것도 고치지 않은 저장: 바이트가 같다.
 	form := hostsForm(t, page)
-	if w := postForm(t, s, ui.HostsSavePath, withRev(form, s.revFor(ui.ScreenObserve))); w.Code != http.StatusSeeOther {
+	if w := postForm(t, s, "/decl/save", withRev(form, s.revFor(ui.ScreenDecl))); w.Code != http.StatusSeeOther {
 		t.Fatalf("save = %d\n%s", w.Code, w.Body.String())
 	}
 	if got := readFile(t, s.hosts); got != externalHosts {
@@ -127,9 +135,9 @@ func TestAccessRowsAreTheDeclaredNodes(t *testing.T) {
 	}
 
 	// db의 주소만 고친다. web의 행(주석 · 따옴표)과 머리글은 글자 그대로이고, 선언에만 있는 노드의 빈 줄은 생기지 않는다.
-	form = hostsForm(t, get(t, s, ui.ScreenObserve+"?lang=ko").Body.String())
+	form = hostsForm(t, get(t, s, ui.ScreenDecl+"?lang=ko").Body.String())
 	form.Set("host.ip."+hostField(t, form, "db"), "10.0.0.19")
-	if w := postForm(t, s, ui.HostsSavePath, withRev(form, s.revFor(ui.ScreenObserve))); w.Code != http.StatusSeeOther {
+	if w := postForm(t, s, "/decl/save", withRev(form, s.revFor(ui.ScreenDecl))); w.Code != http.StatusSeeOther {
 		t.Fatalf("save = %d\n%s", w.Code, w.Body.String())
 	}
 	// 고친 행은 화면의 모양으로 다시 쓰인다: 비워 둔 포트 · OS · 접속 방법이 읽힌 값(22 · linux · ssh)으로 적힌다.
@@ -139,9 +147,9 @@ func TestAccessRowsAreTheDeclaredNodes(t *testing.T) {
 	}
 	// 주석이 있는 행(web)의 주소만 고친다. 그 주석 · 머리글 · 다른 행은 바이트까지 그대로다.
 	before := readFile(t, s.hosts)
-	form = hostsForm(t, get(t, s, ui.ScreenObserve+"?lang=ko").Body.String())
+	form = hostsForm(t, get(t, s, ui.ScreenDecl+"?lang=ko").Body.String())
 	form.Set("host.ip."+hostField(t, form, "web"), "10.0.0.22")
-	if w := postForm(t, s, ui.HostsSavePath, withRev(form, s.revFor(ui.ScreenObserve))); w.Code != http.StatusSeeOther {
+	if w := postForm(t, s, "/decl/save", withRev(form, s.revFor(ui.ScreenDecl))); w.Code != http.StatusSeeOther {
 		t.Fatalf("save = %d\n%s", w.Code, w.Body.String())
 	}
 	want = strings.Replace(before, "web,\"Web, front\",10.0.0.2,22,", "web,\"Web, front\",10.0.0.22,22,", 1)
@@ -169,14 +177,14 @@ func TestCommentsStayWithAMovedRow(t *testing.T) {
 			if err := os.WriteFile(s.hosts, []byte(file), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			page := get(t, s, ui.ScreenObserve+"?lang=ko").Body.String()
+			page := get(t, s, ui.ScreenDecl+"?lang=ko").Body.String()
 			// 주석 두 줄 뒤이므로 그 행은 파일의 5행이다.
 			if !strings.Contains(page, `data-orphan-row="5" data-orphan-id="app-old"`) {
 				t.Fatalf("the orphan row is not shown with its line in the file:\n%s", page)
 			}
 			form := hostsForm(t, page)
 			form.Set("host.move."+hostField(t, form, "app-old"), c.move)
-			if w := postForm(t, s, ui.HostsSavePath, withRev(form, s.revFor(ui.ScreenObserve))); w.Code != http.StatusSeeOther {
+			if w := postForm(t, s, "/decl/save", withRev(form, s.revFor(ui.ScreenDecl))); w.Code != http.StatusSeeOther {
 				t.Fatalf("save = %d\n%s", w.Code, w.Body.String())
 			}
 			if got := readFile(t, s.hosts); got != c.want {
@@ -220,6 +228,13 @@ func TestOldAccessRowIsMovedByTheOperator(t *testing.T) {
 		if !changed {
 			t.Fatal("the declaration form has no node named web")
 		}
+		// 접속 정보의 칸을 싣지 않고 저장한다(화면 밖에서 선언만 고친 것과 같다). 화면의 저장은 접속 행도 새 이름으로
+		// 옮기므로 선언 밖의 행이 남지 않는다(nodeedit_test.go).
+		for k := range decl {
+			if strings.HasPrefix(k, "host.") || k == ui.HostsRevField {
+				decl.Del(k)
+			}
+		}
 		if w := postForm(t, s, "/decl/save", withRev(decl, s.revFor(ui.ScreenDecl))); w.Code != http.StatusSeeOther {
 			t.Fatalf("decl save = %d\n%s", w.Code, w.Body.String())
 		}
@@ -231,7 +246,7 @@ func TestOldAccessRowIsMovedByTheOperator(t *testing.T) {
 
 	t.Run("move, save, open again", func(t *testing.T) {
 		s, before := renamed(t)
-		page := get(t, s, ui.ScreenObserve+"?lang=ko").Body.String()
+		page := get(t, s, ui.ScreenDecl+"?lang=ko").Body.String()
 		for _, want := range []string{`data-host-node="web-01" data-host-access="false"`, `data-orphan-row="2" data-orphan-id="web"`,
 			"접속 정보 2행: 선언에 없는 노드 <code>web</code>", "선언 노드 web-01로 옮김(옛 ID web → 새 ID web-01"} {
 			if !strings.Contains(page, want) {
@@ -246,15 +261,16 @@ func TestOldAccessRowIsMovedByTheOperator(t *testing.T) {
 		if readFile(t, s.hosts) != before {
 			t.Fatal("choosing the target changed hosts.csv")
 		}
-		if w := postForm(t, s, ui.HostsSavePath, withRev(form, s.revFor(ui.ScreenObserve))); w.Code != http.StatusSeeOther {
+		if w := postForm(t, s, "/decl/save", withRev(form, s.revFor(ui.ScreenDecl))); w.Code != http.StatusSeeOther {
 			t.Fatalf("save = %d\n%s", w.Code, w.Body.String())
 		}
 		want := strings.Replace(before, "web,Web,10.0.0.2,22,deploy,/home/me/.ssh/id_ed25519,,linux,ssh\n", "web-01,Web,10.0.0.2,22,deploy,/home/me/.ssh/id_ed25519,,linux,ssh\n", 1)
 		if got := readFile(t, s.hosts); got != want || want == before {
 			t.Fatalf("after the move:\n%q\nwant only the ID of that row changed:\n%q", got, want)
 		}
+		// 시작 양식은 01에, 노드의 접속 정보는 노드를 고치는 화면에 있다.
 		page = get(t, s, ui.ScreenObserve+"?lang=ko").Body.String()
-		if strings.Contains(page, `data-targets="orphans"`) || !strings.Contains(page, `data-host-node="web-01" data-host-access="true"`) ||
+		if strings.Contains(page+get(t, s, ui.ScreenDecl+"?lang=ko").Body.String(), `data-targets="orphans"`) || !strings.Contains(page, `data-host-node="web-01" data-host-access="true"`) ||
 			!strings.Contains(page, `action="`+ui.RunPath+`"`) {
 			t.Errorf("opened again: want no row outside the declaration, web-01 with access, and the start form:\n%s", section(page, "observe-targets"))
 		}
@@ -262,11 +278,11 @@ func TestOldAccessRowIsMovedByTheOperator(t *testing.T) {
 
 	t.Run("the target already has access details", func(t *testing.T) {
 		s, before := renamed(t)
-		form := hostsForm(t, get(t, s, ui.ScreenObserve+"?lang=ko").Body.String())
+		form := hostsForm(t, get(t, s, ui.ScreenDecl+"?lang=ko").Body.String())
 		// db에는 이미 접속 행이 있다(비밀번호도 있다). 예전 화면이나 손으로 만든 요청이 web의 행을 db로 옮기려 한다.
 		form.Set("host.move."+hostField(t, form, "web"), ui.HostMoveTo("db"))
 		form.Set("host.ip."+hostField(t, form, "app"), "10.9.9.9") // 함께 적던 다른 값
-		w := postFormLang(t, s, ui.HostsSavePath, "ko", withRev(form, s.revFor(ui.ScreenObserve)))
+		w := postFormLang(t, s, "/decl/save", "ko", withRev(form, s.revFor(ui.ScreenDecl)))
 		body := w.Body.String()
 		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(body, "옮길 대상 노드에 이미 접속 정보가 있습니다. 덮어쓰지 않았고") {
 			t.Fatalf("move onto a node with access = %d, want 422 saying nothing was overwritten\n%s", w.Code, body)
@@ -284,9 +300,10 @@ func TestOldAccessRowIsMovedByTheOperator(t *testing.T) {
 
 	t.Run("the declaration changes again while editing", func(t *testing.T) {
 		s, before := renamed(t)
-		form := hostsForm(t, get(t, s, ui.ScreenObserve+"?lang=ko").Body.String())
+		form := hostsForm(t, get(t, s, ui.ScreenDecl+"?lang=ko").Body.String())
 		form.Set("host.move."+hostField(t, form, "web"), ui.HostMoveTo("web-01"))
 		form.Set("host.ip."+hostField(t, form, "app"), "10.0.0.5")
+		opened := s.revFor(ui.ScreenDecl)
 		// 양식을 연 뒤 선언이 다시 바뀐다: web-01은 web-02가 되고 app은 없어진다.
 		var d map[string]any
 		if err := json.Unmarshal([]byte(readFile(t, s.decl)), &d); err != nil {
@@ -311,11 +328,12 @@ func TestOldAccessRowIsMovedByTheOperator(t *testing.T) {
 		if err := os.WriteFile(s.decl, b, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		w := postFormLang(t, s, ui.HostsSavePath, "ko", withRev(form, s.revFor(ui.ScreenObserve)))
-		body := w.Body.String()
-		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(body, "옮길 대상이 지금 선언에 없습니다") ||
-			!strings.Contains(body, "지금 선언에 없는 노드입니다") {
-			t.Fatalf("save after the declaration changed = %d, want 422 naming both rows\n%s", w.Code, body)
+		// 양식은 선언 전체를 싣고 온다. 연 뒤에 선언이 바뀌었으면 양식의 옛 값으로 그 변경을 덮지 않게 통째로 거절한다
+		// (화면이 오래됐다). 접근 정보도 선언도 쓰이지 않는다.
+		changed := readFile(t, s.decl)
+		w := postFormLang(t, s, "/decl/save", "ko", withRev(form, opened))
+		if w.Code != http.StatusConflict || readFile(t, s.decl) != changed {
+			t.Fatalf("save after the declaration changed = %d, want 409 with the declaration as it was changed\n%s", w.Code, w.Body.String())
 		}
 		if readFile(t, s.hosts) != before {
 			t.Error("a save refused against the current declaration was written")
@@ -324,19 +342,19 @@ func TestOldAccessRowIsMovedByTheOperator(t *testing.T) {
 
 	t.Run("an orphan row is not edited; removing drops only that row", func(t *testing.T) {
 		s, before := renamed(t)
-		form := hostsForm(t, get(t, s, ui.ScreenObserve+"?lang=ko").Body.String())
+		form := hostsForm(t, get(t, s, ui.ScreenDecl+"?lang=ko").Body.String())
 		n := hostField(t, form, "web")
 		edited := url.Values{}
 		for k, v := range form {
 			edited[k] = v
 		}
 		edited.Set("host.ip."+n, "10.6.6.6")
-		if w := postFormLang(t, s, ui.HostsSavePath, "ko", withRev(edited, s.revFor(ui.ScreenObserve))); w.Code != http.StatusUnprocessableEntity ||
+		if w := postFormLang(t, s, "/decl/save", "ko", withRev(edited, s.revFor(ui.ScreenDecl))); w.Code != http.StatusUnprocessableEntity ||
 			!strings.Contains(w.Body.String(), "선언에 없는 노드의 접속 정보는 고칠 수 없습니다") || readFile(t, s.hosts) != before {
 			t.Fatalf("editing an orphan row = %d, want 422 and the file unchanged", w.Code)
 		}
 		form.Set("host.move."+n, ui.HostMoveRemove)
-		if w := postForm(t, s, ui.HostsSavePath, withRev(form, s.revFor(ui.ScreenObserve))); w.Code != http.StatusSeeOther {
+		if w := postForm(t, s, "/decl/save", withRev(form, s.revFor(ui.ScreenDecl))); w.Code != http.StatusSeeOther {
 			t.Fatalf("remove = %d\n%s", w.Code, w.Body.String())
 		}
 		want := strings.Replace(before, "web,Web,10.0.0.2,22,deploy,/home/me/.ssh/id_ed25519,,linux,ssh\n", "", 1)

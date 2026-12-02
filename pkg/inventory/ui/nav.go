@@ -133,9 +133,9 @@ func (f Final) text(l Lang) string {
 
 // StepsFor — 절차 카드 넷: 관측 → 대조 → 판정 → 프로비저닝.
 //
-// **선언과 자산 스코프는 카드가 아니다.** 둘 다 관측 단계에 속한다: 「대상 노드와 기대 상태」(ScreenDecl)와 「자산 스코프」
-// (ScreenScope)는 관측 화면에서 여는 화면이고, 그 화면에 있을 때는 관측 카드가 「지금 여기」다. 그 둘의 상태는 관측 화면의
-// 구역이 보인다(DeclState · ScopeState).
+// **선언과 자산 스코프는 카드가 아니다.** 「대상 노드와 기대 상태」(ScreenDecl)는 관측 화면에서, 「자산 스코프」(ScreenScope)는
+// 대조 화면에서 여는 화면이고, 그 화면에 있을 때는 그 카드가 「지금 여기」다. 대조가 아직 열리지 않으면 자산 스코프도 관측
+// 카드에 속한다.
 //
 // **모든 카드를 채운다**(v0.22.0). 서버가 요청 하나에서 입력을 한 번 읽어 본문과 카드가 같은
 // 값을 쓴다. 한 화면의 입력을 읽지 못하면 그 카드만 「확인할 수 없음」이고 다른 카드와 본문은
@@ -154,7 +154,14 @@ func StepsFor(l Lang, here string, s Screens, st StepState) []Step {
 		{Num: "04", Title: tTitleApprove.In(l), Href: ScreenApprove, Open: s.Approve},
 	}
 	for i := range steps {
-		steps[i].Here = here == steps[i].Href || (i == stepObserve && s.Observe && (here == ScreenScope || here == ScreenDecl))
+		// 노드를 고치는 화면은 01에서, 자산 스코프 화면은 02에서 연다. 02가 열리지 않는 동안(선언이 아직 없다)에는 자산
+		// 스코프로 가는 줄이 01에 있으므로 01 카드가 지금 단계다.
+		scopeAt := stepObserve
+		if s.Survey {
+			scopeAt = stepSurvey
+		}
+		steps[i].Here = here == steps[i].Href || (i == stepObserve && s.Observe && here == ScreenDecl) ||
+			(i == scopeAt && steps[i].Open && here == ScreenScope)
 		switch {
 		case !steps[i].Open:
 			steps[i].State = tStepClosed.In(l)

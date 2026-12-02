@@ -351,3 +351,14 @@
   document.addEventListener("htmx:afterSettle", sync);
   sync();
 })();
+
+// data-confirm: 되돌릴 수 없는 일을 하는 단추. 누르면 그 글로 확인을 받고, 아니라고 하면 아무 일도 하지 않는다.
+(function () {
+  document.addEventListener("click", function (evt) {
+    var el = evt.target && evt.target.closest ? evt.target.closest("[data-confirm]") : null;
+    if (el && !window.confirm(el.getAttribute("data-confirm"))) {
+      evt.preventDefault();
+      evt.stopPropagation();
+    }
+  }, true);
+})();

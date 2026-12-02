@@ -16,6 +16,7 @@ package ui
 import (
 	"regexp"
 	"strings"
+	"time"
 )
 
 // RunPhase — 관측 실행의 단계. 순서가 진행 순서다(runPhases).
@@ -217,6 +218,15 @@ func (s RunStatus) EndedText() string {
 	}
 	return s.Ended.Format(timeWithZone)
 }
+
+// LastRunAnchor — 02 대조의 「마지막 관측 정보」 구역.
+const LastRunAnchor = "last-run"
+
+// Folded — 「마지막 관측 정보」 뒤에 접어 보이는 실행인가. 잘 끝난 실행만 접는다(실패 · 중지는 그대로 보인다).
+func (s RunStatus) Folded() bool { return s.State == RunDone }
+
+// Fresh — 방금 끝난 실행인가. 접는 자리를 펼친 채로 보인다(끝난 직후에는 결과가 그 자리에서 읽혀야 한다).
+func (s RunStatus) Fresh() bool { return !s.Ended.IsZero() && time.Since(s.Ended) < 10*time.Minute }
 
 // Over — 끝난 실행인가(돌거나 마무리하는 중이 아니다).
 func (s RunStatus) Over() bool { return s.State != RunRunning && s.State != RunFinishing }

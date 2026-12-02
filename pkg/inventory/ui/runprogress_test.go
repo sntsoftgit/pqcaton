@@ -99,9 +99,9 @@ func TestRunStatusShowsProgressAboveTheLog(t *testing.T) {
 		goSurvey, stoppedAt, again, cleaned   string
 	}{
 		{ui.KO, "관측 중입니다(2026-11-23 07:08:04 UTC 시작)", "지금 단계 3/6: OpenSSL 런타임 관측", "pay-app: 실패", "중지", "상세 로그(", "UTC",
-			"02 대조에서 보기", "멈춘 단계: 3/6 OpenSSL 런타임 관측", "다시 실행합니다", "스테이징 폴더를 지웠습니다"},
+			"마지막 관측 정보 보기", "멈춘 단계: 3/6 OpenSSL 런타임 관측", "다시 실행합니다", "스테이징 폴더를 지웠습니다"},
 		{ui.EN, "Observing (started at 2026-11-23 07:08:04 UTC)", "Step 3 of 6 now: observing the OpenSSL runtime", "pay-app: failed", "Stop", "Detailed log (", "UTC",
-			"See them in 02 Reconciliation", "Stopped at: 3 of 6, observing the OpenSSL runtime", "run it again", "staging folders on the nodes were removed"},
+			"See the last observation", "Stopped at: 3 of 6, observing the OpenSSL runtime", "run it again", "staging folders on the nodes were removed"},
 	} {
 		body := render(c.lang, runAt(ui.RunRunning, runLog()))
 		for _, want := range []string{c.running, c.phase, c.node, "web-gw: ", ">" + c.stop + "<", c.log,
@@ -123,7 +123,8 @@ func TestRunStatusShowsProgressAboveTheLog(t *testing.T) {
 		done := runAt(ui.RunDone, runLog())
 		done.Received = 7
 		body = render(c.lang, done)
-		for _, want := range []string{c.goSurvey, "2026-11-23 07:08:04 UTC", "2026-11-23 07:09:39 UTC"} {
+		// 잘 끝난 실행의 요약과 시각은 02 대조에 있다. 01에는 거기로 가는 단추만 남는다.
+		for _, want := range []string{c.goSurvey, `href="/survey?lang=` + string(c.lang) + `#last-run"`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s done: no %s", c.lang, want)
 			}

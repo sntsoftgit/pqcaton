@@ -189,7 +189,7 @@ templ scopeActivateBox(p Page, o ActivationOffer) {
 			<span>{ tActivateBody.In(p.Lang) }</span>
 			<span class="hint">{ tSurveyActivatePolicy.In(p.Lang) } <code>{ o.From }</code> → <code>{ o.To }</code></span>
 		</div>
-		<a class="primary" href={ templ.SafeURL(ScreenObserve + "#" + scopeActivateAnchor) }>{ tSurveyActivateGo.In(p.Lang) }</a>
+		<a class="primary" href={ templ.SafeURL(ScreenSurvey + "#" + scopeActivateAnchor) }>{ tSurveyActivateGo.In(p.Lang) }</a>
 	</div>
 }
 

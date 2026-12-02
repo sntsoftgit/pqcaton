@@ -54,8 +54,7 @@ func TestObservationTargetsAreTheDeclaredNodes(t *testing.T) {
 		}
 		// 선언에만 있는 노드(web-gw · app)는 줄로 남고, 시작 양식이 대상과 빠지는 노드를 갈라 적는다.
 		if targetState(page, "app") != ui.TargetUnready || targetState(page, "web-gw") != ui.TargetUnready ||
-			!strings.Contains(page, "이번 관측의 대상 2곳: web, db") || !strings.Contains(page, "이번에 빠지는 노드 2곳: web-gw, app") ||
-			!strings.Contains(page, "접속 정보 미입력") {
+			!strings.Contains(page, "이번 관측의 대상 2곳: web, db") || !strings.Contains(page, "이번에 빠지는 노드 2곳: web-gw, app") {
 			t.Errorf("the nodes without access details are not shown as left out:\n%s", section(page, "observe-targets"))
 		}
 		if c := checkOf(s.preflight(), ui.RunHostsDeclared); c == nil || !c.OK {
@@ -71,7 +70,8 @@ func TestObservationTargetsAreTheDeclaredNodes(t *testing.T) {
 			t.Error("hosts.csv changed although nothing was saved")
 		}
 		page = get(t, s, ui.ScreenObserve+"?lang=ko").Body.String()
-		if targetState(page, "web") != ui.TargetObserved || targetState(page, "app") != ui.TargetUnready || !strings.Contains(page, "data-targets-current") || !strings.Contains(page, "현재 결과 · ") {
+		if targetState(page, "web") != ui.TargetObserved || targetState(page, "app") != ui.TargetUnready ||
+			!strings.Contains(page, `data-host-node="web" data-host-access="true"><code>web</code></td><td role="cell" data-label="관측된 이름" data-target-text data-observed="true">`) {
 			t.Errorf("after the run the observed and the left-out nodes:\n%s", section(page, "observe-targets"))
 		}
 	})
@@ -88,10 +88,13 @@ func TestObservationTargetsAreTheDeclaredNodes(t *testing.T) {
 			}
 			id := row[:strings.Index(row, ",")]
 			page := get(t, s, ui.ScreenObserve+"?lang=ko").Body.String()
+			edit := get(t, s, ui.ScreenDecl+"?lang=ko").Body.String()
+			// 01은 선언에 없는 행이 있다는 것과 시작할 수 없다는 것을 알리고, 그 행 자체는 노드를 고치는 화면이 보인다.
 			// 줄 번호는 파일의 줄이다(머리글이 1행, 그 뒤 두 행, 넷째 줄이 이 행).
-			if !strings.Contains(page, `data-orphan-row="4" data-orphan-id="`+id+`"`) || strings.Contains(page, `action="`+ui.RunPath+`"`) ||
-				!strings.Contains(page, "접속 정보 4행: 선언에 없는 노드 <code>"+id+"</code>") ||
-				!strings.Contains(page, "선언에 없는 행 1개") {
+			if !strings.Contains(page, `data-targets="orphans"`) || strings.Contains(page, `action="`+ui.RunPath+`"`) ||
+				!strings.Contains(edit, `data-orphan-row="4" data-orphan-id="`+id+`"`) ||
+				!strings.Contains(edit, "접속 정보 4행: 선언에 없는 노드 <code>"+id+"</code>") ||
+				!strings.Contains(page+edit, "선언에 없는 행 1개") {
 				t.Fatalf("the row is not shown as outside the declaration, or the start form is still there:\n%s", section(page, "observe-targets"))
 			}
 			if c := checkOf(s.preflight(), ui.RunHostsDeclared); c == nil || c.OK || !c.Blocking || !strings.Contains(c.Detail, "line 4: "+id) {
@@ -118,7 +121,7 @@ func TestObservationTargetsAreTheDeclaredNodes(t *testing.T) {
 			t.Fatal(err)
 		}
 		page := get(t, s, ui.ScreenObserve+"?lang=ko").Body.String()
-		if !strings.Contains(page, `data-orphan-id="db"`) || targetState(page, "db-01") != ui.TargetUnready {
+		if !strings.Contains(get(t, s, ui.ScreenDecl+"?lang=ko").Body.String(), `data-orphan-id="db"`) || targetState(page, "db-01") != ui.TargetUnready {
 			t.Errorf("the row db was tied to db-01 through observed_as or the IP:\n%s", section(page, "observe-targets"))
 		}
 	})
@@ -154,7 +157,7 @@ func TestObservationTargetsAreTheDeclaredNodes(t *testing.T) {
 			t.Errorf("a run started past the handler: state %s\n%s", st.State, st.Log)
 		}
 		page = get(t, s, ui.ScreenObserve+"?lang=ko").Body.String()
-		if !strings.Contains(page, `data-orphan-id="web"`) || targetState(page, "web-01") != ui.TargetUnready {
+		if !strings.Contains(get(t, s, ui.ScreenDecl+"?lang=ko").Body.String(), `data-orphan-id="web"`) || targetState(page, "web-01") != ui.TargetUnready {
 			t.Errorf("after the rename: want the old row outside the declaration and the new name without access:\n%s", section(page, "observe-targets"))
 		}
 		if readFile(t, s.hosts) != before {
@@ -187,7 +190,7 @@ func TestReconciliationSaysWhichResultsItUsed(t *testing.T) {
 	run("fail", ui.RunFailed)
 	page := survey()
 	for _, want := range []string{"대조할 성공 관측 결과가 아직 없습니다", `data-survey-source="empty"`, "성공한 관측에서 찾지 못했다는 뜻이 아닙니다",
-		"data-survey-last-failed", "「실패」로 끝나 결과를 바꾸지 않았습니다"} {
+		"data-survey-last-failed", "끝났고(실패) 결과를 바꾸지 않았습니다"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("with no successful observation yet 02 lacks %q", want)
 		}
@@ -198,7 +201,7 @@ func TestReconciliationSaysWhichResultsItUsed(t *testing.T) {
 
 	run("ok", ui.RunDone)
 	page = survey()
-	for _, want := range []string{`data-survey-source="run"`, "data-survey-source-at", "에 끝난 관측의 결과로 했습니다(노드 2곳)",
+	for _, want := range []string{`data-survey-source="run"`, `data-used="run"`, "화면에서 돌린 관측의 결과 · 종료 ", "노드 2곳",
 		"대조에 쓴 결과에 없는 선언 노드 2곳: web-gw, app", "data-node-absent"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("after a successful observation 02 lacks %q", want)
@@ -210,7 +213,7 @@ func TestReconciliationSaysWhichResultsItUsed(t *testing.T) {
 
 	run("fail", ui.RunFailed)
 	page = survey()
-	if !strings.Contains(page, "data-survey-source-at") || !strings.Contains(page, "data-survey-last-failed") {
+	if !strings.Contains(page, `data-used="run"`) || !strings.Contains(page, "data-survey-last-failed") {
 		t.Errorf("after a later failure 02 should show both the time of the results used and the time of the failed run")
 	}
 }

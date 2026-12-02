@@ -301,7 +301,12 @@ screen_activate() {
 import html, re, sys, urllib.error, urllib.parse, urllib.request, http.cookiejar
 want = sys.argv[1]
 base = "http://127.0.0.1:8765"
-op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+jar = http.cookiejar.CookieJar()
+op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+stay = urllib.request.build_opener(NoRedirect, urllib.request.HTTPCookieProcessor(jar))
 def get(path):
     return op.open(base + path).read().decode()
 def post(path, data):
@@ -325,31 +330,43 @@ def form(page, action):
         elif name and 'type="checkbox"' in tag:
             sys.exit("the activation takes an operator statement: " + name.group(1))
     return fields
-# 활성화 양식은 01 관측 화면에 있고, 모든 노드의 최신 참조가 확정 정책의 것일 때만 나온다. 03 판정 화면에는 양식이 없다.
+# 활성화 양식은 02 대조 화면의 「재적재와 활성화」 구역에 있고, 모든 노드의 최신 참조가 확정 정책의 것일 때만 나온다. 03 판정
+# 화면에는 양식이 없다.
 if "/review/scope-activate/confirm" in get("/review?lang=en"):
-    sys.exit("03 still carries the activation form; it belongs to 01")
-page = get("/observe?lang=en")
+    sys.exit("03 still carries the activation form; it belongs to 02")
+page = get("/survey?lang=en")
 if 'id="scope-activate"' not in page:
-    sys.exit("01 does not show the finalized policy that waits for activation")
+    sys.exit("02 does not show the finalized policy that waits for activation")
 if want != "ok":
     # 재적재 전이라 단추가 없어야 한다. 단추 없이 직접 보낸 요청도 그 거절 종류로 막혀야 한다.
     if "/review/scope-activate/confirm" in page:
-        sys.exit("01 offers the activation although the history does not match")
+        sys.exit("02 offers the activation although the history does not match")
+    # 재적재 전의 02에는 양식이 없다. 요청 보호 토큰과 rev(활성화의 rev는 판정 화면의 입력이다)는 03의 양식에서 읽는다.
+    src = get("/review?lang=en")
     def hidden(name):
-        m = re.search(r'name="' + name + r'" value="([^"]*)"', page)
+        m = re.search(r'name="' + name + r'" value="([^"]*)"', src)
         return html.unescape(m.group(1)) if m else ""
     st, body = post("/review/scope-activate/confirm?lang=en", {"csrf_token": hidden("csrf_token"), "rev": hidden("rev"), "from": "observe"})
     if st < 400 or want not in body or "The policy was not activated" not in body:
         sys.exit("confirm = %d, want the refusal %s headed as an activation refusal" % (st, want))
-    print("   01: no activation button; a direct request is refused %s (%d)" % (want, st))
+    print("   02: no activation button; a direct request is refused %s (%d)" % (want, st))
     sys.exit(0)
 st, body = post("/review/scope-activate/confirm?lang=en", form(page, "/review/scope-activate/confirm"))
 if st != 200 or "At the time of checking, the pqcota history matched" not in body:
     sys.exit("confirm = %d without the reconciliation line" % st)
-st, body = post("/review/scope-activate?lang=en", form(body, "/review/scope-activate"))
-if st != 200 or "/review/scope-activate/confirm" in body:
-    sys.exit("activate = %d, or the activation is still offered" % st)
-print("   01: activated through the screen after the pqcota history reconciliation")
+# 활성화 요청은 따라가지 않고 보낸다: 끝난 뒤 02의 「자산 스코프와 이력 적재」 구역으로 돌아가는지 본다.
+req = urllib.request.Request(base + "/review/scope-activate?lang=en", data=urllib.parse.urlencode(form(body, "/review/scope-activate"), doseq=True).encode(),
+    headers={"Origin": base, "Content-Type": "application/x-www-form-urlencoded"})
+try:
+    stay.open(req)
+    sys.exit("the activation did not redirect")
+except urllib.error.HTTPError as e:
+    loc = e.headers.get("Location", "")
+    if e.code != 303 or not loc.startswith("/survey?") or not loc.endswith("#observe-scope-ingest"):
+        sys.exit("activate = %d to %s, want 303 back to the asset scope section of 02" % (e.code, loc))
+if "/review/scope-activate/confirm" in get("/survey?lang=en"):
+    sys.exit("the activation is still offered on 02")
+print("   02: activated through the screen after the pqcota history reconciliation; back on the asset scope section of 02")
 PY
 }
 
@@ -450,16 +467,17 @@ grep -q "adopted the new verified collectors in place of the earlier ones" <<<"$
 # 데모의 수집기는 0)에서 확인한 공식 릴리스 자산이다. 01은 Go 수집기와 collector.jar를 모두 「확인됨」으로 보이고, 허용
 # 상태(*-allowed)도 확인 불가 경고도 없으며, override 없이 시작 양식을 내놓아야 한다. 화면의 명령줄과 로그에도 override가 없다.
 OBSERVE="$(docker exec "$CTL" curl -fsS 'http://127.0.0.1:8765/observe?lang=en')"
-# 절차 카드는 넷이고 선언과 자산 스코프는 카드가 아니다. 01 관측 → 「규칙 고치기」 → 자산 스코프 화면 → 「01 관측으로 돌아가기」가
-# 링크로 이어지고, 자산 스코프 화면에서는 01 카드가 지금 단계다.
+# 절차 카드는 넷이고 선언과 자산 스코프는 카드가 아니다. 자산 스코프는 02 대조에 있다: 02 대조 → 「규칙 고치기」 → 자산 스코프
+# 화면 → 「02 대조로 돌아가기」가 링크로 이어진다. 01에는 자산 스코프 구역이 없다.
 [ "$(grep -o 'class="step-num"' <<<"$OBSERVE" | wc -l)" -eq 4 ] || fail "the screen does not show four step cards"
-grep -q 'id="observe-scope"' <<<"$OBSERVE" || fail "01 has no asset scope section"
-grep -q '<a class="quiet" href="/scope?lang=en" data-scope-edit>' <<<"$OBSERVE" || fail "01 does not lead to the asset scope screen (Edit the rules)"
+if grep -q 'id="observe-scope"' <<<"$OBSERVE"; then fail "01 still carries the asset scope section; it belongs to 02"; fi
+SURVEY_PAGE="$(docker exec "$CTL" curl -fsS 'http://127.0.0.1:8765/survey?lang=en')"
+grep -q 'id="observe-scope"' <<<"$SURVEY_PAGE" || fail "02 has no asset scope section"
+grep -q '<a class="quiet" href="/scope?lang=en" data-scope-edit>' <<<"$SURVEY_PAGE" || fail "02 does not lead to the asset scope screen (Edit the rules)"
 SCOPE_PAGE="$(docker exec "$CTL" curl -fsS 'http://127.0.0.1:8765/scope?lang=en')"
-grep -q 'href="/observe?lang=en#observe-scope" data-scope-back' <<<"$SCOPE_PAGE" || fail "the asset scope screen has no way back to 01"
-grep -o 'aria-current="step"[^>]*>.\{0,300\}' <<<"$(tr -d '\n' <<<"$SCOPE_PAGE")" | grep -q '<span class="step-num">01</span>' || fail "on the asset scope screen the 01 card is not the current step"
-docker exec "$CTL" curl -fsS 'http://127.0.0.1:8765/observe?lang=en' | grep -q 'id="observe-scope"' || fail "back on 01 the asset scope section is gone"
-echo "   01 → Edit the rules → /scope → Back to 01 Observation: the links are there, 01 stays the current step, four step cards"
+grep -q 'href="/survey?lang=en#observe-scope" data-scope-back' <<<"$SCOPE_PAGE" || fail "the asset scope screen has no way back to 02"
+grep -o 'aria-current="step"[^>]*>.\{0,300\}' <<<"$(tr -d '\n' <<<"$SCOPE_PAGE")" | grep -q '<span class="step-num">02</span>' || fail "on the asset scope screen the 02 card is not the current step"
+echo "   02 → Edit the rules → /scope → Back to 02 Reconciliation: the links are there, four step cards, no asset scope section on 01"
 LINES="$(grep -oE 'data-collector-state="[a-z]+"[^>]*><code>[^<]*</code>[^<]*' <<<"$OBSERVE" | sed -E 's/^data-collector-state="([a-z]+)"[^>]*><code>([^<]*)<\/code>/\1 \2/')"
 echo "$LINES" | sed 's/^/   01 collector: /'
 for f in linux-amd64/pqcota-nodescan linux-amd64/pqcota-netcap linux-amd64/pqcota-jvmscan collector.jar; do
@@ -796,6 +814,12 @@ hosts_sha() { docker exec "$CTL" sha256sum "$WS/hosts.csv" | cut -d' ' -f1; }
 HOSTS_SHA="$(hosts_sha)"
 docker stop -t 2 pay-db >/dev/null
 observe_run failed || fail "the observation with a stopped node did not end as failed"
+# 실패한 실행은 01에 남는다: 끝난 뒤의 상태 조각은 화면을 새로 받게 할 뿐 02로 옮기지 않고, 01이 다시 하는 법을 적는다.
+HDR_FAIL="$(docker exec "$CTL" curl -s -D - -o /dev/null 'http://127.0.0.1:8765/observe/run?lang=en&part=live&state=running' | tr -d '\r')"
+grep -qi '^hx-refresh: true' <<<"$HDR_FAIL" || fail "after a failed observation the status part does not refresh 01"
+if grep -qi '^hx-redirect:' <<<"$HDR_FAIL"; then fail "after a failed observation the screen is sent to 02"; fi
+docker exec "$CTL" curl -fsS 'http://127.0.0.1:8765/observe?lang=en' | grep -q 'run it again' || fail "01 does not keep the failed run and how to run it again"
+echo "   a failed observation stays on 01 (refresh, no move to 02) with how to run it again"
 LEFT="$(marked)"; [ -z "$LEFT" ] || fail "processes of the failed observation were left: $LEFT"
 echo "   after the failed observation: no process with the run marker"
 docker start pay-db >/dev/null
@@ -824,6 +848,15 @@ NODES="$(docker exec "$CTL" sh -c "tail -n +2 $WS/hosts.csv | cut -d, -f1")"
 cmdlines='while [ ! -e /tmp/pqcaton-e2e-stop ]; do for p in /proc/[0-9]*/cmdline; do tr "\000" " " < "$p" 2>/dev/null; echo; done >> /tmp/pqcaton-e2e-cmdlines; sleep 0.05; done'
 for n in $CTL $NODES; do docker exec "$n" rm -f /tmp/pqcaton-e2e-cmdlines /tmp/pqcaton-e2e-stop; docker exec -d "$n" sh -c "$cmdlines"; done
 observe_run done || fail "the observation with every node up did not end as done"
+# 잘 끝난 실행은 02 대조의 「마지막 관측 실행」으로 옮겨 간다. 02가 대조에 쓴 결과와 그 실행을 적는다.
+HDR_DONE="$(docker exec "$CTL" curl -s -D - -o /dev/null 'http://127.0.0.1:8765/observe/run?lang=en&part=live&state=running' | tr -d '\r')"
+grep -qi '^hx-redirect: /survey?lang=en#last-run$' <<<"$HDR_DONE" || fail "after a successful observation the status part does not move to the last run on 02: $HDR_DONE"
+SURVEY_DONE="$(docker exec "$CTL" curl -fsS 'http://127.0.0.1:8765/survey?lang=en')"
+grep -q 'id="last-run"' <<<"$SURVEY_DONE" && grep -q 'data-used="run"' <<<"$SURVEY_DONE" && grep -q 'Last observation run' <<<"$SURVEY_DONE" \
+  || fail "02 does not show the results it used and the last observation run"
+if grep -q 'data-last-run-other' <<<"$SURVEY_DONE"; then fail "02 says the last run is not the one whose results are used right after that run"; fi
+docker exec "$CTL" curl -fsS 'http://127.0.0.1:8765/observe?lang=en' | grep -q 'href="/survey?lang=en#last-run" data-last-run-link' || fail "01 has no way to the last observation on 02"
+echo "   a successful observation moves to the last run on 02, which names the results it used"
 for n in $CTL $NODES; do docker exec "$n" touch /tmp/pqcaton-e2e-stop; done; sleep 1
 LEFT="$(marked)"; [ -z "$LEFT" ] || fail "processes of the successful observation were left: $LEFT"
 echo "   after the successful observation: no process with the run marker"
@@ -938,8 +971,9 @@ try:
     if after != before:
         sys.exit("a run directory was created: %s" % sorted(after - before))
     page = op.open(base + "/observe?lang=en").read().decode()
-    if 'data-orphan-id="%s"' % node not in page or 'action="/observe/run"' in page:
-        sys.exit("01 does not show the old row as outside the declaration, or still offers to start")
+    edit = op.open(base + "/decl?lang=en").read().decode()
+    if 'data-targets="orphans"' not in page or 'data-orphan-id="%s"' % node not in edit or 'action="/observe/run"' in page:
+        sys.exit("01 does not tell of a row outside the declaration, the edit screen does not show it, or 01 still offers to start")
     print("   01: after renaming %s in the declaration, the start request from the earlier screen is refused run-hosts-undeclared (409); no run directory was created" % node)
 finally:
     with open(dpath, "wb") as f:
@@ -950,9 +984,9 @@ LEFT="$(marked)"; [ -z "$LEFT" ] || fail "processes were started by the refused 
 docker exec "$CTL" curl -fsS 'http://127.0.0.1:8765/observe?lang=en' | grep -q 'action="/observe/run"' || fail "01 does not offer to start again after the declaration was restored"
 echo "   hosts.csv is byte-identical after the refused start ($HOSTS_SHA); the declaration was restored"
 
-# 8c) 운영자의 경로로 노드 이름을 바꾼다: 화면의 선언 저장으로 이름을 바꾸고(통신 엣지의 양쪽 이름도 함께 고친다), 01 관측에서
-# 옛 접속 행을 새 이름으로 옮겨 저장한 뒤, 실제 서명 관측을 돌리고 02 대조를 본다.
-#   - 선언을 저장해도 hosts.csv는 그대로다. 옮겨 저장하면 그 행의 ID만 바뀐다.
+# 8c) 운영자의 경로로 노드 이름을 바꾼다: 노드를 고치는 화면에서 노드 ID를 바꿔 저장한 뒤, 실제 서명 관측을 돌리고 02 대조를
+# 본다.
+#   - 노드를 고치는 화면의 저장 한 번이 선언의 노드 이름 · 그 노드의 통신 엣지 양끝 · 접근 정보의 그 행을 함께 새 ID로 바꾼다.
 #   - 관측 결과가 새 노드 ID로 선언에 붙는다: 옛 이름의 자산 줄이 없고, 새 이름의 자산이 이름을 바꾸기 전과 같은 상태다.
 #     이름 변경 때문에 UNDECLARED · UNOBSERVED 쌍이 생기지 않는다(자산의 세 수가 바꾸기 전과 같다).
 survey_assets() {  # 02 대조의 자산 줄을 「상태 노드 런타임 컴포넌트」로. 컴포넌트 칸의 덧붙은 표시는 뺀다.
@@ -968,7 +1002,7 @@ ASSETS_BEFORE="$(survey_assets)"
 [ -n "$ASSETS_BEFORE" ] || fail "02 shows no asset rows before the rename"
 RENAME_FROM="pay-db"; RENAME_TO="pay-db-01"
 grep -q " $RENAME_FROM " <<<"$ASSETS_BEFORE" || fail "02 has no asset of $RENAME_FROM before the rename"
-docker exec -i "$CTL" python3 - "$WS" "$RENAME_FROM" "$RENAME_TO" <<'PY' || fail "renaming a node through the screen and moving its access row did not go as an operator would see it"
+docker exec -i "$CTL" python3 - "$WS" "$RENAME_FROM" "$RENAME_TO" <<'PY' || fail "renaming a node on the node screen did not move its edges and its access row in one save"
 import hashlib, html, http.cookiejar, os, re, sys, urllib.error, urllib.parse, urllib.request
 ws, old, new = sys.argv[1], sys.argv[2], sys.argv[3]
 base = "http://127.0.0.1:8765"
@@ -1000,43 +1034,33 @@ def post(path, fields):
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode()
 
+import json
 before, raw = sha(), open(hosts).read()
-# 1) 선언 화면에서 이름을 바꾼다. 그 노드를 가리키던 통신 엣지의 양쪽 이름도 운영자가 함께 고친다.
-decl = form(op.open(base + "/decl?lang=en").read().decode(), "/decl/save")
-hit = [k for k, v in decl.items() if k.startswith("node.name.") and v == old]
+dpath = os.path.join(ws, "declaration.json")
+ends = lambda name: sum((e["src"] == name) + (e["dst"] == name) for e in json.load(open(dpath))["edges"])
+had = ends(old)
+# 노드 하나를 고치는 화면에서 노드 ID만 바꿔 저장한다. 통신 엣지와 접속 행은 화면이 같은 저장에서 옮긴다.
+page = op.open(base + "/decl?lang=en&node=" + urllib.parse.quote(old)).read().decode()
+if had and 'data-rename-edges=' not in page:
+    sys.exit("the node screen does not say how many edges follow a new node ID")
+decl = form(page, "/decl/save")
+hit = [k for k, v in decl.items() if k.startswith("node.was.") and v == old]
 if len(hit) != 1:
-    sys.exit("the declaration form has %d nodes named %s" % (len(hit), old))
-decl[hit[0]] = new
-edges = [k for k, v in decl.items() if (k.startswith("edge.src.") or k.startswith("edge.dst.")) and v == old]
-for k in edges:
-    decl[k] = new
+    sys.exit("the node form has %d nodes that were %s" % (len(hit), old))
+decl["node.name." + hit[0][len("node.was."):]] = new
 st, body = post("/decl/save?lang=en", decl)
-if st != 200 or "decl-saved" not in body and "Saved the declaration" not in body and 'role="status"' not in body:
-    sys.exit("saving the declaration = %d" % st)
-if sha() != before:
-    sys.exit("saving the declaration changed hosts.csv")
-# 2) 01 관측: 새 이름의 빈 줄과 선언에 없는 옛 행.
-page = op.open(base + "/observe?lang=en").read().decode()
-if 'data-orphan-id="%s"' % old not in page or 'data-host-node="%s" data-host-access="false"' % new not in page or 'action="/observe/run"' in page:
-    sys.exit("after the rename 01 does not show the old row outside the declaration and the new name without access, or still offers to start")
-hf = form(page, "/observe/hosts")
-row = [k[len("host.id."):] for k, v in hf.items() if k.startswith("host.id.") and v == old]
-if len(row) != 1 or ("host.move." + row[0]) not in hf:
-    sys.exit("the access form has no row to move for " + old)
-if sha() != before:
-    sys.exit("opening 01 changed hosts.csv")
-hf["host.move." + row[0]] = "=" + new
-st, body = post("/observe/hosts?lang=en", hf)
 if st != 200:
-    sys.exit("saving the access details = %d" % st)
+    sys.exit("saving the node = %d" % st)
+if ends(old) != 0 or ends(new) != had:
+    sys.exit("the edges did not follow the new node ID: %d ends still name %s, %d name %s, want %d" % (ends(old), old, ends(new), new, had))
 after = open(hosts).read()
 want = "\n".join((new + l[len(old):]) if l.startswith(old + ",") else l for l in raw.split("\n"))
 if after != want or after == raw:
-    sys.exit("the move changed more than the ID of that row:\n%s\nwant\n%s" % (after, want))
+    sys.exit("the save changed more than the ID of that access row:\n%s\nwant\n%s" % (after, want))
 page = op.open(base + "/observe?lang=en").read().decode()
 if 'data-targets="orphans"' in page or 'data-host-node="%s" data-host-access="true"' % new not in page or 'action="/observe/run"' not in page:
-    sys.exit("opened again: 01 still shows a row outside the declaration, or does not offer to start")
-print("   01: %s renamed to %s through the declaration screen (%d edge ends with it); hosts.csv unchanged until the row was moved and saved, then only its ID changed" % (old, new, len(edges)))
+    sys.exit("after the rename 01 shows a row outside the declaration, lacks the new node with access, or does not offer to start")
+print("   01: %s renamed to %s on the node screen in one save: %d edge ends and the access row followed, only the ID of that row changed in hosts.csv" % (old, new, had))
 PY
 observe_run done || fail "the observation after the rename did not end as done"
 ASSETS_AFTER="$(survey_assets)"
@@ -1048,7 +1072,7 @@ if [ "$(sort <<<"$ASSETS_AFTER")" != "$EXPECT_AFTER" ]; then
 fi
 SURVEY8="$(docker exec "$CTL" curl -fsS 'http://127.0.0.1:8765/survey?lang=en')"
 if grep -o 'data-survey-absent[^<]*<' <<<"$SURVEY8" | grep -q "$RENAME_TO"; then fail "02 says $RENAME_TO is not in the results used"; fi
-grep -q 'data-survey-source="run"' <<<"$SURVEY8" || fail "02 does not say which observation its results came from"
+grep -q 'data-used="run"' <<<"$SURVEY8" || fail "02 does not say which observation its results came from"
 echo "   02: the results are tied to $RENAME_TO; $(wc -l <<<"$ASSETS_AFTER" | tr -d ' ') asset rows, the same states as before the rename ($(grep -c '^CONFIRMED ' <<<"$ASSETS_AFTER") confirmed · $(grep -c '^UNDECLARED ' <<<"$ASSETS_AFTER") undeclared · $(grep -c '^UNOBSERVED ' <<<"$ASSETS_AFTER") unobserved), none under $RENAME_FROM"
 "$UI" stop >/dev/null
 

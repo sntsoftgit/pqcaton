@@ -43,7 +43,8 @@ func TestHostsAreSavedKeepingPasswords(t *testing.T) {
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("status %d, want 303\n%s", w.Code, w.Body.String())
 	}
-	if loc := w.Header().Get("Location"); !strings.HasPrefix(loc, ui.ScreenObserve+"?") || !strings.Contains(loc, ui.NoticeHostsSaved) {
+	// 접속 정보는 노드를 고치는 화면의 것이다. 이 경로로 저장하면 그 화면으로 돌아간다.
+	if loc := w.Header().Get("Location"); !strings.HasPrefix(loc, ui.ScreenDecl+"?") || !strings.Contains(loc, ui.NoticeHostsSaved) {
 		t.Errorf("redirected to %q", loc)
 	}
 	b, err := os.ReadFile(s.hosts)
@@ -98,7 +99,8 @@ func TestBadHostsAreShownBackUnsaved(t *testing.T) {
 			t.Errorf("%s: a refused save was written", c.lang)
 		}
 		body := w.Body.String()
-		for _, want := range []string{c.winrm, c.dup, `value="10.0.0.10"`} {
+		// 적은 값을 그대로 다시 그리는 것은 노드를 고치는 화면의 저장(/decl/save)이 맡는다(nodeedit_test.go).
+		for _, want := range []string{c.winrm, c.dup} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: the page does not show %q", c.lang, want)
 			}
@@ -121,7 +123,7 @@ func TestObserveOpensOnlyInAWorkspace(t *testing.T) {
 		t.Fatalf("a declaration without a workspace: /observe = %d, want 200", w0.Code)
 	}
 	page := w0.Body.String()
-	for _, want := range []string{`data-observe="no-remote"`, "접속 정보를 입력하고 관측하려면 작업 폴더로 시작하십시오", `<h2 class="eyebrow">01 · 관측</h2>`, `href="/decl?lang=ko" data-decl-edit`, "기대 자산 1개 · 기대 통신 1개", "data-decl-counts"} {
+	for _, want := range []string{`data-observe="no-remote"`, "접속 정보를 입력하고 관측하려면 작업 폴더로 시작하십시오", `<h2 class="eyebrow">01 · 관측</h2>`, `data-node-add data-decl-edit`, `data-edges-edit`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("a declaration without a workspace: 01 lacks %q", want)
 		}

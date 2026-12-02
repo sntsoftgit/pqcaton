@@ -17,12 +17,8 @@ templ observePage(v ObserveView) {
 			<div class="section-label helped" id="observe-decl">
 				<h3>{ tObsPartDecl.In(v.Page.Lang) }</h3>
 				@help(v.Page.Lang, tObsPartDecl.In(v.Page.Lang)) {
-					<p class="hint">{ tObsDeclLede.In(v.Page.Lang) }</p>
-					<p class="hint">{ tHostsLede.In(v.Page.Lang) }</p>
-					<p class="hint">
-						@templ.Raw(tHostsHint.In(v.Page.Lang))
-					</p>
-					<p class="hint">{ tTargetsLede.In(v.Page.Lang) }</p>
+					<p class="hint">{ tObsNodesHelp.In(v.Page.Lang) }</p>
+					<p class="hint">{ tObsNodesCols.In(v.Page.Lang) }</p>
 				}
 			</div>
 			if v.Decl != nil {
@@ -30,30 +26,16 @@ templ observePage(v ObserveView) {
 			}
 			if v.Remote {
 				@hostProblemList(v)
-				<div class="metrics">
-					<div class={ "metric", templ.KV("warn", v.WithAccess() == 0) }>
-						<b>{ strconv.Itoa(v.WithAccess()) }</b>
-						<span>{ tObserveMetricHosts.In(v.Page.Lang) }</span>
-					</div>
-					if len(v.Targets.Unready()) > 0 {
-						<div class="metric" data-metric="unready">
-							<b>{ strconv.Itoa(len(v.Targets.Unready())) }</b>
-							<span>{ tObserveMetricUnready.In(v.Page.Lang) }</span>
-						</div>
-					}
-				</div>
 				if v.Targets.DeclUnknown {
 					<p class="msg bad" data-targets="decl-unknown">{ tTargetsDeclUnknown.In(v.Page.Lang) }</p>
 				}
-				// 결과의 시각은 노드마다 되풀이하지 않고 여기 한 번 적는다. 가장 최근 실행이 실패했으면 그 시각을 따로 적는다
-				// (직전 성공 결과와 구분된다).
-				if v.Targets.CurrentText(v.Page.Lang) != "" {
-					<p class="hint" data-targets-current>{ v.Targets.CurrentText(v.Page.Lang) }</p>
-				}
+				// 마지막 관측의 시각은 아래 「관측 실행」에 있으므로 여기 다시 적지 않는다. 가장 최근 실행이 실패했으면 그 시각만
+				// 따로 적는다(직전 성공 결과와 구분된다).
 				if v.Targets.FailedText(v.Page.Lang) != "" {
 					<p class="msg bad" data-targets-failed>{ v.Targets.FailedText(v.Page.Lang) }</p>
 				}
-				@hostsForm(v)
+				// 01의 표는 읽기만 한다. 접속 정보를 고치는 일은 노드를 고치는 화면(편집 링크)에서 함께 한다.
+				@nodesTable(v)
 			} else {
 				<p class="msg" data-observe="no-remote">{ tObsNoRemote.In(v.Page.Lang) }</p>
 			}
@@ -90,73 +72,102 @@ templ observePage(v ObserveView) {
 						</div>
 					</form>
 				}
-				if v.Run.Current != nil {
-					<p class="lede">{ tRunCurrent.F(v.Page.Lang, v.Run.Current.Ended.Format("2006-01-02 15:04 MST"), v.Run.Current.Nodes, v.Run.Current.Files) }</p>
-				}
+				// 지금 결과가 언제의 관측인지는 02 대조의 「마지막 관측 정보」에 있다. 여기 다시 적지 않는다.
 				// 지금 결과가 화면의 관측에서 왔든 pqcota 수집에서 왔든 같은 경고를 낸다.
 				@jcaUnconfirmed(v.Page.Lang, v.Run.JCAUnconfirmed)
 			}
-			if v.Scope != nil || v.HasResults {
-				<div class="section-label" id="observe-scope-ingest">
-					<h3>{ tObsPartScope.In(v.Page.Lang) }</h3>
-				</div>
-			}
+			// 자산 스코프와 이력 적재는 02 대조에 있다(scopeIngest): 마지막 관측을 대조해 보고, 거기서 스코프를 바꾸고 적재한다.
+			// 선언이 아직 없어 02가 열리지 않는 동안에만 자산 스코프로 가는 줄을 여기 둔다(처리기가 그때만 채운다).
 			if v.Scope != nil {
 				@observeScope(v.Page, *v.Scope)
-			}
-			if v.HasResults && v.Policy != nil {
-				@observePolicy(v.Page, *v.Policy)
-			}
-			if v.HasResults {
-				@observeIngest(v)
 			}
 		</div>
 	}
 }
 
+// scopeIngest — 「자산 스코프와 이력 적재」 구역. 02 대조가 싣는다: 대조 결과를 보고 스코프를 바꾸고, 재적재 · 활성화 · 이력
+// 적재를 여기서 한다.
+templ scopeIngest(v ObserveView) {
+	if v.Scope != nil || v.HasResults {
+		<div class="section-label" id="observe-scope-ingest">
+			<h3>{ tObsPartScope.In(v.Page.Lang) }</h3>
+		</div>
+	}
+	if v.Scope != nil {
+		@observeScope(v.Page, *v.Scope)
+	}
+	if v.HasResults && v.Policy != nil {
+		@observePolicy(v.Page, *v.Policy)
+	}
+	if v.HasResults {
+		@observeIngest(v)
+	}
+}
+
 // runChecks — 시작하기 전에 보는 것. 빠진 것은 무엇을 하면 되는지 함께 적는다.
 templ runChecks(l Lang, r ObserveRun) {
-	<ul class="checks">
-		if !r.Writable {
-			<li class="bad">{ tRunNotWritable.In(l) }</li>
-		}
-		for _, c := range r.Checks {
-			<li data-check={ string(c.Item) } class={ templ.KV("ok", c.OK), templ.KV("bad", !c.OK && c.Blocking), templ.KV("warn", !c.OK && !c.Blocking) }>
-				if c.OK {
-					{ "✓ " }
-				} else {
-					{ "✗ " }
-				}
-				<strong>{ c.Text(l) }</strong>
-				if c.Detail != "" {
-					{ " " }
-					<code>{ c.Detail }</code>
-				}
-				// 막힌 까닭과 바로 할 일은 한 줄로 보이고, 긴 절차는 「해결 방법」에 접는다.
+	// 막는 것(✗)만 항상 보인다. 통과한 점검은 「시작 전 점검 N개 통과」 한 줄에 접는다(누르면 목록이 펼쳐진다).
+	if !r.Writable || r.Failed() > 0 {
+		<ul class="checks" data-checks="failed">
+			if !r.Writable {
+				<li class="bad">{ tRunNotWritable.In(l) }</li>
+			}
+			for _, c := range r.Checks {
 				if !c.OK {
-					<br/>
-					if c.Short(l) != "" {
-						<span data-check-short>{ c.Short(l) }</span>
-						@fix(l) {
-							<p class="hint">{ c.Missing(l) }</p>
-						}
-					} else {
-						<span>{ c.Missing(l) }</span>
+					@runCheckItem(l, c)
+				}
+			}
+		</ul>
+	}
+	if r.Passed() > 0 {
+		<details class="tip" data-checks="passed">
+			<summary>{ tRunChecksPassed.F(l, r.Passed()) }</summary>
+			<ul class="checks">
+				for _, c := range r.Checks {
+					if c.OK {
+						@runCheckItem(l, c)
 					}
 				}
-				if len(c.Procs) > 0 {
-					@runProcs(l, c.Procs)
-				}
-				if len(c.Files) > 0 {
-					<ul class="collector-files">
-						for _, f := range c.Files {
-							<li data-collector-state={ f.State } if f.Title(l) != "" { title={ f.Title(l) } }><code>{ f.Path }</code>{ " " }{ f.Line(l) }</li>
-						}
-					</ul>
-				}
-			</li>
+			</ul>
+		</details>
+	}
+}
+
+templ runCheckItem(l Lang, c RunCheck) {
+	<li data-check={ string(c.Item) } class={ templ.KV("ok", c.OK), templ.KV("bad", !c.OK && c.Blocking), templ.KV("warn", !c.OK && !c.Blocking) }>
+		if c.OK {
+			{ "✓ " }
+		} else {
+			{ "✗ " }
 		}
-	</ul>
+		<strong>{ c.Text(l) }</strong>
+		if c.Detail != "" {
+			{ " " }
+			<code>{ c.Detail }</code>
+		}
+		// 막힌 까닭과 바로 할 일은 한 줄로 보이고, 긴 절차는 「해결 방법」에 접는다.
+		if !c.OK {
+			<br/>
+			if c.Short(l) != "" {
+				<span data-check-short>{ c.Short(l) }</span>
+				@fix(l) {
+					<p class="hint">{ c.Missing(l) }</p>
+				}
+			} else {
+				<span>{ c.Missing(l) }</span>
+			}
+		}
+		if len(c.Procs) > 0 {
+			@runProcs(l, c.Procs)
+		}
+		if len(c.Files) > 0 {
+			<ul class="collector-files">
+				for _, f := range c.Files {
+					<li data-collector-state={ f.State } if f.Title(l) != "" { title={ f.Title(l) } }><code>{ f.Path }</code>{ " " }{ f.Line(l) }</li>
+				}
+			</ul>
+		}
+	</li>
 }
 
 // runStatus — 실행 상태와 로그.
@@ -172,16 +183,23 @@ templ runStatus(l Lang, csrf string, st *RunStatus) {
 		<div id="run-status"></div>
 	} else {
 		<div id="run-status" class="run-status">
-			if st.Over() {
-				@runSummary(l, st)
+			if st.Folded() {
+				// 잘 끝난 실행의 요약과 로그는 02 대조에 있다(그 결과를 대조한 화면이다). 여기에는 거기로 가는 단추만 둔다.
+				// 관측이 끝나면 화면이 02로 옮겨 가므로, 이 단추는 나중에 다시 볼 때 쓴다. 노드 정리의 결과는 여기 남는다.
+				<p><a class="quiet" href={ templ.SafeURL(ScreenSurvey + "?" + LangParam + "=" + string(l) + "#" + LastRunAnchor) } data-last-run-link>{ tRunLastInfoGo.In(l) }</a></p>
+				@runAfter(l, csrf, st)
 			} else {
-				@runLive(l, st)
-			}
-			@runAfter(l, csrf, st)
-			if st.Over() {
-				@runLog(l, st)
-			} else {
-				@runLogLive(l, st)
+				if st.Over() {
+					@runSummary(l, st)
+				} else {
+					@runLive(l, st)
+				}
+				@runAfter(l, csrf, st)
+				if st.Over() {
+					@runLog(l, st)
+				} else {
+					@runLogLive(l, st)
+				}
 			}
 		</div>
 	}
@@ -243,8 +261,6 @@ templ runAfter(l Lang, csrf string, st *RunStatus) {
 				</p>
 			}
 		</form>
-	} else if st.State == RunDone {
-		<p><a class="primary" href={ templ.SafeURL(ScreenSurvey + "?" + LangParam + "=" + string(l)) }>{ tRunGoSurvey.In(l) }</a></p>
 	}
 	switch st.NodeCleanup {
 		case "failed":
@@ -294,17 +310,94 @@ templ hostProblemList(v ObserveView) {
 	}
 }
 
+// nodesTable — 01의 노드 표(읽기 전용). 줄 하나가 노드 하나이고, 노드 ID 옆에 상태가, 그 뒤에 접속 정보가 온다. 선언에 없는
+// 접근 정보 행이 있으면 그 사실과 고치러 가는 길을 적는다(행을 옮기거나 지우는 일은 편집 화면에서 한다).
+templ nodesTable(v ObserveView) {
+	if v.Orphans() > 0 {
+		<p class="msg bad" data-targets="orphans">
+			{ tOrphansHead.F(v.Page.Lang, v.Orphans()) }{ ". " }{ tOrphansShort.In(v.Page.Lang) }
+			if v.Decl != nil {
+				{ " " }
+				<a href={ templ.SafeURL(v.Decl.Href + "?" + LangParam + "=" + string(v.Page.Lang) + "#" + declAccessAnchor) }>{ tObsDeclEdit.In(v.Page.Lang) }</a>
+			}
+		</p>
+	}
+	<div class="table-wrap">
+		<table class="editable nodes" role="table" data-nodes>
+			<thead role="rowgroup">
+				<tr role="row">
+					<th role="columnheader">{ tColNodeID.In(v.Page.Lang) }</th>
+					<th role="columnheader">{ tColObservedName.In(v.Page.Lang) }</th>
+					<th role="columnheader">{ tColDisplayName.In(v.Page.Lang) }</th>
+					<th role="columnheader">{ tColAccessIP.In(v.Page.Lang) }</th>
+					<th role="columnheader">{ tColWantAssets.In(v.Page.Lang) }</th>
+					<th role="columnheader">{ tColWantEdges.In(v.Page.Lang) }</th>
+					<th role="columnheader" style="width:5rem"></th>
+				</tr>
+			</thead>
+			<tbody role="rowgroup">
+				for _, h := range v.Hosts {
+					if !h.Orphan {
+						@nodeLine(v, h, v.Targets.Row(h.NodeID))
+					}
+				}
+			</tbody>
+		</table>
+	</div>
+}
+
+// nodeLine — 노드 한 줄: 노드 ID, 상태, 표시 이름, 접속 IP, 그리고 그 노드를 고치는 화면으로 가는 「수정」. 나머지 접속 정보
+// (포트 · 계정 · 키 · OS · 접속 방법)와 기대 자산은 고치는 화면에 있다.
+templ nodeLine(v ObserveView, h HostRow, t TargetRow) {
+	<tr role="row" data-target-node={ h.NodeID } data-target-state={ t.State } data-target-access={ strconv.FormatBool(t.HasAccess) }>
+		<td role="cell" data-label={ tColNodeID.In(v.Page.Lang) } data-host-node={ h.NodeID } data-host-access={ strconv.FormatBool(h.Was != "") }><code>{ h.NodeID }</code></td>
+		// 관측된 이름: 지금 결과에서 이 노드가 나온 이름. 결과에 없으면 「관측되지 않음」이다.
+		<td role="cell" data-label={ tColObservedName.In(v.Page.Lang) } data-target-text data-observed={ strconv.FormatBool(h.ObservedAs != "") }>
+			if h.ObservedAs != "" {
+				<code>{ h.ObservedAs }</code>
+			} else {
+				<span class="hint">{ tNotObserved.In(v.Page.Lang) }</span>
+			}
+		</td>
+		<td role="cell" data-label={ tColDisplayName.In(v.Page.Lang) }>{ dash(h.Name) }</td>
+		<td role="cell" data-label={ tColAccessIP.In(v.Page.Lang) }><code>{ dash(h.IP) }</code></td>
+		// 그 노드에 선언한 기대 자산의 수와, 그 노드가 한쪽 끝인 기대 통신의 수.
+		<td role="cell" data-label={ tColWantAssets.In(v.Page.Lang) } data-want-assets>{ strconv.Itoa(h.WantAssets) }</td>
+		<td role="cell" data-label={ tColWantEdges.In(v.Page.Lang) } data-want-edges>{ strconv.Itoa(h.WantEdges) }</td>
+		<td role="cell" data-label="">
+			if v.Decl != nil {
+				<a class="quiet" href={ templ.SafeURL(nodeEditHref(v.Decl.Href, v.Page.Lang, h.NodeID)) } data-node-edit={ h.NodeID }>{ tNodeEdit.In(v.Page.Lang) }</a>
+			}
+		</td>
+	</tr>
+}
+
 templ hostsForm(v ObserveView) {
 	<form method="post" action={ templ.SafeURL(HostsSavePath) } data-guard="">
 		@csrfField(v.Page)
+		@hostsFields(v)
+		<div class="actions sticky">
+			<button class="primary">{ tHostsSave.In(v.Page.Lang) }</button>
+			@reloadButton(v.Page.Lang, v.Page.Self)
+			@unsavedNote(v.Page.Lang)
+		</div>
+	</form>
+}
+
+// hostsFields — 접속 정보의 칸(표와 선언에 없는 행). 양식과 단추는 싣지 않는다: 노드를 고치는 양식이 이것을 안에 싣고
+// 저장 한 번으로 함께 저장한다.
+templ hostsFields(v ObserveView) {
 		<fieldset class="plain">
 			<div class="table-wrap">
 				<table class="editable" role="table">
 					<thead role="rowgroup">
 						<tr role="row">
-							<th role="columnheader" style="width:7rem">{ tColNodeID.In(v.Page.Lang) }</th>
-							<th role="columnheader" style="width:8.5rem">{ tColState.In(v.Page.Lang) }</th>
-							<th role="columnheader" style="width:10rem">{ tColDisplayName.In(v.Page.Lang) }</th>
+							// 노드 하나만 고칠 때는 위의 노드와 같은 노드이므로 노드 ID · 상태 열을 되풀이하지 않는다.
+							<th role="columnheader" style="width:7rem" hidden?={ v.Single }>{ tColNodeID.In(v.Page.Lang) }</th>
+							<th role="columnheader" style="width:8.5rem" hidden?={ v.Single }>{ tColState.In(v.Page.Lang) }</th>
+							if !v.NameAbove {
+								<th role="columnheader" style="width:10rem">{ tColDisplayName.In(v.Page.Lang) }</th>
+							}
 							<th role="columnheader" style="width:9rem">{ tColAccessIP.In(v.Page.Lang) }</th>
 							<th role="columnheader" style="width:5rem">{ tColPort.In(v.Page.Lang) }</th>
 							<th role="columnheader" style="width:6rem">{ tColUser.In(v.Page.Lang) }</th>
@@ -317,7 +410,7 @@ templ hostsForm(v ObserveView) {
 					<tbody role="rowgroup" id={ rowsID(KindHost) }>
 						for i, h := range v.Hosts {
 							if !h.Orphan {
-								@hostRow(v.Page.Lang, i, h, v.Targets.Row(h.NodeID))
+								@hostRow(v.Page.Lang, i, h, v.Targets.Row(h.NodeID), v.Single, v.NameAbove)
 							}
 						}
 					</tbody>
@@ -327,38 +420,47 @@ templ hostsForm(v ObserveView) {
 		if v.Orphans() > 0 {
 			@hostOrphans(v)
 		}
-		<div class="actions sticky">
-			<button class="primary">{ tHostsSave.In(v.Page.Lang) }</button>
-			@reloadButton(v.Page.Lang, v.Page.Self)
-			@unsavedNote(v.Page.Lang)
-		</div>
-	</form>
 }
 
 // hostRow — 노드 한 대에 붙는 방법. OS와 접속 방법은 상류가 받는 값만 고른다.
-templ hostRow(l Lang, i int, h HostRow, t TargetRow) {
+templ hostRow(l Lang, i int, h HostRow, t TargetRow, single bool, nameAbove bool) {
 	{{ n := strconv.Itoa(i) }}
-	<tr role="row" data-target-node={ h.NodeID } data-target-state={ t.State } data-target-access={ strconv.FormatBool(t.HasAccess) }>
+	<tr role="row" hidden?={ h.Hidden } data-target-node={ h.NodeID } data-target-state={ t.State } data-target-access={ strconv.FormatBool(t.HasAccess) }>
 		// 노드 ID는 선언의 이름이다. 입력 칸이 아니다.
-		<td role="cell" data-label={ tColNodeID.In(l) } data-host-node={ h.NodeID } data-host-access={ strconv.FormatBool(h.Was != "") }>
+		<td role="cell" hidden?={ single } data-label={ tColNodeID.In(l) } data-host-node={ h.NodeID } data-host-access={ strconv.FormatBool(h.Was != "") }>
 			<input type="hidden" name={ "host.was." + n } value={ h.Was }/>
 			<input type="hidden" name={ "host.id." + n } value={ h.NodeID }/>
 			<input type="hidden" name={ "host.row." + n } value={ hostRowDeclared }/>
+			// 새로 더하는 노드의 줄: 어느 노드 줄의 것인지 적어 둔다. 노드 ID는 저장할 때 그 노드 줄의 이름에서 가져온다.
+			if h.NewFor != "" {
+				<input type="hidden" name={ "host.new." + n } value={ h.NewFor }/>
+			}
 			<code>{ h.NodeID }</code>
 		</td>
 		// 상태는 노드 ID 바로 옆이다. 짧은 말만 적는다(시각은 표 위에 있다).
-		<td role="cell" data-label={ tColState.In(l) } data-target-text class={ templ.KV("must", t.State == TargetFailed) }>
+		<td role="cell" hidden?={ single } data-label={ tColState.In(l) } data-target-text class={ templ.KV("must", t.State == TargetFailed) }>
 			if t.Node != "" {
 				{ t.Short(l) }
 			} else if h.Was == "" && h.Blank() {
 				<span class="hint">{ tHostEmpty.In(l) }</span>
 			}
 		</td>
-		<td role="cell" data-label={ tColDisplayName.In(l) }><input type="text" class="w-name" name={ "host.name." + n } value={ h.Name } aria-label={ rowLabel(l, tRowHost, i+1, tColDisplayName.In(l)) }/></td>
+		// 표시 이름 칸은 노드를 고치는 화면에서는 노드 ID 옆(nodeBlock)에 있다. 같은 양식이라 같은 이름으로 실린다.
+		if !nameAbove {
+			<td role="cell" data-label={ tColDisplayName.In(l) }><input type="text" class="w-name" name={ "host.name." + n } value={ h.Name } aria-label={ rowLabel(l, tRowHost, i+1, tColDisplayName.In(l)) }/></td>
+		}
 		<td role="cell" data-label={ tColAccessIP.In(l) }><input type="text" class="w-ip" name={ "host.ip." + n } value={ h.IP } aria-label={ rowLabel(l, tRowHost, i+1, tColAccessIP.In(l)) }/></td>
 		<td role="cell" data-label={ tColPort.In(l) }><input type="number" min="1" max="65535" name={ "host.port." + n } value={ h.Port } aria-label={ rowLabel(l, tRowHost, i+1, tColPort.In(l)) }/></td>
 		<td role="cell" data-label={ tColUser.In(l) }><input type="text" class="w-user" name={ "host.user." + n } value={ h.User } aria-label={ rowLabel(l, tRowHost, i+1, tColUser.In(l)) }/></td>
-		<td role="cell" data-label={ tColKey.In(l) }><input type="text" class="wide" name={ "host.key." + n } value={ h.Key } title={ h.Key } placeholder="~/.ssh/id_ed25519" aria-label={ rowLabel(l, tRowHost, i+1, tColKey.In(l)) }/></td>
+		<td role="cell" data-label={ tColKey.In(l) } class={ templ.KV("has-help", nameAbove) }>
+			if nameAbove {
+				<span class="help-narrow">
+					@help(l, tColKey.In(l)) {
+						<p class="hint">{ tHostsKeyHelp.In(l) }</p>
+					}
+				</span>
+			}
+			<input type="text" class="wide" name={ "host.key." + n } value={ h.Key } title={ h.Key } placeholder="~/.ssh/id_ed25519" aria-label={ rowLabel(l, tRowHost, i+1, tColKey.In(l)) }/></td>
 		<td role="cell" data-label={ tColOS.In(l) }>
 			<select name={ "host.os." + n } aria-label={ rowLabel(l, tRowHost, i+1, tColOS.In(l)) }>
 				<option value="linux" selected?={ h.OS != "windows" }>Linux</option>
@@ -371,7 +473,14 @@ templ hostRow(l Lang, i int, h HostRow, t TargetRow) {
 				<option value="winrm" selected?={ h.Conn == "winrm" }>WinRM</option>
 			</select>
 		</td>
-		<td role="cell" data-label={ tColPass.In(l) }>
+		<td role="cell" data-label={ tColPass.In(l) } class={ templ.KV("has-help", nameAbove) }>
+			if nameAbove {
+				<span class="help-narrow">
+					@help(l, tColPass.In(l)) {
+						<p class="hint">{ tHostsPassHelp.In(l) }</p>
+					}
+				</span>
+			}
 			if h.HasPass {
 				{ tPassSet.In(l) }
 			} else {
@@ -535,17 +644,21 @@ templ observeTargets(l Lang, t ObserveTargets) {
 // observeDecl — 01 관측의 첫 구역. 관측할 대상(노드)과 그 노드에 있어야 할 것(기대 자산 · 기대 통신)은 여기서 등록한다.
 // 접속 정보는 같은 노드에 나중에 채운다. 고치는 일은 「대상 노드와 기대 상태」 화면에서 한다.
 templ observeDecl(p Page, v ObserveDecl) {
-	if v.Known {
-		<p data-decl-counts>{ tObsDeclCounts.F(p.Lang, v.Nodes, v.Assets, v.Edges) }</p>
+	// 선언의 상태는 할 일이 있을 때만 적는다(관측에 나온 이름 가운데 선언의 노드에 잇지 못한 것이 있다, 앞뒤가 맞지 않는
+	// 자리가 있다). 할 일이 없다는 말(「연결할 이름 없음」)은 적지 않는다.
+	if v.State != "" && v.State != tStepDeclDone.In(p.Lang) {
+		<p data-decl-state>
+			if v.Dot != "" {
+				<span class={ "dot", v.Dot }></span>
+			}
+			{ v.State }
+		</p>
 	}
-	<p data-decl-state>
-		if v.Dot != "" {
-			<span class={ "dot", v.Dot }></span>
-		}
-		{ v.State }
-	</p>
+	// 노드를 더하는 길과 전체(통신 엣지 포함)를 고치는 길. 노드 하나를 고치는 길은 표의 줄마다 있다.
 	<div class="actions">
-		<a class="quiet" href={ templ.SafeURL(v.Href + "?" + LangParam + "=" + string(p.Lang)) } data-decl-edit>{ tObsDeclEdit.In(p.Lang) }</a>
+		<a class="quiet" href={ templ.SafeURL(nodeEditHref(v.Href, p.Lang, NodeNew)) } data-node-add data-decl-edit>{ tNodeAdd.In(p.Lang) }</a>
+		// 통신 엣지는 노드 하나에 딸린 것이 아니라 두 노드 사이의 것이라 따로 고친다(전체 편집 화면의 통신 엣지 구역).
+		<a class="quiet" href={ templ.SafeURL(v.Href + "?" + LangParam + "=" + string(p.Lang) + "#" + rowsID(KindEdge)) } data-edges-edit>{ tEdgesEdit.In(p.Lang) }</a>
 	</div>
 }
 

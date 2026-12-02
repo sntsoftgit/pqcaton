@@ -141,7 +141,7 @@ func (s *server) activationUpstreamRefuse(w http.ResponseWriter, r *http.Request
 	fmt.Fprintln(os.Stderr, "activate:", err)
 	if confirmed && (kind == ui.RefusedUpstreamRevert || kind == ui.RefusedUpstreamMissing) {
 		kind = ui.RefusedActivateHistoryChanged
-		back = ui.ScreenObserve + "?" + ui.LangParam + "=" + string(ui.PickLang(r)) + "#" + ui.ScopeActivateAnchor
+		back = ui.ScreenSurvey + "?" + ui.LangParam + "=" + string(ui.PickLang(r)) + "#" + ui.ScopeActivateAnchor
 	}
 	s.refuseActivation(w, r, code, kind, back, nil)
 	return true
@@ -260,6 +260,10 @@ func (s *server) scopeActivate(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// 02에서 눌렀으면 02의 그 구역으로 돌아와 결과를 바로 읽는다.
+	if back == ui.ScreenSurvey {
+		back += "#observe-scope-ingest"
+	}
 	redirect(w, r, back, []ui.Notice{ui.N(ui.NoticeRulesetRoundOpened)}, nil)
 }
 
@@ -268,7 +272,7 @@ func (s *server) scopeActivate(w http.ResponseWriter, r *http.Request) {
 func activateBack(r *http.Request) string {
 	_ = r.ParseForm()
 	if r.PostForm.Get(ui.ActivateFromField) == ui.ActivateFromObserve {
-		return ui.ScreenObserve
+		return ui.ScreenSurvey
 	}
 	return ui.ScreenReview
 }

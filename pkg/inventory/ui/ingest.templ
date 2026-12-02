@@ -173,7 +173,13 @@ templ observePolicy(p Page, v ObservePolicy) {
 				} else if v.Ingest.AllCurrent {
 					<p class="msg ok" data-policy-state="reingested">{ tPolicyReingested.In(p.Lang) }</p>
 				}
-				@ingestNodes(p.Lang, v.Ingest.Nodes, false)
+				// 노드별 참조 표는 길다. 상태 문장과 막힌 까닭은 위에 보이고, 표는 접는다.
+				if len(v.Ingest.Nodes) > 0 {
+					<details class="tip" data-policy-nodes>
+						<summary>{ tPolicyNodes.F(p.Lang, len(v.Ingest.Nodes)) }</summary>
+						@ingestNodes(p.Lang, v.Ingest.Nodes, false)
+					</details>
+				}
 				if v.Ingest.CanIngest() {
 					<form method="post" action={ templ.SafeURL(IngestConfirmPath) }>
 						@csrfField(p)

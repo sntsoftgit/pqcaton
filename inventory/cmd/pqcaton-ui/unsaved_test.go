@@ -31,7 +31,8 @@ func TestEditFormsGuardUnsavedInput(t *testing.T) {
 		{"ko", "저장하지 않은 변경이 있습니다"},
 		{"en", "There are unsaved changes"},
 	} {
-		for _, sc := range []string{ui.ScreenDecl, ui.ScreenScope, ui.ScreenObserve, ui.ScreenReview} {
+		// 01 관측에는 고치는 양식이 없다(노드 표는 읽기만 하고, 고치는 일은 노드를 고치는 화면에서 한다).
+		for _, sc := range []string{ui.ScreenDecl, ui.ScreenScope, ui.ScreenReview} {
 			body := get(t, s, sc+"?lang="+c.lang).Body.String()
 			forms := guardedForm.FindAllStringSubmatch(body, -1)
 			if len(forms) != 1 || forms[0][1] != "" {
@@ -266,7 +267,7 @@ func TestStepGridAndKeyPathWidthShip(t *testing.T) {
 		!regexp.MustCompile(`input\.wide:focus\s*\{\s*min-width:\s*min\(38rem`).MatchString(css) {
 		t.Error("app.css has no two-column step grid for narrower screens, or no minimum width for the key path field")
 	}
-	body := get(t, s, ui.ScreenObserve+"?lang=en").Body.String()
+	body := get(t, s, ui.ScreenDecl+"?lang=en").Body.String()
 	key := regexp.MustCompile(`<input[^>]*name="host\.key\.1"[^>]*>`).FindString(body)
 	if !strings.Contains(key, `class="wide"`) || !strings.Contains(key, `title="/home/me/.ssh/id_ed25519"`) {
 		t.Errorf("the key path field is not wide or does not carry the full path as its title:\n%s", key)
@@ -334,7 +335,7 @@ func TestJudgmentChoicesSurviveASave(t *testing.T) {
 	}
 
 	css := get(t, s, ui.StaticPath+"app.css").Body.String()
-	for _, want := range []string{"body.wb table.editable tr[hidden] { display: none; }", "body.wb table.judge tbody.item { border: 1px solid var(--line);"} {
+	for _, want := range []string{"body.wb table.editable tr[hidden], body.wb table.editable td[hidden], body.wb table.editable th[hidden] { display: none; }", "body.wb table.judge tbody.item { border: 1px solid var(--line);"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("the stylesheet has no %q", want)
 		}
@@ -429,11 +430,11 @@ func TestObservationProgressFollowsThePlaybooks(t *testing.T) {
 	if w := part(ui.RunPartLog, "finishing"); w.Code != http.StatusNoContent {
 		t.Errorf("a log part asked for under another state: status %d, want 204", w.Code)
 	}
-	// 실행이 끝나면 요약 조각의 응답이 화면을 통째로 새로 받게 한다: 카드의 「관측 중」이 걷히고 시작 양식이 다시 나온다.
+	// 잘 끝난 실행은 요약 조각의 응답이 02 대조의 「마지막 관측 실행」으로 옮겨 가게 한다(방금 받은 결과를 대조한 화면이다).
 	s.run.job.m.State, s.run.job.m.Ended = ui.RunDone, started.Add(time.Minute)
 	close(s.run.job.done)
-	if w := part(ui.RunPartLive, "running"); w.Header().Get("HX-Refresh") != "true" || w.Header().Get("HX-Retarget") != "" {
-		t.Errorf("a summary part asked for after the run ended does not refresh the screen: %v", w.Header())
+	if w := part(ui.RunPartLive, "running"); w.Header().Get("HX-Redirect") != ui.ScreenSurvey+"?lang=ko#"+ui.LastRunAnchor || w.Header().Get("HX-Refresh") != "" || w.Header().Get("HX-Retarget") != "" {
+		t.Errorf("a summary part asked for after the run ended well does not move to 02: %v", w.Header())
 	}
 	if got := cards(t, get(t, s, ui.ScreenObserve+"?lang=ko").Body.String())["01"]; strings.Contains(got, "관측 중") {
 		t.Errorf("after the run ended the 01 card still says %q", got)

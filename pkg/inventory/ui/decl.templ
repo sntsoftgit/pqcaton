@@ -8,7 +8,7 @@ import "strconv"
 templ declForm(v DeclView) {
 	<form method="post" action="/decl/save" data-guard={ guardState(v.Refused) }>
 		@csrfField(v.Page)
-		<fieldset>
+		<fieldset hidden?={ v.Focus != "" }>
 			<legend>{ tDeclOrg.In(v.Page.Lang) }</legend>
 			@tipFor(v.Page.Lang, tDeclOrg.In(v.Page.Lang)) {
 				<p class="hint">
@@ -17,8 +17,11 @@ templ declForm(v DeclView) {
 			}
 			<input type="text" name="org" value={ v.Org } placeholder="local" aria-label={ tDeclOrg.In(v.Page.Lang) }/>
 		</fieldset>
-		<fieldset>
-			<legend>{ tDeclScope.In(v.Page.Lang) }</legend>
+		// 노드 하나만 고칠 때는 구역이 이것뿐이라 테두리와 제목을 두지 않는다(이름은 낭독기에만 전한다).
+		<fieldset class={ templ.KV("plain", v.Focus != "") } aria-label={ tDeclScope.In(v.Page.Lang) }>
+			if v.Focus == "" {
+				<legend>{ tDeclScope.In(v.Page.Lang) }</legend>
+			}
 			if len(v.Unmatched) > 0 {
 				<datalist id={ unmatchedListID }>
 					for _, id := range v.Unmatched {
@@ -33,12 +36,17 @@ templ declForm(v DeclView) {
 			}
 			<div id={ rowsID(KindNode) }>
 				for i, n := range v.Nodes {
-					@nodeBlock(v.Page.Lang, i, n, v.fieldErrs())
+					<div hidden?={ v.hideNode(i, n) }>
+						@nodeBlock(v.Page.Lang, i, n, v.fieldErrs(), v.disp(i, n))
+					</div>
 				}
 			</div>
-			@addRow(v.Page.Lang, KindNode, 0, len(v.Nodes), false)
+			// 노드 하나만 고치는 화면에는 「노드 추가」를 두지 않는다.
+			if v.Focus == "" {
+				@addRow(v.Page.Lang, KindNode, 0, len(v.Nodes), false)
+			}
 		</fieldset>
-		<fieldset>
+		<fieldset hidden?={ v.Focus != "" }>
 			<legend>{ tDeclEdges.In(v.Page.Lang) }</legend>
 			@tipFor(v.Page.Lang, tDeclEdges.In(v.Page.Lang)) {
 				<p class="hint">
@@ -65,6 +73,20 @@ templ declForm(v DeclView) {
 			</div>
 			@addRow(v.Page.Lang, KindEdge, 0, len(v.Edges), false)
 		</fieldset>
+		// 접속 정보도 이 양식에 있다. 저장 한 번으로 노드와 접속 정보를 함께 저장한다(어느 파일에 쓰이는지는 화면 뒤의 일이다).
+		if v.Access != nil {
+			// 접속 정보의 칸은 노드마다 그 노드 블록 안에 있다(nodeBlock). 여기에는 문제 목록과, 선언에 없는 접근 정보 행만 온다.
+			<input type="hidden" name={ HostsRevField } value={ v.Access.Page.Rev }/>
+			<div id={ declAccessAnchor }>
+				@hostProblemList(*v.Access)
+				if v.Access.Orphans() > 0 {
+					@hostOrphans(*v.Access)
+				}
+			</div>
+		}
+		if v.Focus != "" {
+			<input type="hidden" name={ NodeParam } value={ v.Focus }/>
+		}
 		<div class="actions sticky">
 			<button class="primary">{ tDeclSave.In(v.Page.Lang) }</button>
 			@reloadButton(v.Page.Lang, v.Page.Self)
@@ -75,6 +97,11 @@ templ declForm(v DeclView) {
 					@templ.Raw(tDeclSaveHint.In(v.Page.Lang))
 				</p>
 			}
+			// 노드 하나를 고치는 화면: 그 노드를 지우러 가는 길. 삭제는 확인 화면(서버가 그린다)에서 한다. 스크립트가 꺼져
+			// 있어도 확인을 거친다. 이 양식에 적어 둔 저장하지 않은 값은 삭제에 쓰이지 않는다.
+			if v.Focus != "" && !v.Adding {
+				<a class="danger" href={ templ.SafeURL(NodeDeletePath + "?" + LangParam + "=" + string(v.Page.Lang) + "&" + NodeParam + "=" + v.Focus) } data-node-delete>{ tNodeDelete.In(v.Page.Lang) }</a>
+			}
 		</div>
 	</form>
 }
@@ -82,21 +109,35 @@ templ declForm(v DeclView) {
 // nodeBlock — 노드 한 대와 그 안의 자산. **자산을 노드 안에 둔다** — 「이 노드에서 이
 // 모듈이 쓰인다」가 자산이므로, 따로 둔 표에서는 노드 이름을 사람이 다시 적어야 했다.
 // 오타 하나면 선언은 있는데 아무 노드에도 붙지 않는 자산이 된다.
-templ nodeBlock(l Lang, i int, n DeclNode, fe fieldErrs) {
+templ nodeBlock(l Lang, i int, n DeclNode, fe fieldErrs, d nodeDisp) {
 	<div class="node" id={ nodeBlockID(i) }>
 		<div class="table-wrap">
 			<table class="node-head editable" role="table">
 				<thead role="rowgroup">
 					<tr role="row">
-						<th role="columnheader" style="width:12rem">{ tColName.In(l) }</th>
-						<th role="columnheader" style="width:14rem">{ tColIP.In(l) }</th>
-						<th role="columnheader">{ tColObservedAs.In(l) }</th>
-						<th role="columnheader" style="width:5rem"></th>
+						<th role="columnheader" style="width:10rem">
+							{ tColNodeID.In(l) }
+							@help(l, tColNodeID.In(l)) {
+								<p class="hint">{ tNextDeclLede.In(l) }</p>
+							}
+						</th>
+						// 표시 이름은 이 노드의 별칭이다(접근 정보 파일의 name 열). 노드 ID 바로 옆에 둔다.
+						if d.On {
+							<th role="columnheader" style="width:10rem">{ tColDisplayName.In(l) }</th>
+						}
+						<th role="columnheader" style="width:10rem">{ tColIP.In(l) }</th>
+						<th role="columnheader" style="min-width:9rem">{ tColObservedAs.In(l) }</th>
 					</tr>
 				</thead>
 				<tbody role="rowgroup">
 					<tr role="row">
-						<td role="cell" data-label={ tColName.In(l) }>
+						<td role="cell" data-label={ tColNodeID.In(l) } class="has-help">
+							// 좁은 화면에서는 열 제목 줄이 숨으므로, 칸 이름표 옆에 같은 도움말을 한 번 더 둔다(넓은 화면에서는 숨는다).
+							<span class="help-narrow">
+								@help(l, tColNodeID.In(l)) {
+									<p class="hint">{ tNextDeclLede.In(l) }</p>
+								}
+							</span>
 							// 기존 노드라는 표시. 이름을 비워 보내면 서버가 지운 것으로 읽지 않고 거절한다.
 							if n.Was != "" {
 								<input type="hidden" name={ "node.was." + strconv.Itoa(i) } value={ n.Was }/>
@@ -105,12 +146,19 @@ templ nodeBlock(l Lang, i int, n DeclNode, fe fieldErrs) {
 								type="text"
 								name={ "node.name." + strconv.Itoa(i) }
 								value={ n.Name }
-								aria-label={ rowLabel(l, tRowNode, i+1, tColName.In(l)) }
+								aria-label={ rowLabel(l, tRowNode, i+1, tColNodeID.In(l)) }
 								required?={ n.Was != "" }
 								data-need-scope=".node"
 								{ fieldAttrs(fe, "node.name." + strconv.Itoa(i))... }
 							/>
 						</td>
+						if d.On {
+							<td role="cell" data-label={ tColDisplayName.In(l) }>
+								if d.Field != "" {
+									<input type="text" name={ d.Field } value={ d.Value } aria-label={ rowLabel(l, tRowNode, i+1, tColDisplayName.In(l)) }/>
+								}
+							</td>
+						}
 						<td role="cell" data-label={ tColIP.In(l) }>
 							<input
 								type="text"
@@ -134,11 +182,56 @@ templ nodeBlock(l Lang, i int, n DeclNode, fe fieldErrs) {
 								aria-label={ rowLabel(l, tRowNode, i+1, tColObservedAs.In(l)) }
 							/>
 						</td>
-						<td role="cell" data-label="">@removeButton(l, ".node", tRemoveNodeAsk.In(l))</td>
 					</tr>
 				</tbody>
 			</table>
 		</div>
+		// 노드 ID를 바꾸면 무엇이 함께 바뀌는지 저장 전에 알린다.
+		if d.NoDelete && !d.Adding && d.Edges > 0 {
+			<p class="hint" data-rename-edges={ strconv.Itoa(d.Edges) }>{ tNodeRenameEdges.F(l, d.Edges) }</p>
+		}
+		// 이 노드에 접속하는 방법. 노드와 한 묶음으로 보인다(저장되는 파일이 다르다는 것은 화면 뒤의 일이다).
+		if d.Field != "" {
+			<div class="assets access" data-node-access>
+				<div class="helped">
+					<h4>{ tHostsHead.In(l) }</h4>
+					@help(l, tHostsHead.In(l)) {
+						<p class="hint">{ tHostsLede.In(l) }</p>
+						<p class="hint">
+							@templ.Raw(tHostsHintRest.In(l))
+						</p>
+					}
+				</div>
+				<div class="table-wrap">
+					<table class="editable" role="table">
+						<thead role="rowgroup">
+							<tr role="row">
+								<th role="columnheader" style="width:8rem">{ tColAccessIP.In(l) }</th>
+								<th role="columnheader" style="width:4.5rem">{ tColPort.In(l) }</th>
+								<th role="columnheader" style="width:5rem">{ tColUser.In(l) }</th>
+								<th role="columnheader" class="help-right">
+									{ tColKey.In(l) }
+									@help(l, tColKey.In(l)) {
+										<p class="hint">{ tHostsKeyHelp.In(l) }</p>
+									}
+								</th>
+								<th role="columnheader" style="width:6rem">{ tColOS.In(l) }</th>
+								<th role="columnheader" style="width:5.5rem">{ tColConn.In(l) }</th>
+								<th role="columnheader" style="width:6.5rem;white-space:nowrap" class="help-right">
+									{ tColPass.In(l) }
+									@help(l, tColPass.In(l)) {
+										<p class="hint">{ tHostsPassHelp.In(l) }</p>
+									}
+								</th>
+							</tr>
+						</thead>
+						<tbody role="rowgroup">
+							@hostRow(l, d.Index, d.Host, TargetRow{}, true, true)
+						</tbody>
+					</table>
+				</div>
+			</div>
+		}
 		<div class="assets">
 			<span class="n">{ tDeclAssets.In(l) }</span>
 			if len(n.Seen) > 0 {
@@ -166,6 +259,22 @@ templ nodeBlock(l Lang, i int, n DeclNode, fe fieldErrs) {
 			</div>
 			@addRow(l, KindAsset, i, len(n.Assets), false)
 		</div>
+		// 노드를 지우는 단추는 줄 끝이 아니라 블록 맨 아래에 둔다(줄 끝에 있으면 관측 이름을 지우는 단추로 읽힌다).
+		// 누른 뒤 「저장」을 해야 파일에서 빠진다. 새 노드를 더하는 화면에는 두지 않는다.
+		if !d.Adding && !d.NoDelete {
+			<div class="actions node-delete">
+				<button
+					type="button"
+					class="rm"
+					data-focus="next"
+					data-node-delete
+					hx-get={ RemovePath }
+					hx-target="closest .node"
+					hx-swap="outerHTML"
+					hx-confirm={ tRemoveNodeAsk.In(l) }
+				>{ tNodeDelete.In(l) }</button>
+			</div>
+		}
 	</div>
 }
 
@@ -258,13 +367,13 @@ templ addRow(l Lang, kind string, node, next int, oob bool) {
 templ rowFragment(l Lang, kind string, node, i int) {
 	switch kind {
 		case KindNode:
-			@nodeBlock(l, i, DeclNode{}, nil)
+			@nodeBlock(l, i, DeclNode{}, nil, nodeDisp{})
 		case KindAsset:
 			@assetRow(l, node, i, DeclAsset{}, nil)
 		case KindEdge:
 			@edgeRow(l, i, DeclEdge{}, nil)
 		case KindHost:
-			@hostRow(l, i, HostRow{}, TargetRow{})
+			@hostRow(l, i, HostRow{}, TargetRow{}, false, false)
 	}
 	@addRow(l, kind, node, i+1, true)
 }
