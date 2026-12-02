@@ -45,8 +45,8 @@ of [section 9 of the operator guide](https://github.com/sntsoftgit/pqcaton/blob/
 | v0.1.0 ~ v0.14.0 | v0.5.0 | no constant | not recorded | not recorded |
 
 Until v0.19.0 upstream was a single repository (`pqcota`). From v0.19.0 upstream split into several repositories, and pqcaton pins
-`pqcota-common`, `pqcota-inventory` and `pqcota-discovery` at the same tag. The `pqcota-provisioning` module dependency starts at
-v0.24.0. The demo takes the five repositories, including `pqcota`, side by side at the same tag. "no constant" means that upstream version
+`pqcota-common`, `pqcota-inventory` and `pqcota-discovery` at the same tag. The `pqcota-provisioning` module dependency ran from
+v0.24.0 to v0.33.0; since the screen moved to its own repository, the screen repository carries it. The demo takes the five repositories, including `pqcota`, side by side at the same tag. "no constant" means that upstream version
 had no ruleset constant yet (upstream has one from v0.7.3), and "not recorded" means that version's notes did not state the upstream
 version of the end-to-end run or the conditions.
 

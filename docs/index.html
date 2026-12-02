@@ -387,8 +387,8 @@
     <span lang="en">The shape of a finalized plan (<code>FinalizedPlan</code>)</span></td></tr>
     <tr><td><code>pqcota-common/pkg/kernel/sign</code></td><td><span lang="ko">계획의 승인 서명과 그 확인</span>
     <span lang="en">Signs plan approvals and checks them</span></td></tr>
-    <tr><td><code>pqcota-provisioning/pkg/provisioning</code></td><td><span lang="ko">승인 전이 · 실행 관문 · 적용과 되돌리기 플레이북 생성</span>
-    <span lang="en">The approval transition, the execution gate, and generating the apply and rollback playbooks</span></td></tr>
+    <tr><td><code>pqcota-provisioning/pkg/provisioning</code></td><td><span lang="ko">승인 전이 · 실행 관문 · 적용과 되돌리기 플레이북 생성(화면 리포가 씁니다)</span>
+    <span lang="en">The approval transition, the execution gate, and generating the apply and rollback playbooks (used by the screen repository)</span></td></tr>
     <tr><td><code>pqcota-common/pkg/org</code></td><td><span lang="ko">조직 격리 축</span>
     <span lang="en">The organization isolation axis</span></td></tr>
   </tbody>
@@ -429,9 +429,9 @@
       <span lang="en">A judgment is the organization's responsibility and <strong>subject to audit</strong>. Working alone, you do not need it</span></td>
     </tr>
     <tr>
-      <td><code>inventory/cmd/*</code> · <code>pkg/inventory/ui</code></td>
-      <td><span lang="ko">대조 실행 · 리포트와 토폴로지 렌더 · <strong>사람이 쓰는 화면</strong>(선언 · 암호 자산 스코프 · 대조 · 판정 · 인벤토리 조회)</span>
-      <span lang="en">Runs the reconciliation, renders reports and the topology, and serves <strong>the screens people use</strong> — declaration, crypto asset scope, reconciliation, judgment, inventory lookup</span></td>
+      <td><code>inventory/cmd/*</code></td>
+      <td><span lang="ko">대조 실행 · 리포트와 토폴로지 렌더. <strong>사람이 쓰는 화면</strong>(선언 · 암호 자산 스코프 · 대조 · 판정 · 인벤토리 조회)은 v0.33.0까지 여기 있었고, 그 뒤로는 화면 리포(pqcaton-ui)에 있습니다</span>
+      <span lang="en">Runs the reconciliation and renders reports and the topology. <strong>The screens people use</strong> (declaration, crypto asset scope, reconciliation, judgment, inventory lookup) were here up to v0.33.0 and are in the screen repository (pqcaton-ui) since</span></td>
       <td><span lang="ko">사람이 돌리고 사람이 채우는 자리</span>
       <span lang="en">The place a person runs and a person fills in</span></td>
     </tr>

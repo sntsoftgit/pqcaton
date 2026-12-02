@@ -71,7 +71,7 @@ at scale.
 ## The base project: pqcota
 
 pqcaton uses the public modules of [pqcota](https://github.com/randyinthedev-hash/pqcota) (Apache-2.0) (`pqcota-common`,
-`pqcota-inventory`, `pqcota-discovery`, `pqcota-provisioning`) as Go packages. pqcota **observes and generates changes**, and pqcaton
+`pqcota-inventory`, `pqcota-discovery`) as Go packages. pqcota **observes and generates changes**, and pqcaton
 **reconciles, reviews and finalizes** on top of it. The two have different owners, and the dependency goes one way: pqcaton uses pqcota,
 never the reverse.
 

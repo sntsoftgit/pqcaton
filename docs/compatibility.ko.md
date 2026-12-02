@@ -43,7 +43,7 @@ pqcaton의 판마다 함께 쓰는 상류 [pqcota](https://github.com/randyinthe
 | v0.1.0 ~ v0.14.0 | v0.5.0 | 상수 없음 | 기록 없음 | 기록 없음 |
 
 v0.19.0 전까지 상류는 리포 하나(`pqcota`)였습니다. v0.19.0부터 상류가 여러 리포로 갈렸고, pqcaton은 `pqcota-common` ·
-`pqcota-inventory` · `pqcota-discovery` 셋을 같은 태그로 고정합니다. `pqcota-provisioning` 모듈 의존은 v0.24.0부터입니다. 데모는
+`pqcota-inventory` · `pqcota-discovery` 셋을 같은 태그로 고정합니다. `pqcota-provisioning` 모듈 의존은 v0.24.0부터 v0.33.0까지였고, 화면을 화면 리포로 옮긴 뒤로는 화면 리포가 집니다. 데모는
 `pqcota`를 포함한 다섯 리포를 같은 태그로 나란히 받습니다. 「상수 없음」은 그 상류 판에 규칙 판 상수가 아직 없었다는 뜻이고(상류는
 v0.7.3부터 상수로 둡니다), 「기록 없음」은 그 판의 노트에 종단 검증의 상류 판이나 함께 쓰는 조건을 따로 적지 않았다는 뜻입니다.
 
