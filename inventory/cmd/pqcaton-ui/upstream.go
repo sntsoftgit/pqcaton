@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/observerun"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/ui"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/upstream"
@@ -133,14 +134,14 @@ func (s *server) readEnvFile() (vals map[string]string, where string, err error)
 		return nil, "", fmt.Errorf("%w: %s is a symbolic link", errDSNFile, where)
 	case !fi.Mode().IsRegular():
 		return nil, "", fmt.Errorf("%w: %s is not a regular file", errDSNFile, where)
-	case !ownedByMe(fi):
+	case !observerun.OwnedByMe(fi):
 		return nil, "", fmt.Errorf("%w: %s is not owned by this user", errDSNFile, where)
 	case fi.Mode().Perm()&0o077 != 0:
 		return nil, "", fmt.Errorf("%w: %s is open to other users (%04o); chmod 600 it", errDSNFile, where, fi.Mode().Perm())
-	case links(fi) > 1:
+	case observerun.Links(fi) > 1:
 		return nil, "", fmt.Errorf("%w: %s has more than one hard link", errDSNFile, where)
 	}
-	if home := s.keyHome(); home != "" && inside(home, p) {
+	if home := s.keyHome(); home != "" && observerun.Inside(home, p) {
 		return nil, "", fmt.Errorf("%w: %s is inside the workspace", errDSNFile, where)
 	}
 	if fi.Size() > 64<<10 {

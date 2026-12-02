@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 SNT Soft Co., Ltd.
 // SPDX-License-Identifier: BUSL-1.1
 
-package main
+package observerun
 
 import (
 	"os"
@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
-
-	"github.com/sntsoftgit/pqcaton/pkg/inventory/ui"
 )
 
 func init() {
@@ -66,19 +64,19 @@ func TestRecordedGroupIsNotTrusted(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "next"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeManifest(dir, runManifest{ID: id, State: ui.RunRunning, Started: time.Now()}); err != nil {
+	if err := writeManifest(dir, runManifest{ID: id, State: StateRunning, Started: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	pgid := unrelated.Process.Pid
 	if err := writeDurable(filepath.Join(dir, supervisorFile), supervisorRecord{PID: pgid, PGID: pgid, Start: "the-old-supervisor"}); err != nil {
 		t.Fatal(err)
 	}
-	s.recoverRuns()
+	s.Recover()
 	time.Sleep(300 * time.Millisecond)
 	if !alive(unrelated) {
 		t.Fatal("a process in a reused group was stopped")
 	}
-	if m := readManifest(dir, ""); m.State != ui.RunStuck || len(m.Stuck) != 1 || m.Stuck[0] != unrelated.Process.Pid ||
+	if m := readManifest(dir, ""); m.State != StateStuck || len(m.Stuck) != 1 || m.Stuck[0] != unrelated.Process.Pid ||
 		!isDir(filepath.Join(dir, "next")) {
 		t.Errorf("an unproven process in the recorded group: %+v", m)
 	}

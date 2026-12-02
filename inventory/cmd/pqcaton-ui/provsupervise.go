@@ -22,6 +22,8 @@ package main
 //     플레이북의 줄이 실릴 수 있어 버린다. 화면이 보이는 것은 기록에서 근거를 댈 수 있는 것뿐이다.
 
 import (
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/observerun"
+
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -57,12 +59,12 @@ func provSupervise(dir, ansible string) int {
 		return 3
 	}
 	end := func(exit int, reason string) int {
-		_ = writeDurable(filepath.Join(dir, provResultFile), provrun.Result{Exit: exit, Reason: reason, Ended: time.Now()})
+		_ = observerun.WriteDurable(filepath.Join(dir, provResultFile), provrun.Result{Exit: exit, Reason: reason, Ended: time.Now()})
 		removeProvSecrets(dir)
 		return exit
 	}
-	start, err := procStart(os.Getpid())
-	if err != nil || recordSupervisor(dir, supervisorRecord{PID: os.Getpid(), PGID: syscall.Getpgrp(), Start: start}) != "" {
+	start, err := observerun.ProcStart(os.Getpid())
+	if err != nil || observerun.RecordSupervisor(dir, observerun.SupervisorRecord{PID: os.Getpid(), PGID: syscall.Getpgrp(), Start: start}) != "" {
 		return end(3, provrun.EndNotReady)
 	}
 	parentGone := make(chan struct{})
@@ -107,8 +109,8 @@ func provSupervise(dir, ansible string) int {
 		return end(3, provrun.EndNotReady)
 	}
 	token := hex.EncodeToString(raw)
-	marker := runMarker(m.ID)
-	mine := runMark{Marker: marker, Suspect: []int{syscall.Getpgrp()}}
+	marker := observerun.Marker(m.ID)
+	mine := observerun.Mark{Marker: marker, Suspect: []int{syscall.Getpgrp()}}
 	goFile := filepath.Join(dir, provGoFile)
 	args := []string{"-i", provInventory, "-e", "@vars.json"}
 	if m.Check {
@@ -116,7 +118,7 @@ func provSupervise(dir, ansible string) int {
 	}
 	cmd := exec.Command(ansible, append(args, provPlaybook)...)
 	cmd.Dir = dir
-	cmd.Env = append(ansibleEnv(dir, marker), "PQCATON_EVENTS="+rec, "PQCATON_RUN_ID="+m.ID, "PQCATON_GO="+goFile, "PQCATON_GO_TOKEN="+token)
+	cmd.Env = append(observerun.AnsibleEnv(dir, marker), "PQCATON_EVENTS="+rec, "PQCATON_RUN_ID="+m.ID, "PQCATON_GO="+goFile, "PQCATON_GO_TOKEN="+token)
 	if err := cmd.Start(); err != nil {
 		return end(3, provrun.EndNotReady)
 	}
@@ -127,7 +129,7 @@ func provSupervise(dir, ansible string) int {
 	stop := func(why string) {
 		if reason == "" {
 			reason = why
-			_, _ = killMarked(mine, stopGrace)
+			_, _ = observerun.KillMarked(mine, observerun.StopGrace)
 		}
 	}
 	stall := time.Duration(m.Stall) * time.Second
@@ -169,7 +171,7 @@ loop:
 						provHook("after-consume", dir)
 					}
 					// 허용한다. 허용 파일을 두지 못하면 callback이 기다리다 스스로 끝난다(권한은 소비된 채다).
-					ready = writeDurable(goFile, map[string]string{"run": m.ID, "token": token}) == nil
+					ready = observerun.WriteDurable(goFile, map[string]string{"run": m.ID, "token": token}) == nil
 				case now.Sub(began) > provReadyWait:
 					stop(provrun.EndNotReady)
 				}
@@ -200,6 +202,6 @@ loop:
 		reason = provrun.EndNotReady // Ansible이 준비 신호 전에 스스로 끝났다(callback을 불러오지 못했다)
 	}
 	// Ansible이 끝나도 표지를 가진 자식이 남을 수 있다. 다 끝낸 뒤에 결과를 적는다.
-	_, _ = reapRun(mine, stopGrace)
+	_, _ = observerun.Reap(mine, observerun.StopGrace)
 	return end(code, reason)
 }

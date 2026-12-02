@@ -33,6 +33,7 @@ import (
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory"
 	"github.com/randyinthedev-hash/pqcota-provisioning/pkg/provisioning"
 
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/observerun"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/provrun"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/store"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/ui"
@@ -210,9 +211,9 @@ func (s *server) provCheck(v ui.ApproveView) (provReady, []ui.ProvBlock) {
 	if core != provAnsibleCore {
 		return rd, []ui.ProvBlock{{Code: ui.ProvAnsibleVersion, Have: core, Want: provAnsibleCore}}
 	}
-	vars, _ := json.Marshal(runVars())
+	vars, _ := json.Marshal(observerun.RunVars())
 	// 설정은 실행 자리의 경로를 담는다. 묶음에는 자리를 뺀 꼴의 해시를 넣는다.
-	cfg := ansibleConfigWith(".", provCallbackDir, provrun.CallbackName)
+	cfg := observerun.AnsibleConfigWith(".", provCallbackDir, provrun.CallbackName)
 	rd = provReady{plays: pb.Plays, playbook: book, inv: inv, cfg: cfg, vars: vars, signed: signedBytes, ansible: ansible,
 		binding: provBinding(signedBytes, book, inv, vars, cfg, provrun.CallbackPlugin, ansible, fi, core, provStall)}
 	return rd, nil
@@ -245,7 +246,7 @@ func (s *server) provCore(ansible string, fi os.FileInfo) string {
 // 있어 그 경로를 걷어 낸 꼴로 견준다(화면이 잴 때의 꼴과 같아진다).
 func provBindingOf(dir, ansible, core string, stall int) (provrun.Binding, error) {
 	var parts [6][]byte
-	for i, name := range []string{provPlanCopy, provPlaybook, provInventory, "vars.json", runConfigName,
+	for i, name := range []string{provPlanCopy, provPlaybook, provInventory, "vars.json", observerun.ConfigName,
 		filepath.Join(provCallbackDir, provrun.CallbackName+".py")} {
 		b, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
@@ -264,7 +265,7 @@ func provBindingOf(dir, ansible, core string, stall int) (provrun.Binding, error
 // renderProvTargets: 04 실행의 인벤토리. 플레이북이 노드 ID로 겨누므로 호스트 이름이 노드 ID다(01은 별칭을 쓴다). 이름은
 // provrun.NodeNameOK를 지난 것뿐이고 값은 모두 !unsafe다. 플레이북이 겨누는 노드만 싣는다.
 func renderProvTargets(hosts []inventory.Host) ([]byte, error) {
-	if err := hostValuesOK(hosts); err != nil {
+	if err := observerun.HostValuesOK(hosts); err != nil {
 		return nil, err
 	}
 	var b bytes.Buffer
@@ -272,12 +273,12 @@ func renderProvTargets(hosts []inventory.Host) ([]byte, error) {
 	b.WriteString("targets:\n  hosts:\n")
 	for _, h := range hosts {
 		if !provrun.NodeNameOK(h.NodeID) {
-			return nil, errHostValue
+			return nil, observerun.ErrHostValue
 		}
 		fmt.Fprintf(&b, "    %q:\n", h.NodeID)
 		put := func(k, v string) {
 			if v != "" {
-				fmt.Fprintf(&b, "      %s: %s\n", k, yamlUnsafe(v))
+				fmt.Fprintf(&b, "      %s: %s\n", k, observerun.YAMLUnsafe(v))
 			}
 		}
 		put("ansible_host", h.IP)
@@ -300,7 +301,7 @@ func (s *server) startProv(rd provReady, check bool, recheckOf, grant string) er
 		p.mu.Unlock()
 		return errProvBusy
 	}
-	id, err := runID()
+	id, err := observerun.NewRunID()
 	if err != nil {
 		p.mu.Unlock()
 		return err
@@ -314,7 +315,7 @@ func (s *server) startProv(rd provReady, check bool, recheckOf, grant string) er
 	fail := func(err error) error {
 		fmt.Fprintln(s.stderr, "provisioning run "+id+":", err)
 		if isDir(j.dir) {
-			_ = writeDurable(filepath.Join(j.dir, provResultFile), provrun.Result{Exit: 3, Reason: provrun.EndNotReady, Ended: time.Now()})
+			_ = observerun.WriteDurable(filepath.Join(j.dir, provResultFile), provrun.Result{Exit: 3, Reason: provrun.EndNotReady, Ended: time.Now()})
 			removeProvSecrets(j.dir)
 		}
 		close(j.done)
@@ -324,17 +325,17 @@ func (s *server) startProv(rd provReady, check bool, recheckOf, grant string) er
 		return fail(err)
 	}
 	// 기록을 먼저 쓴다. 인벤토리를 쓴 뒤 화면이 죽어도 다음 시작이 이 자리를 알아보고 지운다.
-	if err := writeDurable(filepath.Join(j.dir, provManifestFile), j.m); err != nil {
+	if err := observerun.WriteDurable(filepath.Join(j.dir, provManifestFile), j.m); err != nil {
 		return fail(err)
 	}
-	if err := os.MkdirAll(filepath.Join(j.dir, runPluginsNone), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(j.dir, observerun.PluginsNone), 0o700); err != nil {
 		return fail(err)
 	}
 	for _, f := range []struct {
 		name string
 		body []byte
 	}{{provInventory, rd.inv}, {"vars.json", rd.vars}, {provPlaybook, rd.playbook}, {provPlanCopy, rd.signed},
-		{runConfigName, ansibleConfigWith(j.dir, filepath.Join(j.dir, provCallbackDir), provrun.CallbackName)},
+		{observerun.ConfigName, observerun.AnsibleConfigWith(j.dir, filepath.Join(j.dir, provCallbackDir), provrun.CallbackName)},
 		{filepath.Join(provCallbackDir, provrun.CallbackName+".py"), provrun.CallbackPlugin}} {
 		if err := os.WriteFile(filepath.Join(j.dir, f.name), f.body, 0o600); err != nil {
 			return fail(err)
@@ -346,8 +347,8 @@ func (s *server) startProv(rd provReady, check bool, recheckOf, grant string) er
 	}
 	cmd := exec.Command(exe, provSuperviseFlag, j.dir, rd.ansible)
 	cmd.Dir = j.dir
-	cmd.Env = append(childEnv(), runMarker(id))
-	ownGroup(cmd)
+	cmd.Env = append(childEnv(), observerun.Marker(id))
+	observerun.OwnGroup(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return fail(err)
@@ -370,21 +371,21 @@ func (s *server) startProv(rd provReady, check bool, recheckOf, grant string) er
 // finishProv: 끝난 실행을 마무리한다. 남은 프로세스를 끝내고, 감독이 결과를 남기지 못했으면 그렇게 적고, 비밀을 지우고,
 // 미리 보기가 통과했으면 적용 권한을 남긴다. 시작 때의 복구도 이것을 쓴다(pgid 0).
 func (s *server) finishProv(dir string, m provManifest, pgid int) {
-	mark := runMark{Marker: runMarker(m.ID)}
+	mark := observerun.Mark{Marker: observerun.Marker(m.ID)}
 	if pgid > 0 {
 		mark.Suspect = []int{pgid}
 	}
-	if why := reaped(reapMarked(mark, stopGrace)); why != "" {
+	if why := observerun.Reaped(observerun.Reap(mark, observerun.StopGrace)); why != "" {
 		fmt.Fprintln(s.stderr, "provisioning run "+m.ID+":", why)
 	}
 	if !isFile(filepath.Join(dir, provResultFile)) {
-		_ = writeDurable(filepath.Join(dir, provResultFile), provrun.Result{Exit: -1, Reason: provrun.EndLost, Ended: time.Now()})
+		_ = observerun.WriteDurable(filepath.Join(dir, provResultFile), provrun.Result{Exit: -1, Reason: provrun.EndLost, Ended: time.Now()})
 	}
 	removeProvSecrets(dir)
 	v, res := provVerdict(dir, m)
 	if v.Outcome == provrun.PreviewReady && res != nil && m.RecheckOf == "" {
 		if err := provrun.WriteGrant(dir, provrun.NewGrant(m.ID, m.Binding.Digest(), res.Ended)); err != nil {
-			fmt.Fprintln(s.stderr, "provisioning run "+m.ID+": the apply grant could not be written:", writeFailure(err))
+			fmt.Fprintln(s.stderr, "provisioning run "+m.ID+": the apply grant could not be written:", observerun.WriteFailure(err))
 		}
 	}
 }
@@ -459,7 +460,7 @@ func (s *server) stopProv() <-chan struct{} {
 	if j == nil || j.closed() || j.cmd == nil || j.cmd.Process == nil {
 		return nil
 	}
-	terminate(j.cmd)
+	observerun.Terminate(j.cmd)
 	return j.done
 }
 
@@ -467,7 +468,7 @@ func (s *server) shutdownProv() {
 	if done := s.stopProv(); done != nil {
 		select {
 		case <-done:
-		case <-time.After(3*stopGrace + 5*time.Second):
+		case <-time.After(3*observerun.StopGrace + 5*time.Second):
 		}
 	}
 }

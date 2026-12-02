@@ -57,7 +57,7 @@ func startRefused(t *testing.T, s *server) {
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), ui.RefusedRunNotReady) {
 		t.Fatalf("start = %d, want 409 %s", w.Code, ui.RefusedRunNotReady)
 	}
-	if s.run.status() != nil {
+	if s.runStatus() != nil {
 		t.Fatal("something ran")
 	}
 }

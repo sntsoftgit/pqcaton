@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/observerun"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/ui"
 )
 
@@ -351,7 +352,7 @@ func TestJudgmentChoicesSurviveASave(t *testing.T) {
 // 같은 실행의 상태 · 시작 시각(시간대 포함) · 지금 단계가 그대로 보인다. 실행이 없으면 카드는 노드 수를 적는다.
 func TestObservationProgressFollowsThePlaybooks(t *testing.T) {
 	task := regexp.MustCompile(`(?m)^\s+- name: (.+)\n(\s+)(\S+)`)
-	for play, book := range map[string][]byte{"pqcaton observation check": checkPlaybook, "pqcaton observation": observePlaybook, "pqcaton observation cleanup": cleanupPlaybook} {
+	for play, book := range observerun.Playbooks() {
 		if !strings.Contains(string(book), "- name: "+play+"\n") {
 			t.Fatalf("the playbook is not named %q", play)
 		}
@@ -378,11 +379,11 @@ func TestObservationProgressFollowsThePlaybooks(t *testing.T) {
 		t.Fatalf("with no run the 01 card says %q", got)
 	}
 	started := time.Date(2026, 11, 23, 7, 8, 4, 0, time.UTC)
-	s.run.job = &runJob{done: make(chan struct{}),
-		m: runManifest{ID: "20261123T070804-aaaaaaaaaaaa", State: ui.RunRunning, Started: started, Window: 60,
-			Nodes: []runSlot{{Alias: "n1", Node: "web"}, {Alias: "n2", Node: "db"}}},
-		log: []string{"PLAY [pqcaton observation] ****", "", "TASK [Make the staging directory] ****", "changed: [n1]", "",
-			"TASK [Observe TLS and SSH handshakes] ****"}}
+	run := &ui.RunStatus{ID: "20261123T070804-aaaaaaaaaaaa", State: ui.RunRunning, Started: started, Window: 60,
+		Nodes: []ui.RunNode{{Alias: "n1", Node: "web"}, {Alias: "n2", Node: "db"}},
+		Log: strings.Join([]string{"PLAY [pqcaton observation] ****", "", "TASK [Make the staging directory] ****", "changed: [n1]", "",
+			"TASK [Observe TLS and SSH handshakes] ****"}, "\n")}
+	s.fakeRun = func() *ui.RunStatus { c := *run; return &c }
 	for _, c := range []struct{ lang, card, running, phase string }{
 		{"ko", "관측 중", "관측 중입니다(2026-11-23 07:08:04 UTC 시작)", "지금 단계 5/6"},
 		{"en", "observing now", "Observing (started at 2026-11-23 07:08:04 UTC)", "Step 5 of 6 now"},
@@ -431,8 +432,7 @@ func TestObservationProgressFollowsThePlaybooks(t *testing.T) {
 		t.Errorf("a log part asked for under another state: status %d, want 204", w.Code)
 	}
 	// 잘 끝난 실행은 요약 조각의 응답이 02 대조의 「마지막 관측 실행」으로 옮겨 가게 한다(방금 받은 결과를 대조한 화면이다).
-	s.run.job.m.State, s.run.job.m.Ended = ui.RunDone, started.Add(time.Minute)
-	close(s.run.job.done)
+	run.State, run.Ended = ui.RunDone, started.Add(time.Minute)
 	if w := part(ui.RunPartLive, "running"); w.Header().Get("HX-Redirect") != ui.ScreenSurvey+"?lang=ko#"+ui.LastRunAnchor || w.Header().Get("HX-Refresh") != "" || w.Header().Get("HX-Retarget") != "" {
 		t.Errorf("a summary part asked for after the run ended well does not move to 02: %v", w.Header())
 	}

@@ -4,6 +4,8 @@
 package main
 
 import (
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/observerun"
+
 	"bytes"
 	"encoding/binary"
 	"errors"
@@ -33,7 +35,7 @@ func readProc(pid int) (procFacts, error) {
 	}
 	t := kp.Proc.P_starttime
 	f.Start = fmt.Sprintf("%d.%06d", t.Sec, t.Usec)
-	f.Ended = kp.Proc.P_stat == sZomb
+	f.Ended = kp.Proc.P_stat == observerun.SZomb
 	f.PPID, f.PGID, f.UID = int(kp.Eproc.Ppid), int(kp.Eproc.Pgid), int(kp.Eproc.Ucred.Uid)
 	f.Started = time.Unix(int64(t.Sec), int64(t.Usec)*1000)
 	if buf, err := unix.SysctlRaw("kern.procargs2", pid); err == nil {

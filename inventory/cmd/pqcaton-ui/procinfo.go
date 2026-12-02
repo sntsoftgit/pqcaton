@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/observerun"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/ui"
 )
 
@@ -97,7 +98,7 @@ func stuckInfo(records []ui.ProcRecord, pids []int) []ui.ProcInfo {
 	return out
 }
 
-func procRecords(ps []stuckProc) []ui.ProcRecord {
+func procRecords(ps []observerun.StuckProc) []ui.ProcRecord {
 	var out []ui.ProcRecord
 	for _, p := range ps {
 		out = append(out, ui.ProcRecord{PID: p.PID, Start: p.Start})

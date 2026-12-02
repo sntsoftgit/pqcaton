@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 SNT Soft Co., Ltd.
 // SPDX-License-Identifier: BUSL-1.1
 
-package main
+package observerun
 
 // 01 관측 전 노드 점검: 노드 계정의 sudo 정책(`LC_ALL=C sudo -n -l`)을 읽어, 서명 키를 보내도 되는지 판정한다.
 //

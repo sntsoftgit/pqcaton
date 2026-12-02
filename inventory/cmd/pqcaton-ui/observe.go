@@ -22,6 +22,7 @@ import (
 
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory"
 
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/observerun"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/scope"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/store"
@@ -175,11 +176,11 @@ func (s *server) observeScope(l ui.Lang, st ui.StepState) *ui.ObserveScope {
 
 // runView: 관측 실행 구역. 저장하지 않는 서버는 점검을 하지 않는다(시작할 수 없다).
 func (s *server) runView() ui.ObserveRun {
-	v := ui.ObserveRun{Writable: s.st != nil && !s.recovering && len(s.diag) == 0, Window: defaultWindow, Status: s.run.status()}
+	v := ui.ObserveRun{Writable: s.st != nil && !s.recovering && len(s.diag) == 0, Window: observerun.DefaultWindow, Status: s.runStatus()}
 	if v.Writable {
 		v.Checks = s.preflight()
 	}
-	if m := s.currentRun(); m != nil {
+	if m := s.obs().ResultsSource(); m != nil {
 		v.Current = &ui.RunCurrent{ID: m.ID, Ended: m.Ended.Local(), Nodes: len(m.Nodes), Files: m.Received}
 	}
 	if v.Status != nil && v.Status.Window > 0 {
@@ -194,7 +195,7 @@ func (s *server) runStatusFragment(w http.ResponseWriter, r *http.Request) {
 		notFound(w, r)
 		return
 	}
-	st := s.run.status()
+	st := s.runStatus()
 	// 도는 동안에는 요약과 로그 조각만 따로 다시 받는다(중지 버튼이 갈리지 않게). 요청이 실어 온 상태와 지금 상태가 같을
 	// 때만 그 조각을 준다. 달라졌으면 요약 조각의 응답이 상자 전체를 갈아 끼우거나(마무리 중이 됐다) 화면을 새로 받게
 	// 하고(끝났다), 로그 조각은 아무것도 바꾸지 않는다(204).
@@ -239,10 +240,10 @@ func (s *server) runStart(w http.ResponseWriter, r *http.Request) {
 	if !s.writable(w, r, back) {
 		return
 	}
-	window := defaultWindow
+	window := observerun.DefaultWindow
 	if v := strings.TrimSpace(r.PostForm.Get("window")); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n < minWindow || n > maxWindow {
+		if err != nil || n < observerun.MinWindow || n > observerun.MaxWindow {
 			errorPage(w, r, http.StatusBadRequest, ui.ErrBadRequest, nil)
 			return
 		}
@@ -261,12 +262,12 @@ func (s *server) runStart(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, r, http.StatusConflict, ui.RefusedRunNotReady, back, nil)
 		return
 	}
-	if err := s.startRun(window); err != nil {
-		if errors.Is(err, errRunBusy) {
+	if err := s.obs().Start(window); err != nil {
+		if errors.Is(err, observerun.ErrBusy) {
 			s.refuse(w, r, http.StatusConflict, ui.RefusedRunBusy, back, nil)
 			return
 		}
-		if errors.Is(err, errRunStuck) {
+		if errors.Is(err, observerun.ErrStuck) {
 			s.refuse(w, r, http.StatusConflict, ui.RefusedRunNotReady, back, nil)
 			return
 		}
@@ -282,7 +283,7 @@ func (s *server) runStop(w http.ResponseWriter, r *http.Request) {
 		notFound(w, r)
 		return
 	}
-	s.stopRun()
+	s.obs().Stop()
 	http.Redirect(w, r, ui.ScreenObserve+"?"+ui.LangParam+"="+string(ui.PickLang(r))+"#observe-run", http.StatusSeeOther)
 }
 

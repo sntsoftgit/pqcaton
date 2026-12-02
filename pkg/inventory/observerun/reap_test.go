@@ -3,13 +3,11 @@
 
 //go:build unix
 
-package main
+package observerun
 
 import (
 	"errors"
 	"io/fs"
-	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,8 +16,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/sntsoftgit/pqcaton/pkg/inventory/ui"
 )
 
 // search — 회수가 본 검색 하나(언제, 몇 개를 찾았나).
@@ -153,47 +149,43 @@ func TestNoNewObservationWhileFinishing(t *testing.T) {
 		return old(rm, grace)
 	}
 	t.Cleanup(func() { reapMarked = old })
-	if w := postForm(t, s, ui.RunPath, url.Values{}); w.Code != http.StatusSeeOther {
-		t.Fatalf("start = %d", w.Code)
+	if err := s.Start(DefaultWindow); err != nil {
+		t.Fatalf("start = %v", err)
 	}
 	select {
 	case <-held:
 	case <-time.After(15 * time.Second):
 		t.Fatal("the run did not reach the reap")
 	}
-	m := readManifest(runDir(t, s), "")
-	if m.State != ui.RunRunning {
+	m := readManifest(runDir(t, s.Runner), "")
+	if m.State != StateRunning {
 		t.Fatalf("the record says %s before the reap finished; want running until the last write", m.State)
 	}
-	if st := s.run.status(); st == nil || st.State != ui.RunFinishing {
+	if st := s.Status(); st == nil || st.State != StateFinishing {
 		t.Fatalf("status while finishing = %+v, want finishing", st)
 	}
-	page := get(t, s, ui.ScreenObserve+"?lang=en").Body.String()
-	if strings.Contains(page, `action="`+ui.RunPath+`"`) {
-		t.Error("the start form is offered while the run is finishing")
+	if !s.Running() {
+		t.Error("the run does not count as running while it is finishing")
 	}
-	if !strings.Contains(page, "finishing") || !strings.Contains(page, `hx-trigger="every 2s"`) {
-		t.Error("the screen does not say it is finishing, or stops refreshing")
-	}
-	if w := postForm(t, s, ui.RunPath, url.Values{}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), ui.RefusedRunBusy) {
-		t.Errorf("a new observation while finishing = %d, want 409 %s", w.Code, ui.RefusedRunBusy)
+	if err := s.Start(DefaultWindow); !errors.Is(err, ErrBusy) {
+		t.Errorf("a new observation while finishing = %v, want ErrBusy", err)
 	}
 	close(release)
-	st := waitRun(t, s)
-	if st.State != ui.RunFailed {
+	st := waitRun(t, s.Runner)
+	if st.State != StateFailed {
 		t.Fatalf("final state %s, want failed", st.State)
 	}
-	if m := readManifest(runDir(t, s), ""); m.State != ui.RunFailed {
+	if m := readManifest(runDir(t, s.Runner), ""); m.State != StateFailed {
 		t.Errorf("the record after finishing says %s", m.State)
 	}
-	if page := get(t, s, ui.ScreenObserve+"?lang=en").Body.String(); !strings.Contains(page, `action="`+ui.RunPath+`"`) {
-		t.Error("the start form did not come back after the run finished")
+	if s.Running() {
+		t.Error("the run still counts as running after it finished")
 	}
 	reapMarked = old
-	if w := postForm(t, s, ui.RunPath, url.Values{}); w.Code != http.StatusSeeOther {
-		t.Errorf("a new observation after finishing = %d, want accepted", w.Code)
+	if err := s.Start(DefaultWindow); err != nil {
+		t.Errorf("a new observation after finishing = %v, want accepted", err)
 	}
-	waitRun(t, s)
+	waitRun(t, s.Runner)
 }
 
 // IC-U204 — **마지막 기록을 쓰지 못하면 끝난 것으로 치지 않는다.** 마지막 기록 쓰기에 실패를 넣는다(오류 원문에 경로와 비밀값이
@@ -209,69 +201,65 @@ func TestUnwrittenFinalRecordBlocksTheNextObservation(t *testing.T) {
 		return &fs.PathError{Op: "open", Path: "/work/s3cret-pw/manifest.json.tmp", Err: syscall.ENOSPC}
 	}
 	writeFinalManifest = diskFull
-	if w := postForm(t, s, ui.RunPath, url.Values{}); w.Code != http.StatusSeeOther {
-		t.Fatalf("start = %d", w.Code)
+	if err := s.Start(DefaultWindow); err != nil {
+		t.Fatalf("start = %v", err)
 	}
-	st := waitRun(t, s)
-	if st.State != ui.RunStuck || !strings.Contains(st.StuckWhy, "could not be written (no space left on the disk)") {
+	st := waitRun(t, s.Runner)
+	if st.State != StateStuck || !strings.Contains(st.StuckWhy, "could not be written (no space left on the disk)") {
 		t.Fatalf("status after an unwritten final record = %s %q, want stuck with the safe reason", st.State, st.StuckWhy)
 	}
 	blocked := func(when string) {
 		t.Helper()
-		page := get(t, s, ui.ScreenObserve+"?lang=en").Body.String()
 		for _, leak := range []string{"s3cret-pw", "/work/", "manifest.json.tmp"} {
-			if strings.Contains(page, leak) || strings.Contains(s.run.status().Log, leak) || strings.Contains(s.run.status().StuckWhy, leak) {
-				t.Errorf("%s: the raw error text %q reached the screen, status or log", when, leak)
+			if strings.Contains(s.Status().Log, leak) || strings.Contains(s.Status().StuckWhy, leak) {
+				t.Errorf("%s: the raw error text %q reached the status or log", when, leak)
 			}
 		}
-		if strings.Contains(page, `action="`+ui.RunPath+`"`) {
-			t.Errorf("%s: the start form is offered although a record was not written", when)
+		if !strings.Contains(s.Status().StuckWhy, "no space left on the disk") {
+			t.Errorf("%s: the status does not give the reason", when)
 		}
-		if !strings.Contains(page, "no space left on the disk") {
-			t.Errorf("%s: the screen does not give the reason", when)
+		if stuck, _ := s.Stuck(); len(stuck) == 0 {
+			t.Errorf("%s: the run is not listed as blocking a new observation", when)
 		}
-		if w := postForm(t, s, ui.RunPath, url.Values{}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), ui.RefusedRunNotReady) {
-			t.Errorf("%s: a new observation = %d, want 409 %s", when, w.Code, ui.RefusedRunNotReady)
-		}
-		if err := s.startRun(defaultWindow); !errors.Is(err, errRunStuck) {
-			t.Errorf("%s: startRun directly = %v, want errRunStuck", when, err)
+		if err := s.Start(DefaultWindow); !errors.Is(err, ErrStuck) {
+			t.Errorf("%s: Start = %v, want ErrStuck", when, err)
 		}
 	}
 	blocked("after the run")
-	dir := runDir(t, s)
-	if m := readManifest(dir, ""); m.State != ui.RunRunning {
+	dir := runDir(t, s.Runner)
+	if m := readManifest(dir, ""); m.State != StateRunning {
 		t.Errorf("the record on disk says %s; want it left as running for the restart to recover", m.State)
 	}
 	restart := func() {
-		s.run.mu.Lock()
-		s.run.job, s.run.unrecorded = nil, nil // 새 프로세스: 메모리의 상태는 없다
-		s.run.mu.Unlock()
-		s.recoverRuns()
+		s.mu.Lock()
+		s.job, s.unrecorded = nil, nil // 새 프로세스: 메모리의 상태는 없다
+		s.mu.Unlock()
+		s.Recover()
 	}
 
 	// 다시 시작했는데 디스크가 아직 가득 차 있으면 복구도 기록을 쓰지 못한다.
 	restart()
-	if st := s.run.status(); st == nil || st.State != ui.RunStuck || !strings.Contains(st.StuckWhy, "recovered run record could not be written") {
+	if st := s.Status(); st == nil || st.State != StateStuck || !strings.Contains(st.StuckWhy, "recovered run record could not be written") {
 		t.Fatalf("after a restart that cannot write = %+v", st)
 	}
 	blocked("after a restart that cannot write")
-	if m := readManifest(dir, ""); m.State != ui.RunRunning {
+	if m := readManifest(dir, ""); m.State != StateRunning {
 		t.Errorf("a failed recovery changed the record on disk to %s", m.State)
 	}
 
 	// 디스크가 쓸 수 있게 된 뒤 다시 시작하면 복구가 마무리한다.
 	writeFinalManifest = old
 	restart()
-	if m := readManifest(dir, ""); m.State == ui.RunRunning || m.State == ui.RunStuck {
+	if m := readManifest(dir, ""); m.State == StateRunning || m.State == StateStuck {
 		t.Fatalf("the restart did not finish the run: %s", m.State)
 	}
-	if page := get(t, s, ui.ScreenObserve+"?lang=en").Body.String(); !strings.Contains(page, `action="`+ui.RunPath+`"`) {
-		t.Error("the start form did not come back after the recovery")
+	if stuck, _ := s.Stuck(); len(stuck) > 0 {
+		t.Errorf("still blocked after the recovery: %v", stuck)
 	}
-	if w := postForm(t, s, ui.RunPath, url.Values{}); w.Code != http.StatusSeeOther {
-		t.Errorf("a new observation after the recovery = %d, want accepted", w.Code)
+	if err := s.Start(DefaultWindow); err != nil {
+		t.Errorf("a new observation after the recovery = %v, want accepted", err)
 	}
-	waitRun(t, s)
+	waitRun(t, s.Runner)
 }
 
 // failSupervisorRecordEnv: 이 환경 변수가 있으면 감독으로 다시 뜬 시험 바이너리가 자기 기록 쓰기에 실패한다(TestMain).
@@ -316,18 +304,17 @@ func TestRecordWriteFailuresShowOnlyTheClass(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := runReady(t, "ok")
 			tc.inject(t)
-			if w := postForm(t, s, ui.RunPath, url.Values{}); w.Code != http.StatusSeeOther {
-				t.Fatalf("start = %d", w.Code)
+			if err := s.Start(DefaultWindow); err != nil {
+				t.Fatalf("start = %v", err)
 			}
-			st := waitRun(t, s)
-			if st.State != ui.RunFailed {
+			st := waitRun(t, s.Runner)
+			if st.State != StateFailed {
 				t.Fatalf("state %s, want failed", st.State)
 			}
-			dir := runDir(t, s)
+			dir := runDir(t, s.Runner)
 			logFile, _ := os.ReadFile(filepath.Join(dir, runLog))
-			page := get(t, s, ui.ScreenObserve+"?lang=en").Body.String()
 			for _, leak := range []string{"s3cret-pw", "/work/", ".json.tmp"} {
-				for where, text := range map[string]string{"screen": page, "status log": st.Log, "status reason": st.StuckWhy, "run log": string(logFile)} {
+				for where, text := range map[string]string{"status log": st.Log, "status reason": st.StuckWhy, "run log": string(logFile)} {
 					if strings.Contains(text, leak) {
 						t.Errorf("the raw error text %q reached the %s", leak, where)
 					}
@@ -336,22 +323,22 @@ func TestRecordWriteFailuresShowOnlyTheClass(t *testing.T) {
 			if !strings.Contains(st.Log, tc.want) || !strings.Contains(string(logFile), tc.want) {
 				t.Errorf("the status log or the run log does not carry the safe class %q", tc.want)
 			}
-			if m := readManifest(dir, ""); m.State != ui.RunFailed {
+			if m := readManifest(dir, ""); m.State != StateFailed {
 				t.Errorf("the record on disk says %s, want failed", m.State)
 			}
 			if !isFile(filepath.Join(s.results, oldResult)) {
 				t.Error("the current results changed although the run failed")
 			}
 			// 남은 것이 없으므로 다음 관측은 받는다. 실패를 걷어 낸 뒤의 관측은 끝까지 간다.
-			if !strings.Contains(page, `action="`+ui.RunPath+`"`) {
-				t.Error("the start form is not offered after a failed run")
+			if stuck, _ := s.Stuck(); len(stuck) > 0 {
+				t.Errorf("a failed run blocks the next observation: %v", stuck)
 			}
 			writeStartManifest, writeSwapManifest = writeManifest, writeManifest
 			os.Unsetenv(failSupervisorRecordEnv)
-			if w := postForm(t, s, ui.RunPath, url.Values{}); w.Code != http.StatusSeeOther {
-				t.Fatalf("a new observation = %d, want accepted", w.Code)
+			if err := s.Start(DefaultWindow); err != nil {
+				t.Fatalf("a new observation = %v, want accepted", err)
 			}
-			if st := waitRun(t, s); st.State != ui.RunDone {
+			if st := waitRun(t, s.Runner); st.State != StateDone {
 				t.Errorf("the next observation ended %s, want done", st.State)
 			}
 		})

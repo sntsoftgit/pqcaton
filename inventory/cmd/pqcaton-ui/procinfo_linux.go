@@ -4,6 +4,8 @@
 package main
 
 import (
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/observerun"
+
 	"bytes"
 	"errors"
 	"io/fs"
@@ -20,7 +22,7 @@ const clockTicks = 100
 // readProc: /proc 에서 읽는다. **environ 은 열지 않는다.** 인자는 cmdline 만 읽는다.
 func readProc(pid int) (procFacts, error) {
 	var f procFacts
-	state, ppid, pgid, start, err := procStat(pid)
+	state, ppid, pgid, start, err := observerun.ProcStat(pid)
 	if err != nil {
 		return f, err
 	}
@@ -70,6 +72,6 @@ func bootTime() time.Time {
 	return time.Time{}
 }
 
-func procGone(err error) bool { return gone(err) }
+func procGone(err error) bool { return observerun.Gone(err) }
 
 func procDenied(err error) bool { return errors.Is(err, fs.ErrPermission) }

@@ -4,6 +4,8 @@
 package main
 
 import (
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/observerun"
+
 	"encoding/json"
 	"fmt"
 	"os"
@@ -27,13 +29,10 @@ import (
 func TestMain(m *testing.M) {
 	// 가짜 ansible-playbook은 FAKE_* 변수로 움직인다. 제품의 허용 목록에는 없으므로 시험 바이너리에서만 더한다. 임시 키 자리는
 	// 감독(다른 프로세스)까지 닿도록 환경 변수로 바꾼다.
-	envKeepPrefixes = append(envKeepPrefixes, "FAKE_")
-	if base := os.Getenv("PQCATON_TEST_KEY_BASE"); base != "" {
-		runKeyBase = func() string { return base }
-	}
-	if len(os.Args) == 4 && os.Args[1] == superviseFlag {
+	observerun.EnvKeepPrefixes = append(observerun.EnvKeepPrefixes, "FAKE_")
+	if len(os.Args) == 4 && os.Args[1] == observerun.SuperviseFlag {
 		beforeSupervise()
-		os.Exit(supervise(os.Args[2], os.Args[3]))
+		os.Exit(observerun.Supervise(os.Args[2], os.Args[3]))
 	}
 	if len(os.Args) == 4 && os.Args[1] == provSuperviseFlag {
 		// FAKE_PROV_HOOK="<자리>:<할 일>": 감독이 권한을 소비하기 직전 · 직후에 죽거나(die), 권한을 만료시키거나(expire), 실행 자리의

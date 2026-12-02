@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/observerun"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/ui"
 )
 
@@ -82,32 +83,8 @@ func resolveKey(explicit string, noDefault bool, name string, userConfigDir func
 
 // fileProblem: 키 파일 자체의 점검(링크 · 종류 · 작업 폴더 밖 · 소유자 · 하드 링크). 없으면 KeyMissing 이다.
 func (s *server) fileProblem(p string) (fs.FileInfo, ui.KeyState) {
-	return fileProblemIn(s.keyHome(), p)
-}
-
-// fileProblemIn: fileProblem과 같되 작업 폴더(home)를 받는다. 감독은 화면 서버 없이 수집기 서명 키를 다시 점검한다.
-func fileProblemIn(home, p string) (fs.FileInfo, ui.KeyState) {
-	fi, err := os.Lstat(p)
-	switch {
-	case err != nil && os.IsNotExist(err):
-		return nil, ui.KeyMissing
-	case err != nil:
-		return nil, ui.KeyUnreadable
-	case fi.Mode()&fs.ModeSymlink != 0:
-		return nil, ui.KeyLink
-	case !fi.Mode().IsRegular():
-		return nil, ui.KeyUnreadable
-	}
-	if home != "" && inside(home, p) {
-		return nil, ui.KeyInside
-	}
-	if !ownedByMe(fi) {
-		return nil, ui.KeyOwner
-	}
-	if links(fi) > 1 {
-		return nil, ui.KeyLinks
-	}
-	return fi, ui.KeyOK
+	fi, st := observerun.CheckKeyFile(s.keyHome(), p)
+	return fi, ui.KeyState(st)
 }
 
 // readVerify: 확인용 공개 키를 점검한다. 다른 사용자가 고칠 수 있으면 거부하고(읽기는 허용), 개인 키 줄이 들어 있으면 받지 않는다.
@@ -148,7 +125,7 @@ func (s *server) readVerify() ui.KeyCheck {
 		k.State = ui.KeyCollector
 		return k
 	}
-	pub := publicKeyIn(b)
+	pub := observerun.PublicKeyIn(b)
 	raw, err := base64.StdEncoding.DecodeString(pub)
 	if err != nil || len(raw) != ed25519.PublicKeySize {
 		k.State = ui.KeyBad
@@ -161,22 +138,7 @@ func (s *server) readVerify() ui.KeyCheck {
 // collectorKeyIn: 수집기 서명용 키 파일인가. `pqcota-keygen -collector <ID>`는 검증 줄을 `<ID>:<공개 키>`로 낸다(pqcota v0.15.0).
 // 공개 키(base64)에는 콜론이 없으므로, 검증 줄이나 공개 키 자리(주석을 뺀 첫 줄)에 콜론이 있으면 수집기 ID가 붙은 것이다.
 func collectorKeyIn(b []byte) bool {
-	return strings.Contains(publicKeyIn(b), ":")
-}
-
-// publicKeyIn: PQCOTA_VERIFY_KEY 줄이면 그 값, 아니면 주석과 빈 줄을 뺀 첫 줄.
-func publicKeyIn(b []byte) string {
-	var first string
-	for _, line := range strings.Split(string(b), "\n") {
-		line = strings.TrimSpace(line)
-		if v, ok := strings.CutPrefix(line, "PQCOTA_VERIFY_KEY="); ok {
-			return strings.TrimSpace(v)
-		}
-		if first == "" && line != "" && !strings.HasPrefix(line, "#") {
-			first = line
-		}
-	}
-	return first
+	return strings.Contains(observerun.PublicKeyIn(b), ":")
 }
 
 // checkKeysAtStart: 명시한 키가 잘못됐으면 오류를 돌려준다(시작하지 않는다). 기본 위치의 키는 한 줄씩 알리기만 한다.

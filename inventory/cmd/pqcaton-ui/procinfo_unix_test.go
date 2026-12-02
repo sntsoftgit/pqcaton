@@ -189,7 +189,7 @@ func TestStuckProcessesOnTheObserveScreen(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	m := runManifest{ID: id, State: ui.RunStuck, Started: time.Now(), Stuck: []int{rec.PID, 999999},
+	m := runManifest{ID: id, State: "stuck", Started: time.Now(), Stuck: []int{rec.PID, 999999},
 		StuckProcs: []stuckProc{{PID: rec.PID, Start: rec.Start}, {PID: 999999, Start: "5"}}, StuckWhy: "processes did not end"}
 	if err := writeManifest(dir, m); err != nil {
 		t.Fatal(err)
@@ -224,7 +224,7 @@ func TestOldStuckRecordIsUnconfirmed(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeManifest(dir, runManifest{ID: id, State: ui.RunStuck, Started: time.Now(), Stuck: []int{rec.PID}, StuckWhy: "old"}); err != nil {
+	if err := writeManifest(dir, runManifest{ID: id, State: "stuck", Started: time.Now(), Stuck: []int{rec.PID}, StuckWhy: "old"}); err != nil {
 		t.Fatal(err)
 	}
 	page := get(t, s, ui.ScreenObserve+"?lang=ko").Body.String()

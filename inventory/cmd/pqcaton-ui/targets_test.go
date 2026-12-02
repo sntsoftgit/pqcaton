@@ -150,7 +150,7 @@ func TestObservationTargetsAreTheDeclaredNodes(t *testing.T) {
 			t.Error("hosts.csv changed")
 		}
 		// 처리기를 거치지 않고 실행을 띄워도, 인벤토리를 쓰기 직전의 검사가 막는다(아무것도 실행하지 않은 「실패」).
-		if err := s.startRun(5); err != nil {
+		if err := s.obs().Start(5); err != nil {
 			t.Fatal(err)
 		}
 		if st := waitRun(t, s); st.State != ui.RunFailed || !strings.Contains(st.Log, "not in the declaration") || strings.Contains(st.Log, "PLAY RECAP") {

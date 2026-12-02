@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 SNT Soft Co., Ltd.
 // SPDX-License-Identifier: BUSL-1.1
 
-package main
+package observerun
 
 // 01 관측의 임시 서명 키와 노드 점검, 결과 서명 검증.
 //
@@ -32,8 +32,6 @@ import (
 
 	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/sign"
-
-	"github.com/sntsoftgit/pqcaton/pkg/inventory/ui"
 )
 
 const (
@@ -91,7 +89,7 @@ func makeRunKeys(dir string, m runManifest) (string, error) {
 	for _, id := range ids {
 		src := m.CollectorKeys[id]
 		k := readCollectorKey(m.KeyHome, filepath.Dir(src), id)
-		if k.State != ui.KeyOK || k.Path != src {
+		if k.State != KeyOK || k.Path != src {
 			return "", fmt.Errorf("the signing key for %s cannot be used (%s)", id, k.State)
 		}
 		f, err := os.OpenFile(rec.Keys[id], os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)

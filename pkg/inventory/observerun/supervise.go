@@ -3,7 +3,7 @@
 
 //go:build unix
 
-package main
+package observerun
 
 // 관측 감독 프로세스.
 //
@@ -32,8 +32,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/sntsoftgit/pqcaton/pkg/inventory/ui"
 )
 
 const (
@@ -199,16 +197,16 @@ func pidsOf(ps []markedProc) []int {
 	return out
 }
 
-// stuckProc: 「회수 필요」로 남긴 프로세스 하나. 남길 때 찾은 그대로의 PID와 시작 시각이다.
-type stuckProc struct {
+// StuckProc: 「회수 필요」로 남긴 프로세스 하나. 남길 때 찾은 그대로의 PID와 시작 시각이다.
+type StuckProc struct {
 	PID   int    `json:"pid"`
 	Start string `json:"start"`
 }
 
-func stuckProcs(ps []markedProc) []stuckProc {
-	var out []stuckProc
+func stuckProcs(ps []markedProc) []StuckProc {
+	var out []StuckProc
 	for _, p := range ps {
-		out = append(out, stuckProc{PID: p.PID, Start: p.Start})
+		out = append(out, StuckProc{PID: p.PID, Start: p.Start})
 	}
 	return out
 }
@@ -473,7 +471,7 @@ func supervise(dir, ansible string) int {
 func finishOrphaned(dir string, m runManifest) {
 	logf := appendRunLog(dir)
 	logf("pqcaton: the screen went away; the supervisor stopped the observation and cleans up")
-	cleaned, why := runCleanup(dir, m.ID, logf)
+	cleaned, why := runCleanup(dir, m.ID, ansibleCommand, logf)
 	if why != "" {
 		markStuck(dir, m, nil, why)
 		return
@@ -487,7 +485,7 @@ func finishOrphaned(dir string, m runManifest) {
 	if isDir(filepath.Join(dir, "next")) {
 		_ = os.Rename(filepath.Join(dir, "next"), filepath.Join(dir, "partial"))
 	}
-	m.State, m.Ended = ui.RunInterrupted, time.Now()
+	m.State, m.Ended = StateInterrupted, time.Now()
 	writeUnattended(dir, m)
 }
 
@@ -515,7 +513,7 @@ func writeUnattended(dir string, m runManifest) {
 
 // markStuck: 「회수 필요」로 적는다. 인벤토리 · 받던 것 · 노드 정리는 그대로 둔다(남은 프로세스가 아직 쓸 수 있다).
 func markStuck(dir string, m runManifest, stuck []markedProc, why string) {
-	m.State, m.Stuck, m.StuckProcs, m.StuckWhy = ui.RunStuck, pidsOf(stuck), stuckProcs(stuck), why
+	m.State, m.Stuck, m.StuckProcs, m.StuckWhy = StateStuck, pidsOf(stuck), stuckProcs(stuck), why
 	writeUnattended(dir, m)
 	appendRunLog(dir)("pqcaton: " + why + "; nothing was cleaned up. Stop them, then restart the screen")
 }
@@ -529,10 +527,6 @@ func appendRunLog(dir string) func(string) {
 		}
 	}
 }
-
-// runSecretFiles: 실행이 끝나면 실행 자리에서 지우는 파일. 인벤토리(접근 비밀)와 실행용 파일 · 설정이다. 임시 서명 키의 기록
-// (run-keys.json)은 여기 없다: 그 폴더를 지운 뒤에만 지운다(removeRunKeys).
-var runSecretFiles = []string{runInventory, "vars.json", "observe.yml", "cleanup.yml", runCheckBook, runConfigName}
 
 // removeRunSecrets: 실행 자리에서 비밀이 실린 인벤토리와 실행용 파일을 지운다.
 func removeRunSecrets(dir string) {

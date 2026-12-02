@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/observerun"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/provrun"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/ui"
@@ -428,7 +429,7 @@ func TestStallAndStopLeaveTheNodeUnknown(t *testing.T) {
 			t.Errorf("after a stall the screen lacks %q", want)
 		}
 	}
-	if ps, err := markedProcs(runMark{Marker: runMarker(filepath.Base(lastProv(t, s)))}); err != nil || len(ps) != 0 {
+	if ps, err := observerun.FindMarked(observerun.Mark{Marker: observerun.Marker(filepath.Base(lastProv(t, s)))}); err != nil || len(ps) != 0 {
 		t.Errorf("processes left after the stall: %v %v", ps, err)
 	}
 
@@ -459,7 +460,7 @@ func TestStallAndStopLeaveTheNodeUnknown(t *testing.T) {
 			t.Errorf("after a stop the screen lacks %q", want)
 		}
 	}
-	if ps, err := markedProcs(runMark{Marker: runMarker(filepath.Base(lastProv(t, s)))}); err != nil || len(ps) != 0 {
+	if ps, err := observerun.FindMarked(observerun.Mark{Marker: observerun.Marker(filepath.Base(lastProv(t, s)))}); err != nil || len(ps) != 0 {
 		t.Errorf("processes left after the stop: %v %v", ps, err)
 	}
 }
@@ -491,7 +492,7 @@ func TestRestartSaysOnlyWhatTheRecordSays(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeDurable(filepath.Join(dir, provManifestFile), m); err != nil {
+	if err := observerun.WriteDurable(filepath.Join(dir, provManifestFile), m); err != nil {
 		t.Fatal(err)
 	}
 	record := string(provrun.Header(m.ID)) + `{"seq":1,"run":"` + m.ID + `","ev":"ready"}` + "\n" + `{"seq":2,"run":"` + m.ID + `","ev":"begin","check":false}` + "\n" +

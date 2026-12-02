@@ -116,11 +116,11 @@ func (s *server) hostsDeclared(hosts []inventory.Host) ([]ui.OrphanHost, error) 
 // 때만 적는다.
 func (s *server) observeTargets(hosts []inventory.Host, wd *world) ui.ObserveTargets {
 	t := s.hostTargets(hosts)
-	cur := s.currentRun()
+	cur := s.obs().ResultsSource()
 	inRun := map[string]bool{}
 	if cur != nil {
 		for _, n := range cur.Nodes {
-			inRun[n.Node] = true
+			inRun[n] = true
 		}
 	}
 	inResults := map[string]bool{}
@@ -130,7 +130,7 @@ func (s *server) observeTargets(hosts []inventory.Host, wd *world) ui.ObserveTar
 		}
 	}
 	failed := map[string]bool{}
-	last := s.run.status()
+	last := s.runStatus()
 	lastFailed := last != nil && last.Over() && last.State != ui.RunDone && (cur == nil || cur.ID != last.ID)
 	if lastFailed {
 		for _, n := range last.Progress().Nodes {
@@ -162,7 +162,7 @@ func (s *server) observeTargets(hosts []inventory.Host, wd *world) ui.ObserveTar
 // 못하고 끝났으면 그 시각과 상태, 그리고 선언에는 있고 결과에는 없는 노드다.
 func (s *server) surveySource(wd *world) ui.SurveySource {
 	src := ui.SurveySource{Empty: s.resultsEmpty()}
-	cur := s.currentRun()
+	cur := s.obs().ResultsSource()
 	seen := map[string]bool{}
 	if wd != nil && wd.res != nil {
 		for n := range wd.res.SeenBy {
@@ -173,7 +173,7 @@ func (s *server) surveySource(wd *world) ui.SurveySource {
 		if cur != nil {
 			// 실행 표지는 결과가 모두 온 노드를 적는다. 자산이 하나도 없던 노드도 관측한 노드다.
 			for _, n := range cur.Nodes {
-				seen[n.Node] = true
+				seen[n] = true
 			}
 			src.At, src.Nodes = cur.Ended, len(cur.Nodes)
 			src.RunID, src.Files = cur.ID, cur.Received
@@ -181,7 +181,7 @@ func (s *server) surveySource(wd *world) ui.SurveySource {
 			src.Outside, src.Nodes = true, len(seen)
 		}
 	}
-	if last := s.run.status(); last != nil && last.Over() && last.State != ui.RunDone && (cur == nil || cur.ID != last.ID) {
+	if last := s.runStatus(); last != nil && last.Over() && last.State != ui.RunDone && (cur == nil || cur.ID != last.ID) {
 		src.LastFailedAt, src.LastFailedState = last.Ended, last.State
 	}
 	if names, ok := s.declaredNodes(); ok {

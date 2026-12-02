@@ -56,6 +56,7 @@ import (
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/resultio"
 
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/observerun"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/scope"
@@ -202,8 +203,8 @@ func (s *server) ingestPlan(role string) ingestPlan {
 		p.block = ui.IngestNoResults
 		return p
 	}
-	trusted := readCollectorVerify(s.keyHome(), s.collectorVerify)
-	if trusted.State != ui.KeyOK {
+	trusted := observerun.ReadTrust(s.keyHome(), s.collectorVerify)
+	if trusted.State != observerun.KeyOK {
 		p.block = ui.IngestNoVerifyKey
 		return p
 	}
@@ -279,7 +280,7 @@ func (s *server) ingestPlan(role string) ingestPlan {
 			if !contains(f.Nodes, node) {
 				f.Nodes = append(f.Nodes, node)
 			}
-			if why, _ := signatureProblem(trusted.Keys, r); why != "" {
+			if why, _ := observerun.SignatureProblem(trusted.Keys, r); why != "" {
 				p.problems = append(p.problems, ui.IngestProblem{File: name, Collector: id, Why: signatureWhy(why)})
 			}
 		}
@@ -394,7 +395,7 @@ func (s *server) ingestViewFor(role string) ui.IngestView {
 	v.ReadVar = s.dsnReadVar
 	p := s.ingestPlan(role)
 	v.Block, v.Problems, v.Files, v.PolicyDigest, v.NoPolicy = p.block, p.problems, len(p.files), p.digest, p.noPolicy
-	if s.run.running() {
+	if s.obs().Running() {
 		v.Block = ui.IngestObserving
 	}
 	if v.Block == "" && len(p.problems) == 0 {
@@ -568,7 +569,7 @@ func alive(dir string) bool {
 	if _, err := fmt.Sscan(strings.TrimSpace(string(b)), &pid); err != nil || pid <= 0 {
 		return false
 	}
-	return pidAlive(pid)
+	return observerun.PIDAlive(pid)
 }
 
 // writeSync: 파일을 쓰고 디스크에 내린다(임시 파일 → fsync → 이름 바꾸기).
@@ -605,7 +606,7 @@ func (s *server) ingestReady(w http.ResponseWriter, r *http.Request, role string
 // ingestReadyWith: 이미 잰 묶음으로 ingestReady의 나머지를 본다.
 func (s *server) ingestReadyWith(w http.ResponseWriter, r *http.Request, p ingestPlan, cfg dsnConfig) (ingestPlan, dsnConfig, []upstream.NodeState, bool) {
 	back := ui.ScreenSurvey
-	if p.block != "" || len(p.problems) > 0 || s.run.running() {
+	if p.block != "" || len(p.problems) > 0 || s.obs().Running() {
 		s.refuse(w, r, http.StatusConflict, ui.RefusedIngestNotReady, back, nil)
 		return p, cfg, nil, false
 	}
@@ -654,7 +655,7 @@ func (s *server) ingestConfirm(w http.ResponseWriter, r *http.Request) {
 	lines := ui.IngestConfirmLines(l, p.org, p.digest, p.noPolicy, p.role == ingestCandidate, p.active, len(p.files), p.observed, p.managed, nodes)
 	// 확인마다 다른 값을 붙인다. 확인 토큰은 한 번만 쓰는데, 같은 묶음을 같은 초에 다시 확인하면 토큰이 같아져 정당한 두 번째
 	// 확인이 「이미 쓴 확인」으로 거절된다.
-	nonce, err := runID()
+	nonce, err := observerun.NewRunID()
 	if err != nil {
 		errorPage(w, r, http.StatusInternalServerError, ui.ErrInternal, err)
 		return
@@ -844,7 +845,7 @@ func (s *server) runIngest(p ingestPlan, cfg dsnConfig, before []upstream.NodeSt
 	if err := os.MkdirAll(filepath.Join(s.ingestDir(), ingestTokens), 0o700); err != nil {
 		return err
 	}
-	id, err := runID()
+	id, err := observerun.NewRunID()
 	if err != nil {
 		return err
 	}
@@ -1002,7 +1003,7 @@ func ingestRun(dir, dsn string) int {
 		return end(3, ingestDecode, "")
 	}
 	for _, r := range results {
-		if why, _ := signatureProblem(m.Keys, r); why != "" {
+		if why, _ := observerun.SignatureProblem(m.Keys, r); why != "" {
 			return end(3, ingestSignature, "")
 		}
 	}
@@ -1026,7 +1027,7 @@ func ingestRun(dir, dsn string) int {
 		SnapshotPrefix: "ingest-" + time.Now().UTC().Format("20060102T150405.000Z"),
 		RulesetVersion: normalize.RulesetVersion, Store: st, AssetPolicy: policy,
 		VerifyCollector: func(r *discoveryv1.CollectionResult) error {
-			if why, _ := signatureProblem(m.Keys, r); why != "" {
+			if why, _ := observerun.SignatureProblem(m.Keys, r); why != "" {
 				return errors.New(why)
 			}
 			return nil

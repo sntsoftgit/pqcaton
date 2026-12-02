@@ -3,7 +3,7 @@
 
 //go:build !unix
 
-package main
+package observerun
 
 import (
 	"errors"
@@ -57,10 +57,6 @@ func runMarker(id string) string { return "PQCATON_RUN=" + id }
 
 func supervise(string, string) int { return 3 }
 
-func provSupervise(string, string) int { return 3 }
-
-const provSuperviseFlag = "-provision-supervise"
-
 func writeDurable(string, any) error { return errors.New("not supported on this platform") }
 
 type runMark struct {
@@ -86,7 +82,7 @@ var findMarked = markedProcs
 
 func reaped([]markedProc, error) string { return "" }
 
-type stuckProc struct {
+type StuckProc struct {
 	PID   int    `json:"pid"`
 	Start string `json:"start"`
 }
@@ -99,6 +95,8 @@ func pidsOf(ps []markedProc) []int {
 	return out
 }
 
-func stuckProcs([]markedProc) []stuckProc { return nil }
+func stuckProcs([]markedProc) []StuckProc { return nil }
 
 func reapRun(runMark, time.Duration) ([]markedProc, error) { return nil, nil }
+
+func recordSupervisor(string, supervisorRecord) string { return "not supported on this platform" }

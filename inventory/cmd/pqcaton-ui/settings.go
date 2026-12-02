@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"runtime/debug"
 
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/observerun"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/ui"
 )
 
@@ -71,11 +72,11 @@ func (s *server) settingsData(mode ui.Mode) ui.SettingsData {
 	home := s.keyHome()
 	d.CollectorKeysState = ui.KeyNotGiven
 	if s.collectorKeys != "" {
-		d.CollectorKeysState = dirProblem(home, s.collectorKeys)
+		d.CollectorKeysState = ui.KeyState(observerun.CheckKeyFolder(home, s.collectorKeys))
 	}
 	d.CollectorVerifyState = ui.KeyNotGiven
 	if s.collectorVerify != "" {
-		d.CollectorVerifyState = readCollectorVerify(home, s.collectorVerify).State
+		d.CollectorVerifyState = ui.KeyState(observerun.ReadTrust(home, s.collectorVerify).State)
 	}
 	return d
 }

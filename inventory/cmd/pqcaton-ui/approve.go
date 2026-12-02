@@ -15,8 +15,6 @@ package main
 // 서명한 계획은 `plan.signed.json`에 따로 쓴다. plan.json을 덮으면 무엇에 서명했는지 되짚을 수 없다(상류와 같다).
 
 import (
-	"bufio"
-	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -38,6 +36,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/observerun"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/store"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/ui"
@@ -88,20 +87,6 @@ func (s *server) keyHome() string {
 	return filepath.Dir(s.planOut)
 }
 
-// inside: p가 dir 안에 있는가. 둘 다 실제 경로(링크를 푼 것)로 견준다.
-func inside(dir, p string) bool {
-	rd, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		rd = dir
-	}
-	rp, err := filepath.EvalSymlinks(p)
-	if err != nil {
-		rp = p
-	}
-	rel, err := filepath.Rel(rd, rp)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
 // readKey: 승인 키를 점검하고 쓸 만하면 개인 키(base64)도 돌려준다.
 //
 // **링크를 따라가지 않는다.** 키 파일 자체가 심볼릭 링크면 거부하고(Lstat), 하드 링크가 하나 더 있거나(그 이름으로
@@ -144,7 +129,7 @@ func (s *server) readKey() (ui.KeyCheck, string) {
 		k.State = ui.KeyCollector
 		return k, ""
 	}
-	priv := privateKeyIn(b)
+	priv := observerun.PrivateKeyIn(b)
 	raw, err := base64.StdEncoding.DecodeString(priv)
 	if err != nil || len(raw) != ed25519.PrivateKeySize {
 		k.State = ui.KeyBad
@@ -160,22 +145,6 @@ func (s *server) readKey() (ui.KeyCheck, string) {
 func keyFingerprint(public string) string {
 	sum := sha256.Sum256([]byte(public))
 	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
-}
-
-// privateKeyIn: pqcota-keygen의 출력(`PQCOTA_SIGN_KEY=…` 줄)이면 그 값을, 아니면 주석과 빈 줄을 뺀 첫 줄을 키로 본다.
-func privateKeyIn(b []byte) string {
-	var first string
-	sc := bufio.NewScanner(bytes.NewReader(b))
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if v, ok := strings.CutPrefix(line, "PQCOTA_SIGN_KEY="); ok {
-			return strings.TrimSpace(v)
-		}
-		if first == "" && line != "" && !strings.HasPrefix(line, "#") {
-			first = line
-		}
-	}
-	return first
 }
 
 // loadPlanFile: protojson으로 쓴 확정 계획. 파일이 없으면 nil이다.

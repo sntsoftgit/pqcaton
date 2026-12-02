@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory"
@@ -60,9 +61,11 @@ func TestCollectorKeysMustMatchTheTrustedKeys(t *testing.T) {
 	ids := neededCollectorIDs(false)
 	fresh := func() {
 		s.collectorKeys, s.collectorVerify = collectorKeyDir(t, ids...)
+		// 실행부는 처음 쓸 때의 자리로 만들어진다(제품에서는 자리가 바뀌지 않는다). 시험은 자리를 바꿀 때마다 새로 만든다.
+		s.run, s.runOnce = nil, sync.Once{}
 	}
 	keys := func() (*ui.RunCheck, *ui.RunCheck) {
-		cs := s.collectorKeyChecks(ids)
+		cs := s.collectorKeyChecks()
 		return checkOf(cs, ui.RunCollectorKeys), checkOf(cs, ui.RunCollectorVerify)
 	}
 	fresh()
@@ -165,7 +168,7 @@ func TestWindowsNodesAreRefusedBeforeTheRun(t *testing.T) {
 	if w := postForm(t, s, ui.RunPath, url.Values{}); w.Code != http.StatusConflict {
 		t.Errorf("start from the screen = %d, want 409", w.Code)
 	}
-	if err := s.startRun(5); err != nil {
+	if err := s.obs().Start(5); err != nil {
 		t.Fatal(err)
 	}
 	st := waitRun(t, s)

@@ -3,7 +3,7 @@
 
 //go:build unix
 
-package main
+package observerun
 
 import (
 	"errors"
@@ -15,17 +15,15 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/sntsoftgit/pqcaton/pkg/inventory/ui"
 )
 
 // privateKeys: 시험 서버의 수집기 서명 키(개인 키 값). 이 값이 환경 · 명령줄 · 로그에 없어야 한다.
-func privateKeys(t *testing.T, s *server) []string {
+func privateKeys(t *testing.T, s *testRun) []string {
 	t.Helper()
 	var out []string
 	for _, id := range neededCollectorIDs(false) {
-		k := readCollectorKey(s.keyHome(), s.collectorKeys, id)
-		if k.State != ui.KeyOK {
+		k := readCollectorKey(s.cfg.KeyHome, s.cfg.CollectorKeys, id)
+		if k.State != KeyOK {
 			t.Fatalf("%s: %s", id, k.State)
 		}
 		out = append(out, k.Private)
@@ -42,14 +40,6 @@ func fakeOut(t *testing.T, name string) string {
 	return string(b)
 }
 
-func startAndWait(t *testing.T, s *server) *ui.RunStatus {
-	t.Helper()
-	if err := s.startRun(5); err != nil {
-		t.Fatal(err)
-	}
-	return waitRun(t, s)
-}
-
 // IC-U212 — **모든 노드의 점검이 통과해야 키를 만든다.** 감독은 키 없는 점검 플레이북으로 노드마다 `sudo -n -l`을 모아 판정한다.
 // 한 노드라도 입출력 기록을 켰거나(거절) 답이 없으면(확인 불가) 임시 키 폴더를 만들지 않고 관측 플레이북을 부르지 않는다. 실행은
 // 「실패」이고 지금 결과는 그대로다. 로그는 노드 · 까닭 · 그 정책 줄 · 노드에서 확인할 명령을 보인다.
@@ -59,8 +49,8 @@ func TestNoKeyUnlessEveryNodePassesTheCheck(t *testing.T) {
 		{"noanswer", "node db: the sudo check gave no answer"},
 	} {
 		s := runReady(t, c.mode)
-		st := startAndWait(t, s)
-		if st.State != ui.RunFailed {
+		st := startAndWait(t, s.Runner)
+		if st.State != StateFailed {
 			t.Errorf("%s: state %s, want failed\n%s", c.mode, st.State, st.Log)
 		}
 		for _, want := range []string{"CHECK ran CONFIG=ansible.cfg", "node web: sudo check passed", c.want, "no signing key was made and the observation did not start"} {
@@ -81,11 +71,8 @@ func TestNoKeyUnlessEveryNodePassesTheCheck(t *testing.T) {
 			t.Errorf("%s: the current results changed: %v", c.mode, got)
 		}
 		// 관측이 노드에서 시작되지 않았으므로 노드 정리는 「불필요」다(실패로 보이지 않는다). 정리 플레이북을 부르지 않는다.
-		if st.NodeCleanup != cleanupNotNeeded || strings.Contains(st.Log, "CLEANUP ran") || isFile(filepath.Join(runDir(t, s), runObserveStarted)) {
+		if st.NodeCleanup != cleanupNotNeeded || strings.Contains(st.Log, "CLEANUP ran") || isFile(filepath.Join(runDir(t, s.Runner), runObserveStarted)) {
 			t.Errorf("%s: node cleanup %q (want %q, and no cleanup playbook)\n%s", c.mode, st.NodeCleanup, cleanupNotNeeded, st.Log)
-		}
-		if frag := get(t, s, ui.RunPath+"?lang=ko").Body.String(); !strings.Contains(frag, "노드에서 정리할 것이 없습니다") || strings.Contains(frag, "msg bad") {
-			t.Errorf("%s: the fragment does not say there was nothing to clean up:\n%s", c.mode, frag)
 		}
 	}
 	// 이번 판이 아닌 기록(수집기 키 칸이 없다)은 표지가 없어도 시작 여부를 알 수 없으므로 시작한 것으로 본다.
@@ -106,8 +93,8 @@ func TestSigningKeysTravelOnlyAsTemporaryFiles(t *testing.T) {
 	t.Setenv("FAKE_ROOT", "n1") // web은 root로 접속한다(sudo를 거치지 않는다)
 	s := runReady(t, "ok")
 	privs := privateKeys(t, s)
-	st := startAndWait(t, s)
-	if st.State != ui.RunDone || st.Received != 4 {
+	st := startAndWait(t, s.Runner)
+	if st.State != StateDone || st.Received != 4 {
 		t.Fatalf("state %s, received %d\n%s", st.State, st.Received, st.Log)
 	}
 	for _, want := range []string{"signature checked (key ", "temporary signing keys for this run are in",
@@ -123,17 +110,17 @@ func TestSigningKeysTravelOnlyAsTemporaryFiles(t *testing.T) {
 		}
 	}
 	kdir := regexp.MustCompile(`KEYDIR=(\S+)`).FindStringSubmatch(keys)
-	if kdir == nil || inside(s.keyHome(), kdir[1]) || !strings.HasPrefix(kdir[1], runKeyBase()) {
+	if kdir == nil || inside(s.cfg.KeyHome, kdir[1]) || !strings.HasPrefix(kdir[1], runKeyBase()) {
 		t.Errorf("the key folder %v is inside the workspace or not under the key base", kdir)
 	} else if _, err := os.Lstat(kdir[1]); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the key folder %s is still there", kdir[1])
 	}
-	if isFile(filepath.Join(runDir(t, s), runKeysVars)) {
+	if isFile(filepath.Join(runDir(t, s.Runner), runKeysVars)) {
 		t.Error("run-keys.json is still in the run directory")
 	}
 	env := fakeOut(t, "env.txt")
 	for _, p := range privs {
-		if strings.Contains(env, p) || strings.Contains(st.Log, p) || strings.Contains(readFile(t, filepath.Join(runDir(t, s), runLog)), p) {
+		if strings.Contains(env, p) || strings.Contains(st.Log, p) || strings.Contains(readFile(t, filepath.Join(runDir(t, s.Runner), runLog)), p) {
 			t.Error("a private key value reached the environment, the command line or the log")
 		}
 	}
@@ -165,14 +152,14 @@ func TestUnverifiedResultsDoNotBecomeCurrent(t *testing.T) {
 		{"tamper", "db (openssl): the signature does not match the keys listed for openssl-collector (the result was changed after signing, or it was signed with a key that is not listed)"},
 	} {
 		s := runReady(t, c.mode)
-		st := startAndWait(t, s)
-		if st.State != ui.RunIncomplete || !contains(st.Missing, c.want) {
+		st := startAndWait(t, s.Runner)
+		if st.State != StateIncomplete || !contains(st.Missing, c.want) {
 			t.Errorf("%s: state %s, missing %q\n%s", c.mode, st.State, st.Missing, st.Log)
 		}
 		if got := names(t, s.results); strings.Join(got, ",") != oldResult {
 			t.Errorf("%s: results/ = %v, want only the earlier result", c.mode, got)
 		}
-		if !isDir(filepath.Join(runDir(t, s), "partial")) {
+		if !isDir(filepath.Join(runDir(t, s.Runner), "partial")) {
 			t.Errorf("%s: what arrived was not kept in partial/", c.mode)
 		}
 	}
@@ -189,35 +176,35 @@ func TestKeysLeftBehindBlockUntilRecovered(t *testing.T) {
 	wrap := filepath.Join(t.TempDir(), "ansible-playbook")
 	os.WriteFile(wrap, []byte("#!/bin/sh\n\""+ansibleCommand+"\" \"$@\"; rc=$?\ncase \"$*\" in *observe.yml*) chmod 500 \""+base+"\";; esac\nexit $rc\n"), 0o755)
 	ansibleCommand = wrap
-	st := startAndWait(t, s)
-	if st.State != ui.RunStuck || !strings.Contains(st.StuckWhy, "could not be removed") {
+	st := startAndWait(t, s.Runner)
+	if st.State != StateStuck || !strings.Contains(st.StuckWhy, "could not be removed") {
 		t.Fatalf("state %s, why %q\n%s", st.State, st.StuckWhy, st.Log)
 	}
-	if c := checkOf(s.preflight(), ui.RunStuckItem); c == nil || c.OK {
-		t.Errorf("01 does not show the run that needs reclaiming: %+v", c)
+	if stuck, _ := s.Stuck(); len(stuck) == 0 {
+		t.Error("the run that needs reclaiming is not listed as blocking")
 	}
-	if err := s.startRun(5); !errors.Is(err, errRunStuck) {
-		t.Errorf("a new observation = %v, want errRunStuck", err)
+	if err := s.Start(5); !errors.Is(err, ErrStuck) {
+		t.Errorf("a new observation = %v, want ErrStuck", err)
 	}
-	m := readManifest(runDir(t, s), "")
-	if m.State != ui.RunDone || m.KeysLeft == "" {
+	m := readManifest(runDir(t, s.Runner), "")
+	if m.State != StateDone || m.KeysLeft == "" {
 		t.Errorf("the record = %s / %q, want done with keys left", m.State, m.KeysLeft)
 	}
 	// 지울 수 있게 되고 화면이 다시 시작한다.
 	os.Chmod(base, 0o700)
-	s.run.mu.Lock()
-	s.run.job = nil
-	s.run.mu.Unlock()
-	s.recoverRuns()
-	m = readManifest(runDir(t, s), "")
-	if m.State != ui.RunDone || m.KeysLeft != "" {
+	s.mu.Lock()
+	s.job = nil
+	s.mu.Unlock()
+	s.Recover()
+	m = readManifest(runDir(t, s.Runner), "")
+	if m.State != StateDone || m.KeysLeft != "" {
 		t.Errorf("after recovery the record = %s / %q, want done and no keys left", m.State, m.KeysLeft)
 	}
 	if ents, _ := os.ReadDir(base); len(ents) != 0 {
 		t.Errorf("the key folder is still there after recovery: %v", ents)
 	}
-	if c := checkOf(s.preflight(), ui.RunStuckItem); c != nil {
-		t.Errorf("01 still blocks after recovery: %+v", c)
+	if stuck, _ := s.Stuck(); len(stuck) > 0 {
+		t.Errorf("still blocked after recovery: %v", stuck)
 	}
 }
 
@@ -225,38 +212,38 @@ func TestKeysLeftBehindBlockUntilRecovered(t *testing.T) {
 // 키가 남은 자리는 다음 시작의 복구가 지운다(실행 상태는 건드리지 않는다).
 func TestStoppedAndRecoveredRunsRemoveTheKeys(t *testing.T) {
 	s := runReady(t, "hang")
-	if err := s.startRun(5); err != nil {
+	if err := s.Start(5); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
-	for !strings.Contains(s.run.status().Log, "HANGING") {
+	for !strings.Contains(s.Status().Log, "HANGING") {
 		if time.Now().After(deadline) {
-			t.Fatalf("the observation did not reach the playbook\n%s", s.run.status().Log)
+			t.Fatalf("the observation did not reach the playbook\n%s", s.Status().Log)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	<-s.stopRun()
-	st := s.run.status()
-	if st.State != ui.RunStopped {
+	<-s.Stop()
+	st := s.Status()
+	if st.State != StateStopped {
 		t.Errorf("state %s\n%s", st.State, st.Log)
 	}
 	if ents, _ := os.ReadDir(runKeyBase()); len(ents) != 0 {
 		t.Errorf("keys are left after a stop: %v", ents)
 	}
 	// 비정상 종료 흉내: 기록과 키 폴더를 남긴다.
-	dir := runDir(t, s)
+	dir := runDir(t, s.Runner)
 	kd := filepath.Join(runKeyBase(), runKeyPrefix+st.ID)
 	os.Mkdir(kd, 0o700)
 	os.WriteFile(filepath.Join(kd, idOpenSSL), []byte("secret"), 0o600)
 	writeDurable(filepath.Join(dir, runKeysVars), runKeysRecord{Dir: kd, Keys: map[string]string{idOpenSSL: filepath.Join(kd, idOpenSSL)}})
-	s.run.mu.Lock()
-	s.run.job = nil
-	s.run.mu.Unlock()
-	s.recoverRuns()
+	s.mu.Lock()
+	s.job = nil
+	s.mu.Unlock()
+	s.Recover()
 	if _, err := os.Lstat(kd); !errors.Is(err, os.ErrNotExist) || isFile(filepath.Join(dir, runKeysVars)) {
 		t.Error("the recovery did not remove the keys and their record")
 	}
-	if m := readManifest(dir, ""); m.State != ui.RunStopped || m.KeysLeft != "" {
+	if m := readManifest(dir, ""); m.State != StateStopped || m.KeysLeft != "" {
 		t.Errorf("the record after recovery = %s / %q", m.State, m.KeysLeft)
 	}
 	// 기록이 pqcaton이 만들지 않은 폴더를 가리키면 건드리지 않는다.

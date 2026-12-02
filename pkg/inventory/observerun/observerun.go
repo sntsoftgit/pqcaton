@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 SNT Soft Co., Ltd.
 // SPDX-License-Identifier: BUSL-1.1
 
-package main
+package observerun
 
 // 01 관측 화면의 관측 실행.
 //
@@ -49,8 +49,6 @@ import (
 
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/resultio"
-
-	"github.com/sntsoftgit/pqcaton/pkg/inventory/ui"
 )
 
 //go:embed observe.yml
@@ -92,8 +90,9 @@ const (
 // ansibleCommand: 부를 명령. 시험이 가짜로 바꿔 낀다.
 var ansibleCommand = "ansible-playbook"
 
-// runner: 관측 실행 하나. 서버에 하나만 있다.
-type runner struct {
+// Runner — 관측 실행 하나. 화면 하나(작업 폴더 하나)에 하나만 둔다. 한 번에 실행 하나만 돈다.
+type Runner struct {
+	cfg Config
 	mu  sync.Mutex
 	job *runJob
 	// unrecorded: 시작 때 복구가 기록을 쓰지 못한 실행(ID → 안전한 분류). 있으면 새 관측을 받지 않는다. 디스크의 기록은 옛
@@ -122,23 +121,23 @@ type runJob struct {
 
 // runManifest: 실행 하나의 기록. 작업 자리에 남고, 지금 세대면 results/에도 같은 것이 있다.
 type runManifest struct {
-	ID       string      `json:"id"`
-	State    ui.RunState `json:"state"`
-	Started  time.Time   `json:"started"`
-	Ended    time.Time   `json:"ended,omitzero"`
-	Exit     int         `json:"exit"`
-	Window   int         `json:"window"`
-	Nodes    []runSlot   `json:"nodes"`
-	Files    []string    `json:"files,omitempty"`
-	Missing  []string    `json:"missing,omitempty"`
-	Received int         `json:"received"`
+	ID       string    `json:"id"`
+	State    State     `json:"state"`
+	Started  time.Time `json:"started"`
+	Ended    time.Time `json:"ended,omitzero"`
+	Exit     int       `json:"exit"`
+	Window   int       `json:"window"`
+	Nodes    []runSlot `json:"nodes"`
+	Files    []string  `json:"files,omitempty"`
+	Missing  []string  `json:"missing,omitempty"`
+	Received int       `json:"received"`
 	// Stuck · StuckWhy: 끝내지 못했거나 확인하지 못한 이 실행의 프로세스와 그 까닭. 있으면 「회수 필요」이고, 아무것도
 	// 지우거나 옮기지 않았다.
 	Stuck    []int  `json:"stuck,omitempty"`
 	StuckWhy string `json:"stuck_why,omitempty"`
 	// StuckProcs — Stuck 과 같은 프로세스를 찾을 때의 시작 시각과 함께 남긴 것. 화면은 이것으로 그 PID가 아직 같은 프로세스인지
 	// 가린다. 이 칸이 없는 옛 기록은 같은 프로세스인지 확인할 수 없는 것으로 보인다.
-	StuckProcs []stuckProc `json:"stuck_procs,omitempty"`
+	StuckProcs []StuckProc `json:"stuck_procs,omitempty"`
 	// NodeCleanup: 끝까지 돌지 못한 실행 뒤 노드 정리의 결과(done · failed · not-needed). not-needed는 관측이 노드에서 시작되지
 	// 않은 것이 확인된 경우다(remoteStarted). 비면 정리할 일이 없었다.
 	NodeCleanup string `json:"node_cleanup,omitempty"`
@@ -163,16 +162,16 @@ type runSlot struct {
 }
 
 // runNodes: 화면이 로그의 별칭을 노드 ID로 읽을 수 있게 실행의 노드를 넘긴다.
-func runNodes(slots []runSlot) []ui.RunNode {
-	out := make([]ui.RunNode, 0, len(slots))
+func runNodes(slots []runSlot) []Node {
+	out := make([]Node, 0, len(slots))
 	for _, sl := range slots {
-		out = append(out, ui.RunNode{Alias: sl.Alias, Node: sl.Node})
+		out = append(out, Node{Alias: sl.Alias, Node: sl.Node})
 	}
 	return out
 }
 
-// status: 화면에 보일 것. 잠금 안에서 복사해 내보낸다.
-func (r *runner) status() *ui.RunStatus {
+// Status — 지금(또는 가장 최근) 실행의 모습. 실행한 적이 없으면 nil이다. 잠금 안에서 복사해 내보낸다.
+func (r *Runner) Status() *Status {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	j := r.job
@@ -181,35 +180,36 @@ func (r *runner) status() *ui.RunStatus {
 	}
 	m := j.m
 	// 프로세스는 끝났지만 정리 · 회수 · 마지막 기록이 아직이면 「마무리 중」이다. 그동안은 시작 양식을 보이지 않는다.
-	if m.State != ui.RunRunning && !j.closed() {
-		m.State = ui.RunFinishing
+	if m.State != StateRunning && !j.closed() {
+		m.State = StateFinishing
 	}
 	if why, ok := r.unrecorded[m.ID]; ok && j.unrecorded == "" {
-		m.State = ui.RunStuck
+		m.State = StateStuck
 		if m.StuckWhy == "" {
 			m.StuckWhy = "the recovered run record could not be written (" + why + "); restart the screen to recover it"
 		}
 	}
 	if m.KeysLeft != "" {
-		m.State = ui.RunStuck
+		m.State = StateStuck
 		if m.StuckWhy == "" {
 			m.StuckWhy = m.KeysLeft
 		}
 	}
 	if j.unrecorded != "" {
-		m.State = ui.RunStuck
+		m.State = StateStuck
 		if m.StuckWhy == "" {
 			m.StuckWhy = "the final run record could not be written (" + j.unrecorded + "); restart the screen to recover it"
 		}
 	}
-	return &ui.RunStatus{ID: m.ID, State: m.State, Started: m.Started, Ended: m.Ended, Received: m.Received,
+	return &Status{ID: m.ID, State: m.State, Started: m.Started, Ended: m.Ended, Received: m.Received,
 		Exit: m.Exit, Window: m.Window, Dropped: j.dropped, Missing: m.Missing, NodeCleanup: m.NodeCleanup, Stuck: m.Stuck,
-		StuckWhy: m.StuckWhy, StuckProcs: procRecords(m.StuckProcs), Nodes: runNodes(m.Nodes),
+		StuckWhy: m.StuckWhy, StuckProcs: append([]StuckProc(nil), m.StuckProcs...), Nodes: runNodes(m.Nodes),
 		Log: strings.Join(j.log, "\n")}
 }
 
-// running: 관측이 돌거나 마무리 중이다. 실행은 done이 닫힐 때 끝난다.
-func (r *runner) running() bool {
+// Running — 관측이 돌거나 마무리 중이다(노드 정리 · 프로세스 회수 · 마지막 기록까지). 그동안은 새 관측도, 결과를 쓰는 다른
+// 일(이력 적재 등)도 시작하지 않는다.
+func (r *Runner) Running() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.job != nil && !r.job.closed()
@@ -228,7 +228,7 @@ func (j *runJob) closed() bool {
 }
 
 // appendLocked: 로그 한 줄. 비밀번호를 가리고 화면과 파일에 함께 남긴다.
-func (r *runner) appendLocked(line string) {
+func (r *Runner) appendLocked(line string) {
 	j := r.job
 	line = redact(line, j.secrets)
 	if j.logFile != nil {
@@ -241,7 +241,7 @@ func (r *runner) appendLocked(line string) {
 	}
 }
 
-func (r *runner) logf(format string, args ...any) {
+func (r *Runner) logf(format string, args ...any) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.appendLocked(fmt.Sprintf(format, args...))
@@ -329,92 +329,31 @@ func windowsNodes(hosts []inventory.Host) []string {
 	return out
 }
 
-// ── 시작 전 점검 ────────────────────────────────────────────────────────────
-
-// preflight: 관측을 시작하기 전에 볼 것. 막는 것(Blocking)이 하나라도 있으면 시작 단추가 없다.
-//
-// Linux 수집기는 아키텍처마다 폴더가 따로다. 노드의 아키텍처는 접속해야 알 수 있어 여기서는 **있는 것을
-// 적고**, 없는 아키텍처의 노드는 플레이북이 첫 단계에서 그 까닭으로 멈춘다(복사하다 실패하지 않는다).
-func (s *server) preflight() []ui.RunCheck {
-	var out []ui.RunCheck
-	add := func(item ui.RunItem, ok bool, blocking bool, detail string) {
-		out = append(out, ui.RunCheck{Item: item, OK: ok, Blocking: blocking, Detail: detail})
-	}
-	hosts, err := s.loadHosts()
-	if err == nil {
-		err = hostValuesOK(hosts)
-	}
-	add(ui.RunHosts, err == nil && len(hosts) > 0, true, fmt.Sprint(len(hosts)))
-	// 접근 정보의 노드 ID는 지금 선언에 있어야 한다(targets.go). 선언에 없는 행이 있으면 준비된 다른 노드가 있어도 시작하지 않는다.
-	if err == nil && len(hosts) > 0 {
-		orphans, derr := s.hostsDeclared(hosts)
-		add(ui.RunHostsDeclared, derr == nil, true, ui.OrphanDetail(orphans))
-	}
-	path, err := exec.LookPath(ansibleCommand)
-	add(ui.RunAnsible, err == nil, true, path)
-	if stuck, procs := s.stuckRuns(); len(stuck) > 0 {
-		out = append(out, ui.RunCheck{Item: ui.RunStuckItem, OK: false, Blocking: true, Detail: strings.Join(stuck, " · "), Procs: procs})
-	}
-	if win := windowsNodes(hosts); len(win) > 0 {
-		add(ui.RunWindowsUnsupported, false, true, strings.Join(win, " · "))
-	}
-	add(ui.RunCollectors, s.collectors != "" && isDir(s.collectors), true, s.collectors)
-	if s.collectors == "" || !isDir(s.collectors) {
-		return out
-	}
-	out = append(out, s.collectorKeyChecks(neededCollectorIDs(isFile(filepath.Join(s.collectors, "collector.jar"))))...)
-	var linux bool
-	var dirs []string // 판을 볼 아키텍처 폴더: 수집기가 다 갖춰진 것만
-	for _, h := range hosts {
-		if h.OS != inventory.OSWindows && h.Conn != inventory.ConnWinRM {
-			linux = true
-		}
-	}
-	if linux {
-		var arches []string
-		for _, arch := range []string{"linux-amd64", "linux-arm64"} {
-			if hasAll(filepath.Join(s.collectors, arch), "pqcota-nodescan", "pqcota-netcap", "pqcota-jvmscan") {
-				arches = append(arches, arch)
-			}
-		}
-		add(ui.RunLinuxBins, len(arches) > 0, true, strings.Join(arches, " · "))
-		dirs = append(dirs, arches...)
-	}
-	out = append(out, s.versionChecks(s.collectorFiles(dirs))...)
-	jar := filepath.Join(s.collectors, "collector.jar")
-	if !isFile(jar) {
-		add(ui.RunJar, false, false, jar)
-	} else {
-		out = append(out, *s.jarCheck(jar))
-	}
-	return out
-}
-
-// stuckRuns: 끝내지 못한 프로세스가 남은 실행(「실행 ID: PID…」)과 그 프로세스들의 지금 상태. 있으면 새 관측을 시작하지
-// 않는다. 상태는 읽기만 한다(procinfo).
-func (s *server) stuckRuns() ([]string, []ui.ProcInfo) {
-	if s.results == "" {
+// Stuck — 새 관측을 막는 지난 실행(「실행 ID: PID… 까닭」)과, 끝내지 못하고 남긴 프로세스(남길 때 찾은 PID와 시작 시각).
+// 비면 막는 것이 없다. 프로세스의 지금 상태는 부르는 쪽이 읽는다.
+func (r *Runner) Stuck() ([]string, []StuckProc) {
+	if r.cfg.ResultsDir == "" {
 		return nil, nil
 	}
 	var out []string
-	var procs []ui.ProcInfo
+	var procs []StuckProc
 	// 지금 화면의 실행이 「회수 필요」인데 디스크에는 그렇게 적지 못했으면(마지막 기록 실패) 그것도 센다. 폴더를 못 읽어도 센다.
 	seen := map[string]bool{}
-	if st := s.run.status(); st != nil && st.State == ui.RunStuck {
+	if st := r.Status(); st != nil && st.State == StateStuck {
 		out = append(out, fmt.Sprintf("%s: %v %s", st.ID, st.Stuck, st.StuckWhy))
-		procs = append(procs, stuckInfo(st.StuckProcs, st.Stuck)...)
+		procs = append(procs, recordedProcs(st.StuckProcs, st.Stuck)...)
 		seen[st.ID] = true
 	}
-	s.run.mu.Lock()
-	for id, why := range s.run.unrecorded {
+	r.mu.Lock()
+	for id, why := range r.unrecorded {
 		if !seen[id] {
 			out = append(out, fmt.Sprintf("%s: the recovered run record could not be written (%s)", id, why))
 			seen[id] = true
 		}
 	}
-	s.run.mu.Unlock()
+	r.mu.Unlock()
 	sort.Strings(out)
-	ents, err := os.ReadDir(s.runsDir())
+	ents, err := os.ReadDir(r.runsDir())
 	if err != nil {
 		return out, procs
 	}
@@ -422,14 +361,26 @@ func (s *server) stuckRuns() ([]string, []ui.ProcInfo) {
 		if seen[e.Name()] {
 			continue
 		}
-		if m := readManifest(filepath.Join(s.runsDir(), e.Name()), e.Name()); e.IsDir() && m.State == ui.RunStuck {
+		if m := readManifest(filepath.Join(r.runsDir(), e.Name()), e.Name()); e.IsDir() && m.State == StateStuck {
 			out = append(out, fmt.Sprintf("%s: %v %s", m.ID, m.Stuck, m.StuckWhy))
-			procs = append(procs, stuckInfo(procRecords(m.StuckProcs), m.Stuck)...)
+			procs = append(procs, recordedProcs(m.StuckProcs, m.Stuck)...)
 		} else if e.IsDir() && m.KeysLeft != "" {
 			out = append(out, fmt.Sprintf("%s: %s", m.ID, m.KeysLeft))
 		}
 	}
 	return out, procs
+}
+
+// recordedProcs: 남긴 프로세스. 시작 시각을 남기지 않은 옛 기록은 PID만 든다(같은 프로세스인지 확인할 수 없다).
+func recordedProcs(procs []StuckProc, pids []int) []StuckProc {
+	if len(procs) > 0 {
+		return procs
+	}
+	var out []StuckProc
+	for _, pid := range pids {
+		out = append(out, StuckProc{PID: pid})
+	}
+	return out
 }
 
 func isDir(p string) bool  { fi, err := os.Stat(p); return err == nil && fi.IsDir() }
@@ -446,55 +397,64 @@ func hasAll(dir string, names ...string) bool {
 
 // ── 실행 ────────────────────────────────────────────────────────────────────
 
-// errRunBusy: 이미 관측이 돌고 있거나 마무리 중이다.
-var errRunBusy = errors.New("an observation is already running")
+// ErrBusy — 이미 관측이 돌고 있거나 마무리 중이다.
+var ErrBusy = errors.New("an observation is already running")
 
-// errRunStuck: 지난 실행이 「회수 필요」다(프로세스가 남았거나 마지막 기록을 쓰지 못했다). 화면을 다시 시작해야 한다.
-var errRunStuck = errors.New("the last observation needs reclaiming")
+// ErrConfig — Config에 실행에 꼭 필요한 함수(LoadHosts · CheckHosts)가 없다. 아무것도 만들거나 띄우지 않았다.
+var ErrConfig = errors.New("the observation is not configured: LoadHosts and CheckHosts are required")
+
+// ErrStuck — 지난 실행이 「회수 필요」다(프로세스가 남았거나 마지막 기록을 쓰지 못했다). 부르는 쪽(화면)을 다시 시작해 복구해야 한다.
+var ErrStuck = errors.New("the last observation needs reclaiming")
 
 // runsDir: 실행 자리들. results/ 옆(작업 폴더 모드면 작업 폴더의 observations/)이다.
 //
 // **상태 폴더 안에 두지 않는다.** 결과를 맞바꾸면 이전 results/가 실행 자리로 오는데, 거기에는 운영자가 넣은 것이
 // 무엇이든 있을 수 있다(넓은 권한 · 링크). 상태 폴더는 그런 것을 「안전하지 않은 파일」로 보고 화면을 띄우지 않는다.
 // results/와 같은 폴더에 있어야 맞바꿀 수 있기도 하다(같은 파일 시스템).
-func (s *server) runsDir() string { return filepath.Join(filepath.Dir(s.results), wsObservations) }
+func (r *Runner) runsDir() string { return filepath.Join(filepath.Dir(r.cfg.ResultsDir), RunsFolder) }
 
-// startRun: 관측을 띄운다. 작업 자리를 만들고 인벤토리 · 플레이북 · 변수를 쓰고 `ansible-playbook`을 부른다.
+// Start — 관측을 띄운다(window는 네트워크 관측 구간의 초). 작업 자리를 만들고 인벤토리 · 플레이북 · 변수를 쓰고 `ansible-playbook`을 부른다.
 // 끝나기를 기다리지 않는다. 띄우기 전에 실패하면 그 실행은 「실패」로 남고 까닭이 로그에 적힌다(화면이 그대로
 // 보인다). 오류로 돌려주는 것은 이미 돌고 있을 때뿐이다.
-func (s *server) startRun(window int) error {
-	r := &s.run
+func (r *Runner) Start(window int) error {
+	// 선언된 노드만 관측한다. 접근 정보를 실행 직전에 다시 읽는 함수와 그것을 선언과 대조하는 함수가 둘 다 있어야 한다. 하나라도
+	// 없으면 실행 자리도 감독도 만들지 않는다.
+	if r.cfg.LoadHosts == nil || r.cfg.CheckHosts == nil {
+		return ErrConfig
+	}
 	r.mu.Lock()
 	if r.job != nil && !r.job.closed() {
 		r.mu.Unlock()
-		return errRunBusy
+		return ErrBusy
 	}
-	if len(r.unrecorded) > 0 || (r.job != nil && (r.job.unrecorded != "" || r.job.m.State == ui.RunStuck || r.job.m.KeysLeft != "")) {
+	if len(r.unrecorded) > 0 || (r.job != nil && (r.job.unrecorded != "" || r.job.m.State == StateStuck || r.job.m.KeysLeft != "")) {
 		r.mu.Unlock()
-		return errRunStuck
+		return ErrStuck
 	}
 	id, err := runID()
 	if err != nil {
 		r.mu.Unlock()
 		return err
 	}
-	j := &runJob{m: runManifest{ID: id, State: ui.RunRunning, Started: time.Now(), Window: window},
-		dir: filepath.Join(s.runsDir(), id), done: make(chan struct{})}
+	j := &runJob{m: runManifest{ID: id, State: StateRunning, Started: time.Now(), Window: window},
+		dir: filepath.Join(r.runsDir(), id), done: make(chan struct{})}
 	r.job = j
 	r.mu.Unlock()
 
 	fail := func(err error) error {
 		r.mu.Lock()
 		r.appendLocked("pqcaton: " + err.Error())
-		j.m.State, j.m.Ended = ui.RunFailed, time.Now()
+		j.m.State, j.m.Ended = StateFailed, time.Now()
 		r.mu.Unlock()
-		s.closeRun(j)
+		r.closeRun(j)
 		return nil
 	}
-	logAllowed(s.stderr, "observation "+id, s.preflight())
-	hosts, err := s.loadHosts()
+	if r.cfg.OnStart != nil {
+		r.cfg.OnStart(id)
+	}
+	hosts, err := r.cfg.LoadHosts()
 	if err != nil {
-		return fail(fmt.Errorf("cannot read %s: %w", wsHosts, err))
+		return fail(fmt.Errorf("cannot read %s: %w", r.hostsName(), err))
 	}
 	for _, h := range hosts {
 		if h.SSHPass != "" {
@@ -518,26 +478,26 @@ func (s *server) startRun(window int) error {
 	// 인벤토리를 쓰기 전에, **인벤토리에 실을 바로 그 접근 정보**를 지금 선언과 한 번 더 견준다(targets.go). 시작 요청의
 	// 검사와 이 자리 사이에 파일이 바뀌었어도 선언에 없는 노드에는 접속하지 않는다. 실행 자리와 로그를 만든 뒤에 본다:
 	// 그래야 이 실행이 「실패」로 기록되고 까닭이 로그에 남는다.
-	if orphans, derr := s.hostsDeclared(hosts); derr != nil {
-		return fail(fmt.Errorf("%w (%s); nothing was started", derr, ui.OrphanDetail(orphans)))
+	if err := r.cfg.CheckHosts(hosts); err != nil {
+		return fail(fmt.Errorf("%w; nothing was started", err))
 	}
 	if win := windowsNodes(hosts); len(win) > 0 {
 		return fail(fmt.Errorf("Windows nodes are not observed from the screen in this version (%s); nothing was started", strings.Join(win, ", ")))
 	}
-	jar := isFile(filepath.Join(s.collectors, "collector.jar"))
-	keySources, privs, err := s.runKeySources(neededCollectorIDs(jar))
+	jar := isFile(filepath.Join(r.cfg.Collectors, "collector.jar"))
+	keySources, privs, err := r.runKeySources(neededCollectorIDs(jar))
 	if err != nil {
 		return fail(fmt.Errorf("%w; nothing was started", err))
 	}
-	if v := readCollectorVerify(s.keyHome(), s.collectorVerify); v.State != ui.KeyOK {
+	if v := readCollectorVerify(r.cfg.KeyHome, r.cfg.CollectorVerify); v.State != KeyOK {
 		return fail(fmt.Errorf("the trusted collector public keys cannot be used (%s); nothing was started", v.State))
 	}
-	j.m.CollectorKeys, j.m.KeyHome = keySources, s.keyHome()
+	j.m.CollectorKeys, j.m.KeyHome = keySources, r.cfg.KeyHome
 	j.secrets = append(j.secrets, privs...) // 로그 가림(키는 로그에 나오지 않아야 한다. 나오면 가린다)
 	sort.Slice(j.secrets, func(a, b int) bool { return len(j.secrets[a]) > len(j.secrets[b]) })
 	rv := runVars()
 	for k, v := range map[string]any{
-		"results_dir": filepath.Join(j.dir, "next"), "bin_root": s.collectors, "check_dir": filepath.Join(j.dir, runCheckDir),
+		"results_dir": filepath.Join(j.dir, "next"), "bin_root": r.cfg.Collectors, "check_dir": filepath.Join(j.dir, runCheckDir),
 		"logs_dir": filepath.Join(j.dir, runCollectorLogs), "jar_present": jar, "netcap_window": window, "run_id": id,
 	} {
 		rv[k] = v
@@ -555,11 +515,11 @@ func (s *server) startRun(window int) error {
 			return fail(err)
 		}
 	}
-	ansible, err := exec.LookPath(ansibleCommand)
+	ansible, err := exec.LookPath(r.ansible())
 	if err != nil {
 		return fail(err)
 	}
-	exe, err := supervisorExe()
+	exe, err := r.exe()
 	if err != nil {
 		return fail(err)
 	}
@@ -567,7 +527,7 @@ func (s *server) startRun(window int) error {
 	cmd.Dir = j.dir
 	// 감독도 표지를 갖는다. 감독이 살아 있는 동안 그 묶음은 표지 프로세스가 있는 묶음이라, 환경을 읽을 수 없는 그 구성원도
 	// 이 실행의 것으로 증명된다.
-	cmd.Env = append(childEnv(), runMarker(j.m.ID))
+	cmd.Env = append(r.env(), runMarker(j.m.ID))
 	ownGroup(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -609,26 +569,25 @@ func (s *server) startRun(window int) error {
 		j.m.Exit = cmd.ProcessState.ExitCode()
 		switch {
 		case j.stopRequested:
-			j.m.State = ui.RunStopped
+			j.m.State = StateStopped
 		case err != nil:
-			j.m.State = ui.RunFailed
+			j.m.State = StateFailed
 		default:
-			j.m.State = ui.RunDone
+			j.m.State = StateDone
 		}
 		r.mu.Unlock()
-		s.finishRun(j)
+		r.finishRun(j)
 	}()
 	return nil
 }
 
 // finishRun: 끝난 실행의 결과를 세대로 다루고 비밀을 지운다. 끝나면 done을 닫는다.
-func (s *server) finishRun(j *runJob) {
-	r := &s.run
+func (r *Runner) finishRun(j *runJob) {
 	// 감독이 강제로 끝났으면(중지가 늦어 KILL) 표지를 가진 프로세스가 남았을 수 있다. 다 끝내기 전에는 아무것도 하지 않는다.
 	stuck, err := reapMarked(runMark{Marker: runMarker(j.m.ID), Suspect: []int{j.cmd.Process.Pid}}, stopGrace)
 	if why := reaped(stuck, err); why != "" {
 		r.mu.Lock()
-		j.m.State, j.m.Stuck, j.m.StuckProcs, j.m.StuckWhy, j.m.Ended = ui.RunStuck, pidsOf(stuck), stuckProcs(stuck), why, time.Now()
+		j.m.State, j.m.Stuck, j.m.StuckProcs, j.m.StuckWhy, j.m.Ended = StateStuck, pidsOf(stuck), stuckProcs(stuck), why, time.Now()
 		r.appendLocked("pqcaton: " + why + "; nothing was cleaned up. Stop them, then restart the screen")
 		m := j.m
 		if j.logFile != nil {
@@ -636,32 +595,32 @@ func (s *server) finishRun(j *runJob) {
 			j.logFile = nil
 		}
 		r.mu.Unlock()
-		s.writeFinal(j, m)
+		r.writeFinal(j, m)
 		close(j.done)
 		return
 	}
 	next := filepath.Join(j.dir, "next")
 	// 서명은 운영자가 신뢰하도록 둔 공개 키(verify.pub)로만 검증한다. 지금 다시 읽는다.
-	trusted := readCollectorVerify(s.keyHome(), s.collectorVerify)
+	trusted := readCollectorVerify(r.cfg.KeyHome, r.cfg.CollectorVerify)
 	files, missing, signed := expectedResults(next, j.m.Nodes, trusted)
-	s.collectorLogs(j)
+	r.collectorLogs(j)
 	r.mu.Lock()
 	for _, line := range signed {
 		r.appendLocked(line)
 	}
 	j.m.Files, j.m.Missing = files, missing
-	if j.m.State == ui.RunDone && len(missing) > 0 {
-		j.m.State = ui.RunIncomplete
+	if j.m.State == StateDone && len(missing) > 0 {
+		j.m.State = StateIncomplete
 	}
 	state := j.m.State
 	r.mu.Unlock()
 
 	// 끝까지 돌지 못한 실행은 노드에 스테이징 폴더가 남았을 수 있다. 인벤토리가 아직 있을 때 한 번 지운다.
-	if state != ui.RunDone {
-		cleaned, why := runCleanup(j.dir, j.m.ID, func(line string) { r.logf("%s", line) })
+	if state != StateDone {
+		cleaned, why := runCleanup(j.dir, j.m.ID, r.ansible(), func(line string) { r.logf("%s", line) })
 		if why != "" {
 			r.mu.Lock()
-			j.m.State, j.m.StuckWhy, j.m.Ended = ui.RunStuck, why, time.Now()
+			j.m.State, j.m.StuckWhy, j.m.Ended = StateStuck, why, time.Now()
 			r.appendLocked("pqcaton: " + why + "; nothing was cleaned up. Stop them, then restart the screen")
 			m := j.m
 			if j.logFile != nil {
@@ -669,7 +628,7 @@ func (s *server) finishRun(j *runJob) {
 				j.logFile = nil
 			}
 			r.mu.Unlock()
-			s.writeFinal(j, m)
+			r.writeFinal(j, m)
 			close(j.done)
 			return
 		}
@@ -678,11 +637,11 @@ func (s *server) finishRun(j *runJob) {
 		r.mu.Unlock()
 	}
 	var notes []string
-	if state == ui.RunDone {
-		committed, note := s.promote(j, files)
+	if state == StateDone {
+		committed, note := r.promote(j, files)
 		notes = append(notes, note...)
 		if !committed {
-			state = ui.RunFailed
+			state = StateFailed
 		}
 	} else {
 		_ = os.Rename(next, filepath.Join(j.dir, "partial"))
@@ -700,7 +659,7 @@ func (s *server) finishRun(j *runJob) {
 	}
 	r.appendLocked(fmt.Sprintf("pqcaton: finished (%s, exit %d)", state, j.m.Exit))
 	r.mu.Unlock()
-	s.closeRun(j)
+	r.closeRun(j)
 }
 
 // promote: 받은 세대를 지금 결과로 올린다. **dirswap이 성공한 순간이 커밋이다.**
@@ -710,13 +669,12 @@ func (s *server) finishRun(j *runJob) {
 //     두고, 이전 결과의 보관만 「정리 필요」로 적는다. 다음 시작이 results/의 기록과 실행 기록을 견주어 마친다.
 //
 // 교환하기 전에 실행 기록을 「교환 중」으로 남긴다. 그 사이에 끊기면 다음 시작이 results/의 기록으로 교환이 일어났는지 안다.
-func (s *server) promote(j *runJob, files []string) (bool, []string) {
-	r := &s.run
+func (r *Runner) promote(j *runJob, files []string) (bool, []string) {
 	next := filepath.Join(j.dir, "next")
 	r.mu.Lock()
 	m := j.m
 	r.mu.Unlock()
-	m.State, m.Received, m.Ended = ui.RunDone, len(files), time.Now()
+	m.State, m.Received, m.Ended = StateDone, len(files), time.Now()
 	err := writeManifestAs(filepath.Join(next, currentMark), m)
 	if err == nil {
 		r.mu.Lock()
@@ -726,7 +684,7 @@ func (s *server) promote(j *runJob, files []string) (bool, []string) {
 		err = writeSwapManifest(j.dir, pre)
 	}
 	if err == nil {
-		err = swapDirs(next, s.results)
+		err = swapDirs(next, r.cfg.ResultsDir)
 	}
 	if err != nil {
 		_ = os.Rename(next, filepath.Join(j.dir, "partial"))
@@ -767,7 +725,7 @@ func finishSwap(dir string) error {
 // **정리가 남긴 프로세스도 회수한다** — 정리용 Ansible도 같은 실행 표지를 물려받으므로, 끝난 뒤 그 표지로 남은 자식을
 // 찾아 끝낸다. 끝내지 못하거나 확인하지 못하면 둘째 값에 그 까닭을 돌려준다(부르는 쪽은 인벤토리를 지우지 않는다).
 // 실행 중인 관측의 끝(finishRun)과, 비정상 종료 뒤의 다음 시작(recoverRuns)이 함께 쓴다.
-func runCleanup(dir, id string, logf func(string)) (string, string) {
+func runCleanup(dir, id, ansible string, logf func(string)) (string, string) {
 	if !remoteStarted(dir, readManifest(dir, id)) {
 		logf("pqcaton: the observation did not start on the nodes (only the node check ran, which leaves nothing there), so there is nothing to clean up on them")
 		return cleanupNotNeeded, ""
@@ -789,7 +747,7 @@ func runCleanup(dir, id string, logf func(string)) (string, string) {
 		}
 	}
 	logf("pqcaton: removing the staging folders from the nodes")
-	cmd := exec.Command(ansibleCommand, "-i", runInventory, "-e", "@vars.json", "cleanup.yml")
+	cmd := exec.Command(ansible, "-i", runInventory, "-e", "@vars.json", "cleanup.yml")
 	cmd.Dir = dir
 	cmd.Env = ansibleEnv(dir, runMarker(id))
 	ownGroup(cmd)
@@ -830,9 +788,12 @@ func stagingPaths(id string) string {
 	return "/tmp/pqcaton-observe-" + id
 }
 
+// runSecretFiles: 실행이 끝나면 실행 자리에서 지우는 파일. 인벤토리(접근 비밀)와 실행용 파일 · 설정이다. 임시 서명 키의 기록
+// (run-keys.json)은 여기 없다: 그 폴더를 지운 뒤에만 지운다(removeRunKeys).
+var runSecretFiles = []string{runInventory, "vars.json", "observe.yml", "cleanup.yml", runCheckBook, runConfigName}
+
 // closeRun: 비밀이 실린 파일을 지우고 기록을 남긴 뒤 done을 닫는다. 실패해도 done은 닫는다.
-func (s *server) closeRun(j *runJob) {
-	r := &s.run
+func (r *Runner) closeRun(j *runJob) {
 	// 감독이 이미 지웠어야 한다. 감독이 죽었거나 지우지 못했으면 여기서 다시 지우고, 그래도 못 지우면 「회수 필요」로 남긴다.
 	if why := removeRunKeys(j.dir); why != "" {
 		r.mu.Lock()
@@ -853,7 +814,7 @@ func (s *server) closeRun(j *runJob) {
 		j.logFile = nil
 	}
 	r.mu.Unlock()
-	s.writeFinal(j, m)
+	r.writeFinal(j, m)
 	close(j.done)
 }
 
@@ -868,7 +829,7 @@ var writeStartManifest, writeSwapManifest = writeManifest, writeManifest
 // writeFinal: 실행의 마지막 기록을 쓴다. **쓰지 못하면 끝난 것으로 치지 않는다.** done은 닫히지만(화면이 기다리다 멈추지
 // 않게) 그 실행은 「회수 필요」로 보이고, 새 관측은 받지 않는다(stuckRuns · startRun). 디스크에는 「실행 중」 기록이 남아,
 // 화면을 다시 시작하면 시작 때의 복구가 마무리한다. 실행 자리가 없어진 것도 쓰지 못한 것이다.
-func (s *server) writeFinal(j *runJob, m runManifest) {
+func (r *Runner) writeFinal(j *runJob, m runManifest) {
 	err := errRunFolderGone
 	if isDir(j.dir) {
 		err = writeFinalManifest(j.dir, m)
@@ -877,7 +838,6 @@ func (s *server) writeFinal(j *runJob, m runManifest) {
 		return
 	}
 	why := writeFailure(err)
-	r := &s.run
 	r.mu.Lock()
 	j.unrecorded = why
 	if r.job == j {
@@ -888,15 +848,15 @@ func (s *server) writeFinal(j *runJob, m runManifest) {
 
 // recordRecovered: 시작 때 복구가 바꾼 기록을 쓴다(writeFinal과 같은 규칙). 쓰지 못하면 그 실행을 「회수 필요」로 세어 새 관측을
 // 받지 않고, 디스크의 옛 기록은 그대로 두어 다음 시작이 다시 복구한다.
-func (s *server) recordRecovered(dir string, m runManifest, logf func(string)) bool {
+func (r *Runner) recordRecovered(dir string, m runManifest, logf func(string)) bool {
 	if err := writeFinalManifest(dir, m); err != nil {
 		why := writeFailure(err)
-		s.run.mu.Lock()
-		if s.run.unrecorded == nil {
-			s.run.unrecorded = map[string]string{}
+		r.mu.Lock()
+		if r.unrecorded == nil {
+			r.unrecorded = map[string]string{}
 		}
-		s.run.unrecorded[m.ID] = why
-		s.run.mu.Unlock()
+		r.unrecorded[m.ID] = why
+		r.mu.Unlock()
 		logf("pqcaton: the recovered run record could not be written (" + why + "); no new observation starts until the screen is restarted")
 		return false
 	}
@@ -936,7 +896,7 @@ var collectorOf = map[string]string{
 // 서명 검증을 지나지 못하면 그 까닭(signatureProblem)을 missing에 적어 세대 전체를 지금 결과로 쓰지 않는다. 통과한 결과는
 // 맞은 키의 지문을 signed에 적는다(화면 로그).
 func expectedResults(dir string, slots []runSlot, trusted collectorVerify) (files, missing, signed []string) {
-	if trusted.State != ui.KeyOK {
+	if trusted.State != KeyOK {
 		missing = append(missing, "the trusted collector public keys cannot be used ("+string(trusted.State)+"), so no signature could be checked")
 	}
 	byAlias := map[string]runSlot{}
@@ -998,7 +958,7 @@ func expectedResults(dir string, slots []runSlot, trusted collectorVerify) (file
 				break
 			}
 		}
-		if bad == "" && trusted.State == ui.KeyOK {
+		if bad == "" && trusted.State == KeyOK {
 			var fps []string
 			for _, r := range res {
 				why, fp := signatureProblem(trusted.Keys, r)
@@ -1038,7 +998,7 @@ func expectedResults(dir string, slots []runSlot, trusted collectorVerify) (file
 
 // collectorLogs: 수집기가 표준 오류로 남긴 것을 실행 로그에 옮긴다(노드 · 수집기마다). 서명 작업은 no_log라 Ansible 출력에는
 // 실패 까닭이 나오지 않는다. 상류 수집기는 오류에 키를 싣지 않고, 실리더라도 로그 가림이 지운다.
-func (s *server) collectorLogs(j *runJob) {
+func (r *Runner) collectorLogs(j *runJob) {
 	dir := filepath.Join(j.dir, runCollectorLogs)
 	ents, err := os.ReadDir(dir)
 	if err != nil {
@@ -1060,7 +1020,7 @@ func (s *server) collectorLogs(j *runJob) {
 			node = alias
 		}
 		for _, line := range strings.Split(text, "\n") {
-			s.run.logf("pqcaton: %s (%s) collector: %s", node, kind, line)
+			r.logf("pqcaton: %s (%s) collector: %s", node, kind, line)
 		}
 	}
 }
@@ -1083,13 +1043,12 @@ func writeManifestAs(p string, m runManifest) error {
 
 // ── 멈추기 · 끝내기 · 다시 시작 ────────────────────────────────────────────
 
-// stopRun: 돌고 있는 관측을 멈춘다. 프로세스 묶음에 끝내라고 알리고, stopGrace 안에 끝나지 않으면 강제로
+// Stop — 돌고 있는 관측을 멈춘다. 프로세스 묶음에 끝내라고 알리고, stopGrace 안에 끝나지 않으면 강제로
 // 끝낸다. 정리가 끝났음을 알리는 채널을 돌려준다(돌고 있지 않으면 nil).
-func (s *server) stopRun() <-chan struct{} {
-	r := &s.run
+func (r *Runner) Stop() <-chan struct{} {
 	r.mu.Lock()
 	j := r.job
-	if j == nil || j.m.State != ui.RunRunning || j.cmd == nil || j.cmd.Process == nil {
+	if j == nil || j.m.State != StateRunning || j.cmd == nil || j.cmd.Process == nil {
 		r.mu.Unlock()
 		return nil
 	}
@@ -1108,21 +1067,21 @@ func (s *server) stopRun() <-chan struct{} {
 	return done
 }
 
-// shutdownRun: 서버가 끝날 때 부른다. 실행을 멈추고 **정리까지 끝나기를 기다린다** — 먼저 끝나면 Ansible 자식과
+// Shutdown — 부르는 쪽(화면)이 끝날 때 부른다. 실행을 멈추고 **정리까지 끝나기를 기다린다** — 먼저 끝나면 Ansible 자식과
 // 비밀이 실린 인벤토리가 남는다. 강제로 끝낸 뒤에도 마냥 기다리지는 않는다(그때 남은 것은 다음 시작이 지운다).
-func (s *server) shutdownRun() {
-	done := s.stopRun()
+func (r *Runner) Shutdown() {
+	done := r.Stop()
 	if done == nil {
 		return
 	}
 	select {
 	case <-done:
 	case <-time.After(stopGrace + cleanupLimit + 5*time.Second):
-		fmt.Fprintln(os.Stderr, "observation: did not finish cleaning up; the next start removes what is left")
+		fmt.Fprintln(r.log(), "observation: did not finish cleaning up; the next start removes what is left")
 	}
 }
 
-// recoverRuns: 시작할 때 부른다. 화면이 실행 도중에 비정상으로 끝나 남은 자리를 마친다.
+// Recover — 부르는 쪽(화면)이 시작할 때 부른다. 화면이 실행 도중에 비정상으로 끝나 남은 자리를 마친다.
 //
 //  1. 감독이 아직 살아 있으면(기록의 PID와 시작 시각이 같으면) 마무리를 하고 있는 것이다. 끝나기를 기다리고, 너무
 //     오래 걸리면 끝내라고 알리고, 그래도 남으면 강제로 끝낸다. 감독의 기록이 없으면 Ansible도 뜬 적이 없다.
@@ -1133,8 +1092,8 @@ func (s *server) shutdownRun() {
 //     노드 정리를 시도하고, 인벤토리를 지우고, 받던 것을 partial/로 격리하고, 「중단됨」으로 적는다.
 //
 // 가장 최근 실행을 화면에 보일 상태로 둔다.
-func (s *server) recoverRuns() {
-	ents, err := os.ReadDir(s.runsDir())
+func (r *Runner) Recover() {
+	ents, err := os.ReadDir(r.runsDir())
 	if err != nil {
 		return
 	}
@@ -1143,10 +1102,10 @@ func (s *server) recoverRuns() {
 		if !e.IsDir() {
 			continue
 		}
-		dir := filepath.Join(s.runsDir(), e.Name())
+		dir := filepath.Join(r.runsDir(), e.Name())
 		m := readManifest(dir, e.Name())
 		logf := func(line string) {
-			fmt.Fprintf(os.Stderr, "observation %s: %s\n", m.ID, line)
+			fmt.Fprintf(r.log(), "observation %s: %s\n", m.ID, line)
 			appendRunLog(dir)(line)
 		}
 		// 임시 서명 키가 남았으면 먼저 지운다. 실행 상태와 따로 다룬다: 지우지 못하면 KeysLeft로 남겨 새 관측을 막는다.
@@ -1156,7 +1115,7 @@ func (s *server) recoverRuns() {
 			why := removeRunKeys(dir)
 			if why != m.KeysLeft {
 				m.KeysLeft = why
-				if s.recordRecovered(dir, m, logf) && why == "" {
+				if r.recordRecovered(dir, m, logf) && why == "" {
 					logf("pqcaton: removed the temporary signing keys the interrupted run left")
 				}
 			}
@@ -1166,14 +1125,14 @@ func (s *server) recoverRuns() {
 		}
 		_, invErr := os.Stat(filepath.Join(dir, runInventory))
 		switch {
-		case m.State == ui.RunDone && m.PreviousPending:
+		case m.State == StateDone && m.PreviousPending:
 			if err := finishSwap(dir); err == nil {
 				m.PreviousPending = false
-				if s.recordRecovered(dir, m, logf) {
+				if r.recordRecovered(dir, m, logf) {
 					logf("pqcaton: the earlier results are now kept in previous/")
 				}
 			}
-		case m.State == ui.RunRunning || m.State == ui.RunStuck || invErr == nil:
+		case m.State == StateRunning || m.State == StateStuck || invErr == nil:
 			waitSupervisor(dir, logf)
 			mark := runMark{Marker: runMarker(m.ID)}
 			if rec := readSupervisor(dir); rec != nil {
@@ -1188,20 +1147,20 @@ func (s *server) recoverRuns() {
 			}
 			stuck, err := reapMarked(mark, stopGrace)
 			if why := reaped(stuck, err); why != "" {
-				m.State, m.Stuck, m.StuckProcs, m.StuckWhy = ui.RunStuck, pidsOf(stuck), stuckProcs(stuck), why
-				s.recordRecovered(dir, m, logf)
+				m.State, m.Stuck, m.StuckProcs, m.StuckWhy = StateStuck, pidsOf(stuck), stuckProcs(stuck), why
+				r.recordRecovered(dir, m, logf)
 				logf("pqcaton: " + why + "; nothing was cleaned up. Stop them, then restart the screen")
 				break
 			}
 			m = readManifest(dir, e.Name()) // 감독이 마무리했으면 그 기록을 따른다
 			_, invErr = os.Stat(filepath.Join(dir, runInventory))
-			if m.State != ui.RunRunning && m.State != ui.RunStuck && invErr != nil {
+			if m.State != StateRunning && m.State != StateStuck && invErr != nil {
 				break
 			}
 			m.Stuck, m.StuckProcs, m.StuckWhy = nil, nil, ""
-			if cur := s.currentRun(); m.Swapping && cur != nil && cur.ID == m.ID {
+			if cur := r.resultsManifest(); m.Swapping && cur != nil && cur.ID == m.ID {
 				// 교환은 끝났다. 새 결과가 지금 결과다.
-				m.State, m.Swapping = ui.RunDone, false
+				m.State, m.Swapping = StateDone, false
 				if err := finishSwap(dir); err != nil {
 					m.PreviousPending = true
 				}
@@ -1209,10 +1168,10 @@ func (s *server) recoverRuns() {
 			} else {
 				m.Swapping = false
 				if invErr == nil {
-					cleaned, why := runCleanup(dir, m.ID, logf)
+					cleaned, why := runCleanup(dir, m.ID, r.ansible(), logf)
 					if why != "" {
-						m.State, m.StuckWhy = ui.RunStuck, why
-						s.recordRecovered(dir, m, logf)
+						m.State, m.StuckWhy = StateStuck, why
+						r.recordRecovered(dir, m, logf)
 						logf("pqcaton: " + why + "; nothing was cleaned up. Stop them, then restart the screen")
 						break
 					}
@@ -1226,11 +1185,11 @@ func (s *server) recoverRuns() {
 				if isDir(filepath.Join(dir, "next")) {
 					_ = os.Rename(filepath.Join(dir, "next"), filepath.Join(dir, "partial"))
 				}
-				m.State = ui.RunInterrupted
+				m.State = StateInterrupted
 				logf("pqcaton: interrupted when the screen stopped; the inventory was removed")
 			}
 			removeRunSecrets(dir)
-			s.recordRecovered(dir, m, logf)
+			r.recordRecovered(dir, m, logf)
 		}
 		if last == nil || m.Started.After(last.m.Started) {
 			j := &runJob{m: m, dir: dir, done: make(chan struct{})}
@@ -1245,9 +1204,9 @@ func (s *server) recoverRuns() {
 			last = j
 		}
 	}
-	s.run.mu.Lock()
-	s.run.job = last
-	s.run.mu.Unlock()
+	r.mu.Lock()
+	r.job = last
+	r.mu.Unlock()
 }
 
 // readManifest: 실행 기록. 읽지 못하면 이름만 채운 빈 기록이다.
@@ -1298,12 +1257,9 @@ func waitSupervisor(dir string, logf func(string)) {
 // reapMarked: 화면 쪽에서 표지 프로세스를 끝내는 함수. 시험이 끝내지 못하는 경우를 주입한다.
 var reapMarked = reapRun
 
-// supervisorExe: 감독으로 띄울 바이너리(지금 도는 이것). 시험이 바꾼다.
-var supervisorExe = os.Executable
-
-// currentRun: results/가 지금 어느 실행의 결과인가. 화면에서 관측을 돌린 적이 없으면 nil이다.
-func (s *server) currentRun() *runManifest {
-	b, err := os.ReadFile(filepath.Join(s.results, currentMark))
+// resultsManifest: results/가 지금 어느 실행의 결과인가(그 실행의 기록). 관측을 돌린 적이 없으면 nil이다.
+func (r *Runner) resultsManifest() *runManifest {
+	b, err := os.ReadFile(filepath.Join(r.cfg.ResultsDir, currentMark))
 	if err != nil {
 		return nil
 	}

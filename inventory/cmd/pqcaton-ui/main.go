@@ -58,6 +58,7 @@ import (
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/collectorver"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/observerun"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/reconcile"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
@@ -76,8 +77,8 @@ var serveHTTP = http.Serve
 // run: 시작부터 끝까지. 종료 코드를 돌려준다.
 func run(args []string, stdout, stderr io.Writer) int {
 	// 관측 감독 모드. 화면이 자기 바이너리를 이렇게 띄운다(supervise.go). 사용자가 부르는 플래그가 아니다.
-	if len(args) == 3 && args[0] == superviseFlag {
-		return supervise(args[1], args[2])
+	if len(args) == 3 && args[0] == observerun.SuperviseFlag {
+		return observerun.Supervise(args[1], args[2])
 	}
 	// 이력 적재 모드(ingest.go). 화면이 자기 바이너리를 이렇게 띄운다. 적재용 연결 정보는 표준 입력으로 받는다.
 	if len(args) == 2 && args[0] == ingestRunFlag {
@@ -212,7 +213,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			_ = os.Remove(filepath.Join(s.st.Dir, addrFile))
 		}
 		// 돌고 있는 관측도 끝내고 **정리가 끝나기를 기다린다.** 먼저 끝나면 Ansible 자식과 비밀이 실린 인벤토리가 남는다.
-		s.shutdownRun()
+		s.obs().Shutdown()
 		s.shutdownProv()
 		close(stopped)
 		_ = ln.Close()
@@ -329,13 +330,13 @@ func (s *server) openState(dir string) error {
 		fmt.Fprintln(os.Stderr, "❌", err)
 		fmt.Fprintln(os.Stderr, "   The screen opens in recovery mode: every page answers 503 until this is resolved and the screen is restarted.")
 		s.st, s.recovering = st, true
-		s.recoverRuns()
+		s.obs().Recover()
 		s.recoverProv()
 		return nil
 	}
 	s.st = st
 	// 지난번에 관측 도중 끝났으면 접근 비밀이 담긴 인벤토리가 남아 있다. 무엇보다 먼저 지운다.
-	s.recoverRuns()
+	s.obs().Recover()
 	s.recoverProv()
 	// 진단 전용이면 깨진 입력으로 세션을 세우지 않는다(화면이 까닭을 보인다).
 	if len(s.diag) > 0 {
@@ -472,8 +473,11 @@ type server struct {
 	collectors string
 	// collectorKeys · collectorVerify: 수집기 서명 키 폴더와 신뢰할 공개 키 파일(collectorkeys.go). 둘 다 작업 폴더 밖이다.
 	collectorKeys, collectorVerify string
-	run                            runner
-	prov                           provRunner
+	run                            *observerun.Runner
+	runOnce                        sync.Once
+	// fakeRun: 시험이 화면에 보일 실행 상태를 넣는다(실행부를 띄우지 않고 진행 표시를 잰다). 제품에서는 nil이다.
+	fakeRun func() *ui.RunStatus
+	prov    provRunner
 	// collectorPin: 수집기가 맞춰야 하는 상류 판(collectorPin()). allowUnverified: -allow-unverified-collectors.
 	// checkCollector: 수집기 하나를 판정한다(nil 이면 collectorver.CheckGo). 시험이 바꾼다.
 	collectorPin    string
@@ -1352,7 +1356,7 @@ func (s *server) survey(w http.ResponseWriter, r *http.Request) {
 	v := ui.NewSurveyView(res, page).WithSource(s.surveySource(wd))
 	// 잘 끝난 마지막 관측의 요약과 로그는 여기서 보인다(01은 여기로 오는 단추만 둔다).
 	if s.hosts != "" {
-		if st := s.run.status(); st != nil && st.Folded() {
+		if st := s.runStatus(); st != nil && st.Folded() {
 			v.LastRun = st
 		}
 	}
