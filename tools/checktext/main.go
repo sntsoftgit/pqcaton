@@ -15,29 +15,48 @@
 //   - 화면 문구 카탈로그 — 두 말이 나란히 있는 자리다
 //   - 말 바꾸기 토글 — 지금 말을 못 읽는 사람도 자기 말은 알아봐야 한다
 //
-// usage: go run ./tools/checktext
+// **봐주는 목록은 코드가 아니라 설정 파일(-dir 의 allowed.txt)에 있다.** 엔진은 공개 코어와 화면 리포가 같은 판을 쓰고,
+// 화면 문구 카탈로그는 화면 리포에만 있다. 목록을 코드에 두면 공개 엔진이 남의 리포 경로를 알게 된다.
+//
+// usage: go run ./tools/checktext [-dir tools/checktext]
 package main
 
 import (
+	"flag"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
 
-// allowed — 한글이 있어도 되는 파일. **경로로 적는다** — 규약이 아니라 목록이라야
-// 새 파일이 슬그머니 예외가 되지 않는다.
-var allowed = map[string]bool{
-	"pkg/inventory/ui/text.go":        true,
-	"pkg/inventory/ui/text_decl.go":   true,
-	"pkg/inventory/ui/text_msg.go":    true,
-	"pkg/inventory/ui/text_more.go":   true,
-	"pkg/inventory/ui/text_notice.go": true,
-	"pkg/inventory/ui/i18n.go":        true,
+// loadAllowed — 한글이 있어도 되는 파일의 목록(allowed.txt). **경로로 적는다** — 규약이 아니라 목록이라야 새 파일이
+// 슬그머니 예외가 되지 않는다. 한 줄에 리포 루트 기준 경로 하나, `#`은 주석이다. 목록에 적힌 파일이 없으면 막는다(옮기거나
+// 지운 파일의 줄이 남아 있으면 같은 경로의 새 파일이 아무 표시 없이 예외가 된다). 설정 파일이 없어도 막는다.
+func loadAllowed(file, root string) (map[string]bool, error) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for i, l := range strings.Split(string(b), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		if !filepath.IsLocal(filepath.FromSlash(l)) || path.Clean(l) != l {
+			return nil, fmt.Errorf("%s:%d: %q must be a clean path relative to the repo root", file, i+1, l)
+		}
+		if st, err := os.Stat(filepath.Join(root, filepath.FromSlash(l))); err != nil || st.IsDir() {
+			return nil, fmt.Errorf("%s:%d: %s is not a file in this repository", file, i+1, l)
+		}
+		out[l] = true
+	}
+	return out, nil
 }
 
 type hit struct {
@@ -47,7 +66,14 @@ type hit struct {
 }
 
 func main() {
-	hits, err := scan(".")
+	dir := flag.String("dir", "tools/checktext", "directory holding allowed.txt")
+	flag.Parse()
+	allowed, err := loadAllowed(filepath.Join(*dir, "allowed.txt"), ".")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "✗ checktext:", err)
+		os.Exit(1)
+	}
+	hits, err := scan(".", allowed)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "✗ could not scan the sources:", err)
 		os.Exit(1)
@@ -57,7 +83,7 @@ func main() {
 		for _, h := range hits {
 			fmt.Fprintf(os.Stderr, "    %s:%d  %s\n", h.file, h.line, h.text)
 		}
-		fmt.Fprintln(os.Stderr, "\nIf it shows on a screen, put the Korean in pkg/inventory/ui/text*.go")
+		fmt.Fprintln(os.Stderr, "\nIf it shows on a screen, put the Korean in the screen's text catalogue (listed in allowed.txt)")
 		fmt.Fprintln(os.Stderr, "and keep the English where the package that owns the fact keeps it.")
 		os.Exit(1)
 	}
@@ -65,7 +91,7 @@ func main() {
 }
 
 // scan — Go 소스의 **문자열 리터럴만** 본다. 주석은 한국어이므로 건드리지 않는다.
-func scan(root string) ([]hit, error) {
+func scan(root string, allowed map[string]bool) ([]hit, error) {
 	var out []hit
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {

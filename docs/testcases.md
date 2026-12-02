@@ -316,6 +316,7 @@ This is the single path that screens and commands go through when they change fi
 | **[IC-T1](../tools/checktext/main_test.go) ✅** | A file with both Korean comments and Korean strings | **Catches only the strings and does not touch the comments**. Blocking comments too would block the whole way this repository records the reasons behind its judgments |
 | **[IC-T2](../tools/checktext/main_test.go) ✅** | A string with `//` inside a URL · a multi-line backtick string | Catches both. These are **three real places a regex missed**, kept as cases. That is why it reads the code through `go/ast` |
 | [IC-T3](../tools/checktext/main_test.go) ✅ | Exempted files (catalog · toggles · tests · generated files) and the files next to them | Only what is written in the list is skipped. Leaving it to convention lets a new file quietly become an exception |
+| **[IC-T4](../tools/checktext/main_test.go) ✅** | The allow list `allowed.txt`: a correct list · comments only · a missing file · a directory · a path outside the repository · a path not in normal form · no config file | **The list is read from a config file kept by each repository.** The public core and the screen repository run the same engine, so the list must not be in code. A listed file that does not exist is blocked: a line left behind for a moved file would silently exempt a new file at that path |
 
 ### U. Observation executor (`pkg/inventory/observerun`) ✅
 

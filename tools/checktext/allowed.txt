@@ -1,0 +1,9 @@
+# checktext 설정: 코드의 문자열에 한글이 있어도 되는 파일. 한 줄에 리포 루트 기준 경로 하나.
+# 화면 문구 카탈로그처럼 두 말이 나란히 있는 자리만 적는다. 적힌 파일이 없으면 관문이 막는다.
+#
+# 화면 문구 카탈로그와 말 바꾸기 토글.
+pkg/inventory/ui/text.go
+pkg/inventory/ui/text_msg.go
+pkg/inventory/ui/text_more.go
+pkg/inventory/ui/text_notice.go
+pkg/inventory/ui/i18n.go
