@@ -15,12 +15,14 @@
 //	docs/images/mark.svg         마크(큰 자리)
 //	docs/images/favicon.svg      마크(작은 자리, 선이 굵고 선언 쪽 노드가 없다)
 //	docs/images/mark-header.svg  작은 마크의 밝은 바탕 전용(어두운 모드 색이 없다)
-//	pkg/inventory/ui/static/favicon.svg  화면의 파비콘과 상단 마크(docs/images/favicon.svg와 같다)
 //	docs/images/social-preview.svg  소셜 미리보기의 원본(1280 × 640, 로고와 한 문장)
 //	docs/images/avatar.svg       아바타의 원본(512 × 512, 흰 바탕의 마크)
 //
 // social-preview.png와 avatar.png는 위 두 SVG를 같은 크기로 그린 것이다. 생성기가 만들지 않으므로 두 SVG가 바뀌면 다시 그려
 // 함께 커밋한다(Chrome: --headless --screenshot --window-size=1280,640 또는 512,512). 한 문장의 글꼴은 그리는 기계의 것이다.
+//
+// 화면의 파비콘(pkg/inventory/ui/static/favicon.svg)은 여기서 쓰지 않는다. 화면은 따로 된 리포로 가므로, 화면 시험이
+// 화면이 고정한 공개 코어 판의 docs/images/favicon.svg와 바이트로 맞댄다.
 //
 // usage: go run ./tools/brandgen [-root .] [-check]
 package main
@@ -183,13 +185,12 @@ func render(root string) (map[string][]byte, error) {
 		(1280-int(float64(logoW)*socialScale))/2, strconv.FormatFloat(socialScale, 'f', -1, 64), logo, tagline)
 	avatar := "<rect width=\"512\" height=\"512\" fill=\"#ffffff\"/>\n<g transform=\"translate(40 44) scale(3.6)\">\n" + mark + "\n</g>"
 	return map[string][]byte{
-		"docs/images/logo.svg":                svg(logoW, 120, logo, true),
-		"docs/images/mark.svg":                svg(120, 120, "<g>\n"+mark+"\n</g>", true),
-		"docs/images/favicon.svg":             fav,
-		"docs/images/mark-header.svg":         svg(128, 128, "<g>\n"+small+"\n</g>", false),
-		"pkg/inventory/ui/static/favicon.svg": fav,
-		"docs/images/social-preview.svg":      svg(1280, 640, social, false),
-		"docs/images/avatar.svg":              svg(512, 512, avatar, false),
+		"docs/images/logo.svg":           svg(logoW, 120, logo, true),
+		"docs/images/mark.svg":           svg(120, 120, "<g>\n"+mark+"\n</g>", true),
+		"docs/images/favicon.svg":        fav,
+		"docs/images/mark-header.svg":    svg(128, 128, "<g>\n"+small+"\n</g>", false),
+		"docs/images/social-preview.svg": svg(1280, 640, social, false),
+		"docs/images/avatar.svg":         svg(512, 512, avatar, false),
 	}, nil
 }
 

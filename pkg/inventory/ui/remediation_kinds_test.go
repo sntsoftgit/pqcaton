@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 SNT Soft Co., Ltd.
 // SPDX-License-Identifier: BUSL-1.1
 
-package review_test
+package ui_test
 
 import (
 	"os"
@@ -14,6 +14,9 @@ import (
 )
 
 // ★ 화면이 고르게 하는 조치 종류는 **계약에 있는 값이어야 한다.**
+//
+// 화면이 다루는 목록(helpers_review.go)을 재므로 화면 패키지에 둔다. 공개 코어의 review 패키지에
+// 두면 화면 파일을 경로로 열게 되어, 화면을 따로 된 리포로 옮기면 그 시험이 깨진다.
 //
 // 어휘의 단일 출처는 상류 계약이다. 화면에서 지어낸 값은 상류가 통제 어휘로 받지 않아 거절되고,
 // 사용자는 화면이 준 선택지 때문에 거절당한다. 실제로 초안에서 `PROXY_TERMINATE`를 넣었는데
@@ -37,13 +40,13 @@ func TestRemediationKindsComeFromTheContract(t *testing.T) {
 	t.Logf("contract: %s from %s (%s), %d kinds",
 		values.Get(0).Parent().FullName(), values.Get(0).ParentFile().Path(), contractModule(), len(want))
 
-	raw, err := os.ReadFile("../ui/helpers_review.go")
+	raw, err := os.ReadFile("helpers_review.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	offered := regexp.MustCompile(`"(REMEDIATION_KIND_[A-Z_]+)"`).FindAllStringSubmatch(string(raw), -1)
 	if len(offered) == 0 {
-		t.Fatal("found no remediation kinds in ../ui/helpers_review.go")
+		t.Fatal("found no remediation kinds in helpers_review.go")
 	}
 	for _, k := range offered {
 		if !want[k[1]] {

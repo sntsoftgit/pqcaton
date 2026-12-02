@@ -5,10 +5,8 @@ package main
 
 import (
 	"bytes"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -21,34 +19,28 @@ var (
 	flagToken  = regexp.MustCompile(`(?:^|\s)-([a-z][a-z-]*)`)
 )
 
-// collectorFlags — 준비 도구 pqcaton-collectors 가 정의한 플래그 이름. 다른 main 패키지라 불러 쓸 수 없어 원본의
-// `fs.String("이름", …)` 호출을 파서로 읽는다.
+// collectorFlags — 준비 도구 pqcaton-collectors 가 정의한 플래그 이름. **화면이 고정한 공개 코어 판**(go.mod)의 그
+// 도구를 빌드해 `fetch -h`가 찍는 목록에서 읽는다. 옆에 체크아웃된 소스나 PATH에 우연히 깔린 실행 파일을 읽으면, 화면을
+// 따로 된 리포로 옮긴 뒤에도 다른 판의 플래그로 통과할 수 있다.
 func collectorFlags(t *testing.T) map[string]bool {
-	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "pqcaton-collectors", "main.go"), nil, 0)
-	if err != nil {
-		t.Fatal(err)
+	const pkg = "github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-collectors"
+	tmp := t.TempDir()
+	bin := filepath.Join(tmp, "pqcaton-collectors")
+	if out, err := exec.Command("go", "build", "-o", bin, pkg).CombinedOutput(); err != nil {
+		t.Fatalf("building %s from the pinned core: %v\n%s", pkg, err, out)
 	}
+	ver, _ := exec.Command("go", "list", "-m", "-f", "{{.Version}}", "github.com/sntsoftgit/pqcaton").Output()
+	cmd := exec.Command(bin, "fetch", "-h")
+	cmd.Env = append(os.Environ(), "TMPDIR="+tmp) // 도구가 -h 전에 만드는 임시 폴더를 시험 자리에 둔다
+	out, _ := cmd.CombinedOutput()                // 표준 flag는 -h에서 목록을 찍고 끝난다(종료 코드는 판정에 쓰지 않는다)
 	known := map[string]bool{}
-	ast.Inspect(f, func(n ast.Node) bool {
-		c, ok := n.(*ast.CallExpr)
-		if !ok || len(c.Args) == 0 {
-			return true
-		}
-		sel, ok := c.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		if id, ok := sel.X.(*ast.Ident); !ok || id.Name != "fs" {
-			return true
-		}
-		if lit, ok := c.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-			known[strings.Trim(lit.Value, "\"")] = true
-		}
-		return true
-	})
-	if !known["arch"] || !known["out"] {
-		t.Fatalf("could not read the pqcaton-collectors flags: %v", known)
+	for _, m := range usageFlag.FindAllStringSubmatch(string(out), -1) {
+		known[m[1]] = true
 	}
+	if !known["arch"] || !known["out"] {
+		t.Fatalf("could not read the pqcaton-collectors flags (core %s):\n%s", strings.TrimSpace(string(ver)), out)
+	}
+	t.Logf("pqcaton-collectors flags from the core %s", strings.TrimSpace(string(ver)))
 	return known
 }
 

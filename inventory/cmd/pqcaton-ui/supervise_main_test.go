@@ -84,7 +84,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// beforeSupervise: 감독으로 다시 뜬 시험 바이너리가 감독을 돌기 전에 부른다. 플랫폼별 시험 파일이 채운다(IC-U205).
+// beforeSupervise: 감독으로 다시 뜬 시험 바이너리가 감독을 돌기 전에 부른다. 플랫폼별 시험 파일이 채운다(기록 쓰기 실패 주입).
 var beforeSupervise = func() {}
 
 // testModes: 시험이 이 시험 바이너리를 다른 모양의 프로세스로 띄울 때 쓰는 모드(플랫폼별 시험 파일이 더 채운다).

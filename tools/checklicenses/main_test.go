@@ -229,23 +229,3 @@ func TestCopyleftWebAssetIsBlocked(t *testing.T) {
 		t.Fatalf("GPL 웹 자산이 통과했다: missing=%v bad=%v", missing, bad)
 	}
 }
-
-// IC-X11 — 이 리포가 실제로 싣고 있는 htmx가 목록에 있고, 값이 그 옆 LICENSE 원문과
-// 맞는지 잰다. **파일을 갈아 끼우면서 목록을 안 고치는 날**을 여기서 잡는다.
-func TestVendoredHTMXIsRecorded(t *testing.T) {
-	known, err := loadAllowlist("../../licenses.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	const p = "pkg/inventory/ui/static/htmx.min.js"
-	if known[p] != "0BSD" {
-		t.Fatalf("licenses.txt 의 %s = %q — LICENSE.htmx 는 Zero-Clause BSD 다", p, known[p])
-	}
-	lic, err := os.ReadFile("../../pkg/inventory/ui/static/LICENSE.htmx")
-	if err != nil {
-		t.Fatalf("근거가 될 LICENSE 원문이 없다: %v", err)
-	}
-	if !strings.Contains(string(lic), "Zero-Clause BSD") {
-		t.Fatal("LICENSE.htmx 가 Zero-Clause BSD 가 아니다 — licenses.txt 값을 다시 볼 것")
-	}
-}

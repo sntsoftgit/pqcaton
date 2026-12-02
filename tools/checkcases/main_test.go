@@ -185,35 +185,15 @@ func TestShippedDocsAndTestsAgree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owned, seen, total := map[string]bool{}, map[string]bool{}, 0
-	for _, d := range docs {
-		for _, k := range d.owned {
-			owned[k] = true
-		}
-		cs, _, strays, err := scanDoc(root, d)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, s := range strays {
-			t.Error(s)
-		}
-		total += len(cs)
-		for _, c := range cs {
-			for _, id := range c.covers {
-				seen[id] = true
-			}
-			if c.status != "🔜" && c.status != "⏳" && len(tests[c.covers[0]]) == 0 {
-				t.Errorf("%s: %s 가 테스트를 주장하는데 그 번호를 단 테스트가 없다", d.path, c.id)
-			}
-		}
+	r, err := evaluate(root, docs, tests)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if total < 150 {
-		t.Fatalf("케이스를 너무 적게 읽었다: %d개", total)
+	for _, p := range r.problems {
+		t.Error(p)
 	}
-	for id, files := range tests {
-		if owned[kindOf(id)] && !seen[id] {
-			t.Errorf("%s 가 %s 에 있는데 어느 표에도 없다", id, files[0])
-		}
+	if len(r.all) < 150 {
+		t.Fatalf("케이스를 너무 적게 읽었다: %d개", len(r.all))
 	}
 }
 
@@ -305,7 +285,11 @@ func TestUnclassifiedKindIsFlagged(t *testing.T) {
 func TestMalformedConfigIsRejected(t *testing.T) {
 	for _, c := range []struct{ name, body, want string }{
 		{"칸이 둘", "docs/a.md\tIC\n", "want 3"},
-		{"칸이 넷", "docs/a.md\tIC\t-\tRUN\n", "want 3"},
+		{"칸이 다섯", "docs/a.md\tIC\t-\tpkg\tRUN\n", "want 3 or 4"},
+		{"빈 시험 자리", "docs/a.md\tIC\t-\tpkg,\n", "empty test root"},
+		{"리포 밖 시험 자리", "docs/a.md\tIC\t-\t../pkg\n", "clean path"},
+		{"정규형이 아닌 시험 자리", "docs/a.md\tIC\t-\tpkg/\n", "clean path"},
+		{"시험 자리 중복", "docs/a.md\tIC\t-\tpkg,pkg\n", "repeated"},
 		{"탭 대신 공백", "docs/a.md   IC   -\n", "want 3"},
 		{"절대 경로", "/etc/a.md\tIC\t-\n", "clean path"},
 		{"리포 밖", "../a.md\tIC\t-\n", "clean path"},
@@ -473,4 +457,129 @@ func TestBracketedIdWithoutLinkIsARow(t *testing.T) {
 			t.Errorf("%d번째 줄을 링크로 못 바꿨다: %s", i, lines[i])
 		}
 	}
+}
+
+// tree — 임시 리포에 파일을 쓴다. 키는 리포 루트 기준 경로다.
+func tree(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	for p, body := range files {
+		f := filepath.Join(root, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// check — 임시 리포에서 설정을 읽고 맞댄다.
+func check(t *testing.T, root, conf string) result {
+	t.Helper()
+	docs, err := loadDocs(writeConf(t, conf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests, err := scanTests(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := evaluate(root, docs, tests)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// IC-M16 — **한 접두어를 표 둘이 시험 자리로 나눠 맡는다.** 공개 코어와 화면이 같은 `IC` 접두어를
+// 쓰고 화면은 다른 리포로 간다. 넷째 칸에 적은 자리 가운데 가장 깊은 자리의 표가 그 테스트를 맡고,
+// 링크도 그 표에서 본 경로로 찍는다. 세 칸 설정은 리포 전체를 읽는다(예전 뜻 그대로).
+func TestTestRootsSplitOnePrefix(t *testing.T) {
+	root := tree(t, map[string]string{
+		"pkg/a/a_test.go":   "package a\n\n// IC-R1 공개\n",
+		"ui/b_test.go":      "package b\n\n// IC-U1 화면\n",
+		"run/c_test.go":     "package c\n\n// RUN-2 러너\n",
+		"docs/testcases.md": "| IC-R1 ✅ | a | b |\n",
+		"ui/testcases.md":   "| IC-U1 ✅ | a | b |\n",
+		"run/README.md":     "| RUN-2 ✅ | a | b |\n",
+	})
+	r := check(t, root, "docs/testcases.md\tIC\t-\t.\nui/testcases.md\tIC\t-\tui\nrun/README.md\tRUN\t-\n")
+	if len(r.problems) != 0 {
+		t.Fatalf("나눠 맡은 표를 막았다: %v", r.problems)
+	}
+	if got := r.byDoc["ui/testcases.md"]["IC-U1"]; len(got) != 1 || got[0] != "ui/b_test.go" {
+		t.Errorf("화면 테스트가 화면 표에 속해야 한다: %v", r.byDoc)
+	}
+	if len(r.byDoc["docs/testcases.md"]["IC-U1"]) != 0 {
+		t.Error("더 깊은 자리의 표가 있는데 리포 전체 표에도 속했다")
+	}
+	if got := r.byDoc["run/README.md"]["RUN-2"]; len(got) != 1 {
+		t.Errorf("세 칸 설정이 리포 전체를 읽지 않았다: %v", got)
+	}
+	if got := linkTo("ui/testcases.md", r.byDoc["ui/testcases.md"]["IC-U1"][0]); got != "b_test.go" {
+		t.Errorf("화면 표에서 본 링크가 아니다: %q", got)
+	}
+
+	// 화면 번호를 공개 표에 두면 막는다: 공개 표는 그 테스트를 읽지 않고, 화면 표에는 그 번호가 없다.
+	root = tree(t, map[string]string{
+		"pkg/a/a_test.go":   "package a\n\n// IC-R1 공개\n",
+		"ui/b_test.go":      "package b\n\n// IC-U1 화면\n",
+		"docs/testcases.md": "| IC-R1 ✅ | a | b |\n| IC-U1 ✅ | a | b |\n",
+		"ui/testcases.md":   "| IC-U2 ⏳ | a | b |\n",
+	})
+	r = check(t, root, "docs/testcases.md\tIC\t-\t.\nui/testcases.md\tIC\t-\tui\n")
+	if !hasProblem(r, "IC-U1 claims a test but none in its test roots") || !hasProblem(r, "not in ui/testcases.md") {
+		t.Errorf("표를 잘못 고른 번호를 막지 않았다: %v", r.problems)
+	}
+}
+
+// IC-M17 — **한 번호는 한 표에만 있다.** 표를 나누며 행을 옮기다 원래 표에 남겨 두면, 두 표가 같은
+// 번호를 서로 다른 뜻으로 적게 된다.
+func TestIdInTwoTablesIsBlocked(t *testing.T) {
+	root := tree(t, map[string]string{
+		"ui/b_test.go":      "package b\n\n// IC-U1 화면\n",
+		"docs/testcases.md": "| IC-U1 ⏳ | a | b |\n",
+		"ui/testcases.md":   "| IC-U1 ✅ | a | b |\n",
+	})
+	r := check(t, root, "docs/testcases.md\tIC\t-\t.\nui/testcases.md\tIC\t-\tui\n")
+	if !hasProblem(r, "IC-U1 is also in") {
+		t.Errorf("두 표의 같은 번호를 막지 않았다: %v", r.problems)
+	}
+}
+
+// IC-M18 — **어느 표도 읽지 않는 테스트는 막는다.** 시험 자리를 좁히다 빠뜨린 디렉터리의 테스트는
+// 아무 표시 없이 관문 밖으로 나간다. 같은 깊이의 자리를 두 표가 적은 것, 없는 자리를 적은 것도 막는다.
+func TestTestOutsideEveryRootIsBlocked(t *testing.T) {
+	root := tree(t, map[string]string{
+		"pkg/a/a_test.go":   "package a\n\n// IC-R1 공개\n",
+		"tools/x_test.go":   "package x\n\n// IC-R2 도구\n",
+		"docs/testcases.md": "| IC-R1 ✅ | a | b |\n| IC-R2 ✅ | a | b |\n",
+		"ui/testcases.md":   "| IC-U2 ⏳ | a | b |\n",
+	})
+	r := check(t, root, "docs/testcases.md\tIC\t-\tpkg\n")
+	if !hasProblem(r, "tools/x_test.go  carries IC-R2, but no case table") {
+		t.Errorf("어느 표도 읽지 않는 테스트를 막지 않았다: %v", r.problems)
+	}
+	r = check(t, root, "docs/testcases.md\tIC\t-\tpkg,tools\nui/testcases.md\tIC\t-\ttools\n")
+	if !hasProblem(r, "is read by both") {
+		t.Errorf("같은 깊이로 두 표에 걸친 테스트를 막지 않았다: %v", r.problems)
+	}
+	docs, err := loadDocs(writeConf(t, "docs/testcases.md\tIC\t-\tpkg,nowhere\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := evaluate(root, docs, nil); err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Errorf("없는 시험 자리를 막지 않았다: %v", err)
+	}
+}
+
+func hasProblem(r result, sub string) bool {
+	for _, p := range r.problems {
+		if strings.Contains(p, sub) {
+			return true
+		}
+	}
+	return false
 }

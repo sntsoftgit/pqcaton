@@ -353,9 +353,9 @@ func TestFailedObservationLeavesResultsAlone(t *testing.T) {
 	}
 }
 
-// IC-U123(화면 쪽) — **접근 정보의 값은 값으로만 남는다.** 노드 ID에 탭 · 줄 · 문단 구분자를 넣은 저장은 422이고 파일은 그대로다.
+// IC-U289 — **접근 정보의 값은 값으로만 남는다(화면 쪽).** 노드 ID에 탭 · 줄 · 문단 구분자를 넣은 저장은 422이고 파일은 그대로다.
 // 손으로 고친 파일에 줄바꿈이 든 노드 ID가 있으면 관측 시작은 409다(시작 전 점검이 막는다). 인벤토리를 만드는 규칙은
-// pkg/inventory/observerun이 잰다.
+// pkg/inventory/observerun이 잰다(공개 케이스 표).
 func TestHostValuesStayValues(t *testing.T) {
 	s := runReady(t, "ok")
 	before := readFile(t, s.hosts)
@@ -373,8 +373,8 @@ func TestHostValuesStayValues(t *testing.T) {
 	}
 }
 
-// IC-U124(화면 쪽) — **화면이 비정상으로 끝나 남은 실행은 다음 시작이 마무리하고, 01이 그것을 「중단됨」으로 보인다.** 실행부의
-// 정리(인벤토리 삭제 · partial/ 격리 · 기록)는 pkg/inventory/observerun이 잰다.
+// IC-U290 — **화면이 비정상으로 끝나 남은 실행은 다음 시작이 마무리하고, 01이 그것을 「중단됨」으로 보인다.** 실행부의
+// 정리(인벤토리 삭제 · partial/ 격리 · 기록)는 pkg/inventory/observerun이 잰다(공개 케이스 표).
 func TestRecoveredRunShowsAsInterrupted(t *testing.T) {
 	s := runReady(t, "ok")
 	id := "20261029T000000-000000000000"

@@ -29,6 +29,13 @@
 //
 // 경로는 리포 루트 기준이고, 관문은 리포 루트에서 돈다. docs.tsv 가 있는 자리가 기준이 아니다.
 //
+// **같은 접두어를 표 둘이 나눠 맡을 수 있다.** 공개 코어와 화면이 같은 `IC-U` 번호를 쓰는데 화면은
+// 다른 리포로 간다. 그래서 행마다 넷째 칸에 그 표가 읽는 시험 자리(디렉터리)를 적는다. 테스트 파일은
+// 그 번호의 접두어를 맡은 표 가운데 **가장 깊은 자리**를 적은 표에 속한다. 넷째 칸이 없으면 리포
+// 전체(`.`)다. 세 칸이던 설정은 예전과 같은 뜻으로 읽힌다. 번호를 단 테스트가 어느 표의 자리에도
+// 들지 않거나, 같은 깊이의 두 표에 걸치면 막는다. 조용히 빠지는 시험이 없게 하려는 것이다. 한 번호가
+// 두 표에 있어도 막는다.
+//
 // **테스트가 번호를 축약해 적는다.** 앞머리를 한 번만 쓰고 뒤 번호를 가운뎃점으로 이어 붙이는
 // 자리가 있어 그것을 펴서 읽는다. 처음에 이 축약을 놓쳐 「✅ 인데 테스트가 없는 케이스 여섯」을
 // 잘못 세었다. 그 실수가 이 도구를 만든 이유이기도 하다.
@@ -59,6 +66,7 @@ type docSpec struct {
 	path     string   // 리포 루트 기준
 	owned    []string // 이 리포의 테스트가 잰다
 	external []string // 다른 리포가 잰다. 여기서는 테스트를 요구하지 않는다
+	roots    []string // 이 표가 읽는 시험 자리. 리포 루트 기준, `.`은 리포 전체
 }
 
 // kinds — 엔진이 읽을 줄 아는 접두어. 아래 shapes 와 짝이다. 새 접두어는 설정만으로는 안 되고
@@ -111,59 +119,16 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-
-	owned := map[string]bool{}
-	for _, d := range docs {
-		for _, k := range d.owned {
-			owned[k] = true
-		}
+	r, err := evaluate(".", docs, tests)
+	if err != nil {
+		fail(err)
 	}
-
-	var all []docCase
-	var strays []string
-	lines := map[string][]string{}
-	for _, d := range docs {
-		cs, ls, st, err := scanDoc(".", d)
-		if err != nil {
-			fail(err)
-		}
-		all = append(all, cs...)
-		strays = append(strays, st...)
-		lines[d.path] = ls
-	}
-
-	var problems []string
-	seen := map[string]bool{}
-	for _, c := range all {
-		for _, id := range c.covers {
-			seen[id] = true
-		}
-		files := tests[c.covers[0]]
-		want := ""
-		if len(files) > 0 {
-			want = linkTo(c.doc, files[0])
-		}
-		switch {
-		case c.status != "🔜" && c.status != "⏳" && len(files) == 0:
-			problems = append(problems, fmt.Sprintf("%s:%d  %s claims a test but none carries that id", c.doc, c.line, c.id))
-		case (c.status == "🔜" || c.status == "⏳") && len(files) > 0:
-			problems = append(problems, fmt.Sprintf("%s:%d  %s is %s but %s carries that id", c.doc, c.line, c.id, c.status, files[0]))
-		case want != "" && c.link != "" && c.link != want:
-			problems = append(problems, fmt.Sprintf("%s:%d  %s links to %s, but the test is %s", c.doc, c.line, c.id, c.link, files[0]))
-		}
-	}
-	for _, id := range sortedKeys(tests) {
-		if !owned[kindOf(id)] || seen[id] {
-			continue
-		}
-		problems = append(problems, fmt.Sprintf("%s  is in %s but in no case table", id, tests[id][0]))
-	}
-	problems = append(problems, strays...)
+	all, lines, problems := r.all, r.lines, r.problems
 
 	if *write {
 		n := 0
 		for _, d := range docs {
-			n += rewrite(d, lines[d.path], all, tests)
+			n += rewrite(d, lines[d.path], all, r.byDoc[d.path])
 			if err := os.WriteFile(filepath.FromSlash(d.path), []byte(strings.Join(lines[d.path], "\n")), 0o644); err != nil {
 				fail(err)
 			}
@@ -182,7 +147,7 @@ func main() {
 	}
 	missing := 0
 	for _, c := range all {
-		if c.link == "" && len(tests[c.covers[0]]) > 0 {
+		if c.link == "" && len(r.byDoc[c.doc][c.covers[0]]) > 0 {
 			missing++
 		}
 	}
@@ -194,6 +159,123 @@ func main() {
 	fmt.Printf("✓ case check passed (%d cases in %d tables, all tied to a test)\n", len(all), len(docs))
 }
 
+// result — 표와 테스트를 맞댄 결과.
+type result struct {
+	all      []docCase
+	lines    map[string][]string            // 문서별 줄(-write 가 고쳐 쓴다)
+	byDoc    map[string]map[string][]string // 문서 → 번호 → 그 표에 속한 테스트 파일
+	problems []string
+}
+
+// evaluate — 표마다 자기 자리의 테스트와 맞댄다. 테스트 파일을 표에 나누는 규칙은 머리 주석에 있다.
+func evaluate(root string, docs []docSpec, tests map[string][]string) (result, error) {
+	r := result{lines: map[string][]string{}, byDoc: map[string]map[string][]string{}}
+	for _, d := range docs {
+		for _, rt := range d.roots {
+			if st, err := os.Stat(filepath.Join(root, filepath.FromSlash(rt))); err != nil || !st.IsDir() {
+				return r, fmt.Errorf("%s: test root %s is not a directory", d.path, rt)
+			}
+		}
+		r.byDoc[d.path] = map[string][]string{}
+	}
+	for _, id := range sortedKeys(tests) {
+		for _, f := range tests[id] {
+			owner, depth, tie := "", -1, ""
+			for _, d := range docs {
+				if !containsStr(d.owned, kindOf(id)) {
+					continue
+				}
+				for _, rt := range d.roots {
+					if !under(f, rt) {
+						continue
+					}
+					n := strings.Count(rt, "/") + 1
+					if rt == "." {
+						n = 0
+					}
+					switch {
+					case n > depth:
+						owner, depth, tie = d.path, n, ""
+					case n == depth && owner != d.path:
+						tie = d.path
+					}
+				}
+			}
+			switch {
+			case !ownedByAny(docs, kindOf(id)):
+			case owner == "":
+				r.problems = append(r.problems, fmt.Sprintf("%s  carries %s, but no case table that owns %s reads that path", f, id, kindOf(id)))
+			case tie != "":
+				r.problems = append(r.problems, fmt.Sprintf("%s  carries %s and is read by both %s and %s", f, id, owner, tie))
+			default:
+				r.byDoc[owner][id] = append(r.byDoc[owner][id], f)
+			}
+		}
+	}
+
+	var strays []string
+	inDoc := map[string]string{}
+	for _, d := range docs {
+		cs, ls, st, err := scanDoc(root, d)
+		if err != nil {
+			return r, err
+		}
+		r.all = append(r.all, cs...)
+		strays = append(strays, st...)
+		r.lines[d.path] = ls
+	}
+	seen := map[string]map[string]bool{}
+	for _, c := range r.all {
+		if seen[c.doc] == nil {
+			seen[c.doc] = map[string]bool{}
+		}
+		for _, id := range c.covers {
+			seen[c.doc][id] = true
+			if prev, ok := inDoc[id]; ok && prev != c.doc {
+				r.problems = append(r.problems, fmt.Sprintf("%s:%d  %s is also in %s; one id belongs to one table", c.doc, c.line, id, prev))
+			} else {
+				inDoc[id] = c.doc
+			}
+		}
+		files := r.byDoc[c.doc][c.covers[0]]
+		want := ""
+		if len(files) > 0 {
+			want = linkTo(c.doc, files[0])
+		}
+		switch {
+		case c.status != "🔜" && c.status != "⏳" && len(files) == 0:
+			r.problems = append(r.problems, fmt.Sprintf("%s:%d  %s claims a test but none in its test roots carries that id", c.doc, c.line, c.id))
+		case (c.status == "🔜" || c.status == "⏳") && len(files) > 0:
+			r.problems = append(r.problems, fmt.Sprintf("%s:%d  %s is %s but %s carries that id", c.doc, c.line, c.id, c.status, files[0]))
+		case want != "" && c.link != "" && c.link != want:
+			r.problems = append(r.problems, fmt.Sprintf("%s:%d  %s links to %s, but the test is %s", c.doc, c.line, c.id, c.link, files[0]))
+		}
+	}
+	for _, d := range docs {
+		for _, id := range sortedKeys(r.byDoc[d.path]) {
+			if !seen[d.path][id] {
+				r.problems = append(r.problems, fmt.Sprintf("%s  is in %s but not in %s, the table that reads it", id, r.byDoc[d.path][id][0], d.path))
+			}
+		}
+	}
+	r.problems = append(r.problems, strays...)
+	return r, nil
+}
+
+// under — 테스트 파일 f(리포 루트 기준)가 시험 자리 rt 안에 있는가.
+func under(f, rt string) bool {
+	return rt == "." || strings.HasPrefix(f, rt+"/")
+}
+
+func ownedByAny(docs []docSpec, k string) bool {
+	for _, d := range docs {
+		if containsStr(d.owned, k) {
+			return true
+		}
+	}
+	return false
+}
+
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, "✗ checkcases:", err)
 	os.Exit(1)
@@ -201,8 +283,9 @@ func fail(err error) {
 
 // ── 설정 ───────────────────────────────────────────────────────────────────
 
-// loadDocs — docs.tsv 를 읽는다. 한 줄에 하나, 탭으로 나눈 세 칸(경로·owned·external)이다.
-// 칸 안의 접두어는 쉼표로 잇고, 없으면 `-` 를 적는다. 정렬을 위해 탭을 여럿 써도 된다.
+// loadDocs — docs.tsv 를 읽는다. 한 줄에 하나, 탭으로 나눈 세 칸(경로·owned·external)과 넣어도
+// 되는 넷째 칸(시험 자리)이다. 칸 안의 접두어 · 자리는 쉼표로 잇고, 접두어가 없으면 `-` 를 적는다.
+// 넷째 칸이 없으면 리포 전체(`.`)다. 정렬을 위해 탭을 여럿 써도 된다.
 //
 // **잘못된 행은 고쳐 읽지 않고 막는다.** 칸 수가 다른 것, 리포 밖이나 정규형이 아닌 경로, 같은
 // 경로가 두 번 나오는 것, 엔진이 모르는 접두어, 빈 항목·중복 항목, 아무 접두어도 다루지 않는
@@ -227,8 +310,8 @@ func loadDocs(file string) ([]docSpec, error) {
 				f = append(f, s)
 			}
 		}
-		if len(f) != 3 {
-			return nil, fmt.Errorf("%s: want 3 tab-separated fields (path, owned, external), got %d", at, len(f))
+		if len(f) != 3 && len(f) != 4 {
+			return nil, fmt.Errorf("%s: want 3 or 4 tab-separated fields (path, owned, external[, test roots]), got %d", at, len(f))
 		}
 		p := f[0]
 		if !filepath.IsLocal(filepath.FromSlash(p)) || path.Clean(p) != p {
@@ -247,6 +330,21 @@ func loadDocs(file string) ([]docSpec, error) {
 		}
 		if len(d.owned)+len(d.external) == 0 {
 			return nil, fmt.Errorf("%s: %s classifies no prefix", at, p)
+		}
+		d.roots = []string{"."}
+		if len(f) == 4 {
+			d.roots = nil
+			for _, rt := range strings.Split(f[3], ",") {
+				switch {
+				case rt == "":
+					return nil, fmt.Errorf("%s: empty test root in %q", at, f[3])
+				case rt != "." && (!filepath.IsLocal(filepath.FromSlash(rt)) || path.Clean(rt) != rt):
+					return nil, fmt.Errorf("%s: test root %q must be a clean path relative to the repo root", at, rt)
+				case containsStr(d.roots, rt):
+					return nil, fmt.Errorf("%s: test root %s repeated", at, rt)
+				}
+				d.roots = append(d.roots, rt)
+			}
 		}
 		for _, r := range []struct {
 			name string
@@ -314,7 +412,12 @@ func scanTests(root string) (map[string][]string, error) {
 		if err != nil {
 			return fmt.Errorf("%s: %w", p, err)
 		}
-		rel := strings.TrimPrefix(filepath.ToSlash(p), "./")
+		// 시험 자리와 견주므로 **root 기준 경로**로 든다.
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
 		for _, g := range f.Comments {
 			for _, id := range ids(g.Text()) {
 				if !contains(out[id], rel) {
@@ -414,7 +517,7 @@ func scanDoc(root string, d docSpec) ([]docCase, []string, []string, error) {
 
 // rewrite — 번호 칸을 링크로 바꾼다. 굵게가 대괄호 밖이었는지 안이었는지, 상태 표시가
 // 있었는지를 그대로 지킨다. 모양이 달라지면 사람이 diff를 못 읽는다.
-func rewrite(d docSpec, lines []string, all []docCase, tests map[string][]string) int {
+func rewrite(d docSpec, lines []string, all []docCase, tests map[string][]string) int { // tests: 이 표에 속한 것만
 	n := 0
 	for _, c := range all {
 		if c.doc != d.path {
