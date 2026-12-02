@@ -791,6 +791,22 @@ func logicalLines(lines []string) []logicalLine {
 	return out
 }
 
+// draftHeading — 날짜가 아직 없는 판 절(작성 중)의 제목.
+var draftHeading = regexp.MustCompile(`^## (v\d+\.\d+\.\d+): `)
+
+// firstDraft — 맨 처음 나오는 판 절 제목의 판 번호(날짜가 없을 때만). 없으면 빈 문자열.
+func firstDraft(lines []string) string {
+	for _, l := range lines {
+		if m := draftHeading.FindStringSubmatch(l); m != nil {
+			if noteHeading.MatchString(l) {
+				return ""
+			}
+			return m[1]
+		}
+	}
+	return ""
+}
+
 // noteHeading — 릴리스 노트의 판 절 제목.
 var noteHeading = regexp.MustCompile(`^## (v\d+\.\d+\.\d+): .*\((\d{4}-\d{2}-\d{2})\)\s*$`)
 
@@ -829,7 +845,13 @@ func compareNotes(en string, enLines []string, ko string, koLines []string) []st
 	add := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
 	es, ks := noteSections(enLines), noteSections(koLines)
 	if len(es) == 0 {
-		return []string{fmt.Sprintf("%s: no release section (## vX.Y.Z: … (YYYY-MM-DD))", en)}
+		// **아직 발행한 판이 없는 리포**(첫 판을 쓰는 중)는 날짜 없는 작성 중 절 하나로 시작한다. 두 판이 같은 판 번호의 작성 중
+		// 절을 맨 위에 두면 받는다. 판 절이 아예 없거나 두 판의 작성 중 판이 다르면 막는다.
+		ed, kd := firstDraft(enLines), firstDraft(koLines)
+		if ed != "" && ed == kd && len(ks) == 0 {
+			return nil
+		}
+		return []string{fmt.Sprintf("%s: no release section (## vX.Y.Z: … (YYYY-MM-DD)), and no draft section of the same version in both editions (english %q, korean %q)", en, ed, kd)}
 	}
 	for i, e := range es {
 		if i >= len(ks) {

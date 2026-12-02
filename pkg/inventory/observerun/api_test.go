@@ -73,7 +73,7 @@ func TestPlaybooksAreCopies(t *testing.T) {
 	}
 }
 
-// IC-U291 — **프로세스를 끝내는 공개 함수는 호출자가 띄운 실행의 표지만 받는다.** FindMarked · KillMarked · Reap에 빈 표지,
+// IC-U291 — **프로세스를 다루는 공개 함수는 표지의 형식이 다르면 찾거나 끝내기 전에 거절한다.** 형식만 본다(호출 조건은 shared.go). FindMarked · KillMarked · Reap에 빈 표지,
 // 실행 ID가 빠졌거나 다른 모양인 표지, 아예 다른 환경 변수를 넘기면 ErrMark이고 아무것도 찾거나 끝내지 않는다. NewRunID로 만든
 // 실행 ID의 표지는 받고, 그 실행의 프로세스가 없으면 빈 결과다.
 func TestKillersTakeOnlyRunMarks(t *testing.T) {

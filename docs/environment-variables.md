@@ -2,9 +2,11 @@ English · [한국어](environment-variables.ko.md)
 
 # Environment variables
 
-[Overview](../README.md) · [Operator guide](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.md) · [Build](build.md)
+[Overview](../README.md) · [Operator guide (v0.33.0)](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.md) · [Build](build.md)
 
-The environment variables pqcaton reads. Secrets are read only from the environment (or from the file named below) and are not written to
+The environment variables pqcaton reads. The links to the operator guide go to the last version with the screen in this repository
+(v0.33.0), whose screen numbers differ from today's (01 Observation is that version's 03 Observation; the mapping is in the
+[compatibility table](compatibility.md)). Secrets are read only from the environment (or from the file named below) and are not written to
 the workspace, processing records, logs, error messages or the screen.
 
 ## Running

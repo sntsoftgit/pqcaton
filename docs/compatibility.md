@@ -5,7 +5,7 @@ English · [한국어](compatibility.ko.md)
 <!-- SPDX-FileCopyrightText: 2026 SNT Soft Co., Ltd. -->
 <!-- SPDX-License-Identifier: BUSL-1.1 -->
 
-[Overview](../README.md) · [Release notes](../RELEASE_NOTES.md) · [Operator guide](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.md)
+[Overview](../README.md) · [Release notes](../RELEASE_NOTES.md) · [Operator guide (v0.33.0)](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.md)
 
 For each pqcaton version, the version of upstream [pqcota](https://github.com/randyinthedev-hash/pqcota) to use with it. **The latest
 upstream release is not automatically the right one.** pqcaton normalizes observation results with the ruleset of the upstream library
@@ -21,8 +21,17 @@ snapshot fingerprints**, so versions with different rulesets cannot be mixed. "E
 from start to finish (observe → reconcile → judge → approve → generate → apply → roll back). The sources are that version's section of
 the [release notes](../RELEASE_NOTES.md) (v0.27.1 and earlier: the Korean edition [RELEASE_NOTES.ko.md](../RELEASE_NOTES.ko.md)) and the ruleset constant read from that upstream version's source.
 
-**Each row uses the screen numbers of that version.** The screen numbers changed after v0.33.0; the mapping is in the table
-of [section 9 of the operator guide](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.md#9-upgrading).
+**Each row uses the screen numbers of that version.** After v0.33.0 the screens (now in the screen repository pqcaton-ui) went
+from six to four. The mapping:
+
+| Screens up to v0.33.0 | Screens after it |
+|---|---|
+| 01 Declaration | 01 Observation → target nodes and expected state |
+| 02 Scope | 01 Observation → asset scope → edit rules |
+| 03 Observation | 01 Observation |
+| 04 Reconciliation | 02 Reconciliation |
+| 05 Judgment | 03 Judgment |
+| 06 Approval · generation | 04 Provisioning |
 
 | pqcaton | Pinned pqcota | Ruleset | End-to-end | Conditions |
 |---|---|---|---|---|

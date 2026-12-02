@@ -2,9 +2,10 @@
 
 # 환경 변수
 
-[개요](../README.ko.md) · [운영자 안내서](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md) · [빌드](build.ko.md)
+[개요](../README.ko.md) · [운영자 안내서(v0.33.0)](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md) · [빌드](build.ko.md)
 
-pqcaton이 읽는 환경 변수입니다. 비밀값은 환경 변수(또는 아래에 적은 파일)로만 받고, 작업 폴더 · 처리 기록 · 로그 · 오류 문구 ·
+pqcaton이 읽는 환경 변수입니다. 운영자 안내서로 가는 링크는 화면이 이 리포에 있던 마지막 판(v0.33.0)의 것이고, 그 판의 화면 번호는
+지금과 다릅니다(01 관측은 그 판의 03 관측입니다. 대응은 [판별 표](compatibility.ko.md)). 비밀값은 환경 변수(또는 아래에 적은 파일)로만 받고, 작업 폴더 · 처리 기록 · 로그 · 오류 문구 ·
 화면에 적지 않습니다.
 
 ## 실행

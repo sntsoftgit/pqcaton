@@ -7,11 +7,17 @@ package observerun
 // 프로세스 표시(모두 화면 리포에 있다)도 같은 규칙을 써야 해서 내보낸다. 여기 있는 것은 모두 화면 쪽에 호출처가 있다
 // (분리안 15절). 04 실행부를 공개 쪽으로 옮기면 이 목록을 다시 줄인다.
 //
-// **프로세스를 끝내는 함수(FindMarked · KillMarked · Reap)의 대상**: 호출자가 Marker(id)를 환경에 넣어 직접 띄운 실행의
-// 프로세스뿐이다. id는 NewRunID가 만든 실행 ID여야 하고, 다른 모양의 표지를 넘기면 ErrMark로 거절하고 아무것도 찾거나 끝내지
-// 않는다. 찾는 범위는 이 프로세스와 같은 사용자의 프로세스이고, 그 가운데 표지를 환경에 가진 것과, 환경을 읽을 수 없지만 부모나
-// 같은 묶음의 살아 있는 표지 구성원으로 증명되는 것만 끝낸다. Mark.Suspect(기록된 프로세스 묶음 번호)로는 아무것도 끝내지
-// 않는다. 그 묶음에 증명되지 않는 프로세스가 남았는지 확인하는 데만 쓴다.
+// **프로세스를 다루는 함수(FindMarked · KillMarked · Reap)의 호출 조건과 보장**을 나눠 적는다.
+//
+// 호출 조건(부르는 쪽이 지킨다): 호출자는 **자신이 시작했거나 복구를 맡은 실행**의 표지만 넘긴다. 표지는 그 실행을 띄울 때
+// 환경에 넣은 Marker(id) 그대로이고, id는 NewRunID가 만든 실행 ID다. 이 함수들은 그 실행을 호출자가 정말 시작했는지, 그 ID를
+// 호출자가 발급받았는지는 확인하지 않는다(별도의 소유권 증명은 없다).
+//
+// 함수가 보장하는 것: (1) 표지가 Marker(<실행 ID 모양>)이 아니면 프로세스를 찾거나 끝내기 **전에** ErrMark를 돌려준다(빈 표지 ·
+// 다른 환경 변수 · 다른 모양의 ID). 검사는 표지 문자열의 형식만 본다. (2) 찾는 범위는 이 프로세스와 같은 사용자의 프로세스이고, 그
+// 가운데 그 표지를 환경에 가진 것과, 환경을 읽을 수 없지만 부모나 같은 묶음의 살아 있는 표지 구성원으로 증명되는 것만 끝낸다.
+// (3) Mark.Suspect(기록된 프로세스 묶음 번호)로는 아무것도 끝내지 않는다. 그 묶음에 증명되지 않는 프로세스가 남았는지 확인하는
+// 데만 쓴다.
 
 import (
 	"errors"
@@ -21,9 +27,8 @@ import (
 	"time"
 )
 
-// ErrMark — 표지가 Marker(NewRunID가 만든 실행 ID)의 모양이 아니다. 빈 표지나 다른 실행 ID 모양으로는 프로세스를 찾거나 끝내지
-// 않는다.
-var ErrMark = errors.New("observerun: the mark is not Marker(<run id>) of a run this process started")
+// ErrMark — 표지가 Marker(<실행 ID 모양>)의 형식이 아니다. 형식만 보며, 그 실행을 누가 시작했는지는 보지 않는다(머리 주석).
+var ErrMark = errors.New("observerun: the mark is not of the form Marker(<run id>)")
 
 var markShape = regexp.MustCompile(`^PQCATON_RUN=[0-9]{8}T[0-9]{6}-[0-9a-f]{12}$`)
 
@@ -43,7 +48,7 @@ type (
 	Proc = markedProc
 )
 
-// FindMarked — 이 실행의 것으로 증명되는 프로세스(표지로 찾는다). 대상은 머리 주석.
+// FindMarked — 이 실행의 것으로 증명되는 프로세스(표지로 찾는다). 호출 조건과 보장은 머리 주석.
 func FindMarked(m Mark) ([]Proc, error) {
 	if err := checkMark(m); err != nil {
 		return nil, err
@@ -51,7 +56,8 @@ func FindMarked(m Mark) ([]Proc, error) {
 	return markedProcs(m)
 }
 
-// KillMarked — 표지를 가진 프로세스를 끝낸다(알리고, grace까지 기다리고, 남으면 강제로). 끝내 남은 것을 돌려준다. 대상은 머리 주석.
+// KillMarked — 표지를 가진 프로세스를 끝낸다(알리고, grace까지 기다리고, 남으면 강제로). 끝내 남은 것을 돌려준다. 호출 조건과
+// 보장은 머리 주석.
 func KillMarked(m Mark, grace time.Duration) ([]Proc, error) {
 	if err := checkMark(m); err != nil {
 		return nil, err
@@ -59,9 +65,9 @@ func KillMarked(m Mark, grace time.Duration) ([]Proc, error) {
 	return killMarked(m, grace)
 }
 
-// Reap — 호출자가 띄운 실행 하나의 프로세스를, 다 끝났다고 확인될 때까지 끝낸다(연속 두 번 빈 검색). m.Marker는 그 실행을 띄울 때
-// 환경에 넣은 Marker(id) 그대로여야 하고, 아니면 ErrMark다. m.Suspect에 든 묶음에 증명되지 않는 프로세스가 남으면 그것을 돌려주고
-// 오류다(끝내지는 않는다). 대상의 범위는 머리 주석.
+// Reap — 실행 하나의 프로세스를, 다 끝났다고 확인될 때까지 끝낸다(연속 두 번 빈 검색). 호출자는 자신이 시작했거나 복구를 맡은
+// 실행의 표지(그 실행을 띄울 때 환경에 넣은 Marker(id))를 넘긴다. 표지의 형식이 다르면 찾거나 끝내기 전에 ErrMark다. m.Suspect에
+// 든 묶음에 증명되지 않는 프로세스가 남으면 그것을 돌려주고 오류다(끝내지는 않는다). 호출 조건과 보장은 머리 주석.
 func Reap(m Mark, grace time.Duration) ([]Proc, error) {
 	if err := checkMark(m); err != nil {
 		return nil, err

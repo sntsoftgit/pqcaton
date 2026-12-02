@@ -346,3 +346,31 @@ func TestReleaseNotesPairsCompareBySection(t *testing.T) {
 	m["RN.ko.md"] = strings.Replace(m["RN.ko.md"], "## v1.2.2: 옛 판 (2026-11-10)", "## 옛 판", 1)
 	expect(t, runN(m), "v1.2.3 is not in RN.ko.md")
 }
+
+// IC-DC16 — **아직 발행한 판이 없는 리포의 노트는 작성 중 절 하나로 시작할 수 있다.** 두 판이 맨 위에 같은 판 번호의 날짜 없는 절을
+// 두면 받는다. 판 절이 아예 없거나, 두 판의 작성 중 판이 다르거나, 한쪽에만 발행한 판이 있으면 막는다. 발행 이력이 없는데 이력처럼
+// 보이는 절을 지어 넣지 않게 하려는 것이다.
+func TestReleaseNotesMayStartWithADraft(t *testing.T) {
+	notes := func() memFS {
+		m := good()
+		m["RN.md"] = "English · [KO](RN.ko.md)\n\n# Release notes\n\n## v0.1.0: in progress\n\n- first\n"
+		m["RN.ko.md"] = "[English](RN.md) · KO\n\n# 릴리스 노트\n\n## v0.1.0: 작성 중\n\n- 처음\n"
+		return m
+	}
+	cfg := testCfg
+	cfg.notes = map[string]bool{"RN.md": true}
+	runN := func(m memFS) []string { return checkIn(m, m.files(), cfg) }
+	expect(t, runN(notes()))
+	for name, tc := range map[string]struct{ file, from, to string }{
+		"no section":          {"RN.md", "## v0.1.0: in progress", "## Next"},
+		"different drafts":    {"RN.ko.md", "## v0.1.0: 작성 중", "## v0.2.0: 작성 중"},
+		"released only in ko": {"RN.ko.md", "- 처음\n", "- 처음\n\n## v0.0.9: 옛 판 (2026-11-10)\n\n**Apache-2.0 전환: 2030-11-10**\n"},
+	} {
+		m := notes()
+		if !strings.Contains(m[tc.file], tc.from) {
+			t.Fatalf("%s: fixture lacks %q", name, tc.from)
+		}
+		m[tc.file] = strings.Replace(m[tc.file], tc.from, tc.to, 1)
+		expect(t, runN(m), "no release section")
+	}
+}

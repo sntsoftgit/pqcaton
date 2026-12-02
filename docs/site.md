@@ -55,7 +55,7 @@ does not fetch pqcota's tools when building. The changes:
 
 | File | Changed for pqcaton |
 |---|---|
-| `assemble.py` | One repository instead of five, pqcaton's destinations, `saas/` and the old-address pages left out, the first page and `ui-next.html` as site files, and a link that leaves the repository, points to nothing or is absolute stops the build instead of being kept |
+| `assemble.py` | One repository instead of five, pqcaton's destinations, `saas/` and the old-address pages left out, the first page and `ui-next.html` as site files, and a link that leaves the repository, points to nothing or is absolute stops the build instead of being kept, and a link pinned to a version tag stays at that tag |
 | `build.sh` | The version from the tag that points at `HEAD` (development otherwise), the Python and `pip freeze` checks, all `docs/*.md` kept at their old addresses, the hand-written pages' links to `main` pinned to the build's version, `stamp.py`, the mark and favicon copied from `docs/images`, and `docs/images` kept at `images/` for the hand-written pages' favicon |
 | `check_site.py` | Also `<link>`, `<img>` and `<script>`, the kept source documents, the missing prefix and leaving the site as named problems, links to this repository's `main`, and the language marker words |
 | `langswitch.py` | `ui-next.html` is left alone as a hand-written page |

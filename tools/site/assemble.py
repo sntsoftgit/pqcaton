@@ -68,7 +68,7 @@ def discover(root, lang):
 
 
 LINK = re.compile(r'(!?)\[((?:[^\[\]]|!\[[^\]]*\]\([^)]*\))*)\]\(([^)\s]+)((?:\s+"[^"]*")?)\)')
-GH = re.compile(r'https://github\.com/%s/%s/(blob|tree)/(?:main|v[\w.]+)/([^#]*)(?:#(.*))?$' % (ORG, REPO))
+GH = re.compile(r'https://github\.com/%s/%s/(blob|tree)/(main|v[\w.]+)/([^#]*)(?:#(.*))?$' % (ORG, REPO))
 MAP, OTHER = {}, {}   # 이 언어 트리의 (경로 → 자리), 다른 언어 트리의 (경로 → 자리)
 
 
@@ -118,7 +118,12 @@ def rewrite(text, src, ref, root, stats, problems):
                 return m.group(0)
             gm = GH.match(target)
             if gm:
-                new = resolve(gm.group(2).rstrip("/"), gm.group(3) or "", gm.group(1))
+                # 판 태그에 고정한 링크는 그 판의 문서를 일부러 가리킨 것이다(예: 화면을 떼어 낸 뒤 v0.33.0의 운영자 안내서 · 화면
+                # 절차). 파일이 지금도 있어도 내용은 그 판의 것이므로, 지금 판으로 다시 잇지 않고 그 태그 주소 그대로 둔다.
+                if gm.group(2) != "main":
+                    stats["pinned to an earlier tag"] += 1
+                    return m.group(0)
+                new = resolve(gm.group(3).rstrip("/"), gm.group(4) or "", gm.group(1))
                 return m.group(0) if new is None else "%s[%s](%s%s)" % (bang, label, new, title)
             if re.match(r"(https?:|mailto:)", target):
                 stats["external"] += 1

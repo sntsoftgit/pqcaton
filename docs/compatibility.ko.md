@@ -5,7 +5,7 @@
 <!-- SPDX-FileCopyrightText: 2026 SNT Soft Co., Ltd. -->
 <!-- SPDX-License-Identifier: BUSL-1.1 -->
 
-[개요](../README.ko.md) · [릴리스 노트](../RELEASE_NOTES.ko.md) · [운영자 안내서](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md)
+[개요](../README.ko.md) · [릴리스 노트](../RELEASE_NOTES.ko.md) · [운영자 안내서(v0.33.0)](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md)
 
 pqcaton의 판마다 함께 쓰는 상류 [pqcota](https://github.com/randyinthedev-hash/pqcota)의 판입니다. **상류의 최신판을 쓰면 되는 것이
 아닙니다.** pqcaton은 관측 결과를 자기 안에 든 상류 라이브러리의 규칙 묶음으로 정규화하고, 계획의 근거에 그 스냅샷 지문을
@@ -19,8 +19,17 @@ pqcaton의 판마다 함께 쓰는 상류 [pqcota](https://github.com/randyinthe
 없습니다. 「종단 검증」은 상류를 그 판으로 받아 데모를 끝까지(관측 → 대조 → 판정 → 승인 → 생성 → 적용 → 되돌림) 돌린 판입니다.
 근거는 [릴리스 노트](../RELEASE_NOTES.ko.md)의 그 판 절과, 상류 그 판의 소스에서 읽은 규칙 판 상수입니다.
 
-**행마다 화면 번호는 그 판의 번호입니다.** v0.33.0 뒤에 화면 번호가 바뀌었습니다. 대응은
-[운영자 안내서 9절](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md#9-판-올리기)의 표에 있습니다.
+**행마다 화면 번호는 그 판의 번호입니다.** v0.33.0 뒤에 화면(지금은 화면 리포 pqcaton-ui)의 번호가 여섯에서 넷으로
+바뀌었습니다. 대응은 아래와 같습니다.
+
+| v0.33.0까지의 화면 | 그 뒤의 화면 |
+|---|---|
+| 01 선언 | 01 관측 → 대상 노드와 기대 상태 |
+| 02 스코프 | 01 관측 → 자산 스코프 → 규칙 고치기 |
+| 03 관측 | 01 관측 |
+| 04 대조 | 02 대조 |
+| 05 판정 | 03 판정 |
+| 06 승인 · 생성 | 04 프로비저닝 |
 
 | pqcaton | 고정한 pqcota | 규칙 묶음 | 종단 검증 | 함께 쓰는 조건 |
 |---|---|---|---|---|

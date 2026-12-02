@@ -52,7 +52,7 @@
 
 | 파일 | pqcaton에 맞게 고친 것 |
 |---|---|
-| `assemble.py` | 리포 다섯 대신 하나, pqcaton의 사이트 자리, `saas/`와 옛 자리 안내 쪽 빼기, 첫 화면과 `ui-next.html`을 사이트 파일로, 리포 밖 · 없는 파일 · 절대 경로 링크는 남기지 않고 빌드를 멈춤 |
+| `assemble.py` | 리포 다섯 대신 하나, pqcaton의 사이트 자리, `saas/`와 옛 자리 안내 쪽 빼기, 첫 화면과 `ui-next.html`을 사이트 파일로, 리포 밖 · 없는 파일 · 절대 경로 링크는 남기지 않고 빌드를 멈춤, 판 태그에 고정한 링크는 그 태그 주소 그대로 |
 | `build.sh` | 판을 `HEAD`를 가리키는 태그에서 구함(아니면 개발판), Python과 `pip freeze` 검사, 모든 `docs/*.md`를 옛 주소에 남김, 손으로 쓴 쪽의 `main` 링크를 빌드의 판으로 고정, `stamp.py`, 앰블럼과 파비콘을 `docs/images`에서 복사, 손으로 쓴 쪽의 파비콘용으로 `docs/images`를 `images/`에 둠 |
 | `check_site.py` | `<link>` · `<img>` · `<script>`까지, 옛 주소로 남긴 원본 문서, 접두어 빠짐과 사이트 밖을 문제로 이름 붙임, 이 리포 `main` 링크, 언어 표시 낱말 |
 | `langswitch.py` | 손으로 쓴 쪽인 `ui-next.html`은 건드리지 않음 |
