@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory"
 )
@@ -69,5 +70,35 @@ func TestPlaybooksAreCopies(t *testing.T) {
 	if !bytes.Equal(observePlaybook, want["pqcaton observation"]) || !bytes.Equal(checkPlaybook, want["pqcaton observation check"]) ||
 		!bytes.Equal(cleanupPlaybook, want["pqcaton observation cleanup"]) {
 		t.Error("the playbooks the runs use changed")
+	}
+}
+
+// IC-U291 — **프로세스를 끝내는 공개 함수는 호출자가 띄운 실행의 표지만 받는다.** FindMarked · KillMarked · Reap에 빈 표지,
+// 실행 ID가 빠졌거나 다른 모양인 표지, 아예 다른 환경 변수를 넘기면 ErrMark이고 아무것도 찾거나 끝내지 않는다. NewRunID로 만든
+// 실행 ID의 표지는 받고, 그 실행의 프로세스가 없으면 빈 결과다.
+func TestKillersTakeOnlyRunMarks(t *testing.T) {
+	for _, m := range []string{"", "PQCATON_RUN=", "PQCATON_RUN=abc", "PQCATON_RUN=20261029T000000-ZZZZZZZZZZZZ",
+		"PQCATON_RUN=20261029T000000-000000000000\x00", "PATH=/usr/bin", " PQCATON_RUN=20261029T000000-000000000000"} {
+		mark := Mark{Marker: m}
+		if ps, err := FindMarked(mark); !errors.Is(err, ErrMark) || ps != nil {
+			t.Errorf("FindMarked(%q) = %v, %v", m, ps, err)
+		}
+		if ps, err := KillMarked(mark, time.Millisecond); !errors.Is(err, ErrMark) || ps != nil {
+			t.Errorf("KillMarked(%q) = %v, %v", m, ps, err)
+		}
+		if ps, err := Reap(mark, time.Millisecond); !errors.Is(err, ErrMark) || ps != nil {
+			t.Errorf("Reap(%q) = %v, %v", m, ps, err)
+		}
+	}
+	id, err := NewRunID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark := Mark{Marker: Marker(id)}
+	if ps, err := FindMarked(mark); err != nil || len(ps) != 0 {
+		t.Errorf("FindMarked of a fresh run = %v, %v", ps, err)
+	}
+	if ps, err := Reap(mark, time.Millisecond); err != nil || len(ps) != 0 {
+		t.Errorf("Reap of a fresh run = %v, %v", ps, err)
 	}
 }
