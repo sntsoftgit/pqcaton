@@ -312,8 +312,8 @@ var (
 			"no candidates, so write them by the rule above."}
 	tDeclEdges     = T{KO: "통신 엣지", EN: "Communication edges"}
 	tDeclEdgesHint = T{
-		KO: "<b>이 노드가 저 노드와 이렇게 통신한다</b>는 선언입니다. 포트까지 같아야 관측된 엣지와 맞습니다.",
-		EN: "This node talks to that node like this — the port must match too."}
+		KO: "<b>이 노드가 저 노드와 이렇게 통신한다</b>는 선언입니다. 여는 쪽과 받는 쪽에는 <b>노드 ID</b>를 적습니다(별칭이나 관측된 이름이 아닙니다). 포트는 <b>받는 쪽(도착지)이 연결을 받는 포트</b>입니다. 여는 쪽의 포트는 적지 않습니다. 포트까지 같아야 관측된 엣지와 맞습니다.",
+		EN: "This node talks to that node like this. Write <b>node IDs</b> for the opening and the accepting side (not aliases or observed names). The port is <b>the port the accepting side (the destination) takes the connection on</b>; the port of the opening side is not written. The port must match too."}
 
 	tDeclSave     = T{KO: "저장", EN: "Save"}
 	tDeclSaveHint = T{
@@ -385,7 +385,11 @@ var (
 	tColSrc              = T{KO: "보내는 쪽", EN: "From"}
 	tColDst              = T{KO: "받는 쪽", EN: "To"}
 	tColPort             = T{KO: "포트", EN: "Port"}
-	tColProto            = T{KO: "프로토콜", EN: "Protocol"}
+	// 통신 엣지를 적는 표의 열 제목. 무엇을 적는 칸인지(노드 ID, 받는 쪽의 포트)를 제목이 말한다.
+	tColSrcID   = T{KO: "여는 쪽 노드 ID", EN: "Opening side (node ID)"}
+	tColDstID   = T{KO: "받는 쪽 노드 ID", EN: "Accepting side (node ID)"}
+	tColDstPort = T{KO: "받는 쪽 포트", EN: "Port on the accepting side"}
+	tColProto   = T{KO: "프로토콜", EN: "Protocol"}
 )
 
 // ── 리뷰 큐 ────────────────────────────────────────────────────────────────
@@ -670,9 +674,12 @@ var (
 
 	tSurveyEdges     = T{KO: "통신 엣지", EN: "Communication edges"}
 	tSurveyEdgesHint = T{
-		KO: "선언과 대조해 구분한 세 가지 상태, 그리고 협상된 통신의 양자내성 등급입니다.",
-		EN: "Three states against the declaration, and the quantum-resistance grade of " +
-			"each negotiated connection."}
+		KO: "선언과 대조해 구분한 세 가지 상태, 그리고 협상된 통신의 양자내성 등급입니다. 통신은 여는 노드와 받는 노드가 각자 기록하지만 한 건으로 셉니다. " +
+			"「여는 쪽 노드에서」 · 「받는 쪽 노드에서」는 그쪽 노드의 선언과 그쪽 노드의 기록만으로 정한 결과이고, 그쪽에 선언도 기록도 없으면 줄표입니다. " +
+			"「대조」는 줄표를 뺀 두 결과 가운데 UNDECLARED · UNOBSERVED · CONFIRMED 순으로 앞선 것입니다. 「어느 쪽에서든」은 쪽을 적지 않은 선언으로, 어느 노드의 기록으로든 확인됩니다.",
+		EN: "Three states against the declaration, and the quantum-resistance grade of each negotiated connection. The opening node and the accepting node each record a connection, but it counts once. " +
+			"\"On the opening node\" and \"On the accepting node\" are the results from the declaration and the record of that node alone, with a dash when that node has neither. " +
+			"\"Reconciled\" is the first of UNDECLARED · UNOBSERVED · CONFIRMED among the two results, leaving out a dash. \"either side\" marks a declaration with no side, confirmed by the record of either node."}
 	tSurveyNoEdges = T{KO: "대조할 엣지가 없습니다.", EN: "No edges to reconcile."}
 	tPostures      = T{KO: "🟢 PQC <b>%d</b> · 🔴 고전 <b>%d</b> · ⚪ 불명 <b>%d</b>",
 		EN: "🟢 PQC <b>%d</b> · 🔴 classical <b>%d</b> · ⚪ unknown <b>%d</b>"}
@@ -1089,6 +1096,8 @@ var (
 	tRowNode    = T{KO: "노드", EN: "Node"}
 	tRowAsset   = T{KO: "자산", EN: "Asset"}
 	tRowEdge    = T{KO: "엣지", EN: "Edge"}
+	tRowEdgeOut = T{KO: "여는 통신 %d행, %s", EN: "Opens, row %d, %s"}
+	tRowEdgeIn  = T{KO: "받는 통신 %d행, %s", EN: "Accepts, row %d, %s"}
 	tRowRule    = T{KO: "규칙", EN: "Rule"}
 
 	tStepDeclOpen = T{
@@ -1370,8 +1379,30 @@ var (
 	tObsPartAccess       = T{KO: "관측 실행", EN: "Run the observation"}
 	tObsPartScope        = T{KO: "자산 스코프와 이력 적재", EN: "Asset scope and ingest into the history"}
 	// 01의 「대상 노드」 도움말. 표는 읽기만 하고, 고치는 일은 「노드 추가」 · 「수정」으로 여는 화면에서 한다.
-	tRunChecksPassed = T{KO: "시작 전 점검 %d개 통과", EN: "%d pre-start checks passed"}
-	tEdgesEdit       = T{KO: "기대 통신 편집", EN: "Edit expected communications"}
+	tRunChecksPassed  = T{KO: "시작 전 점검 %d개 통과", EN: "%d pre-start checks passed"}
+	tNodeEdgesOut     = T{KO: "이 노드가 여는 통신", EN: "Communications this node opens"}
+	tNodeEdgesIn      = T{KO: "이 노드가 받는 통신", EN: "Communications this node accepts"}
+	tNodeEdgesOutHint = T{KO: "이 노드가 다른 노드에 여는 연결 가운데 이 노드에서 관측되기를 기대하는 것을 적습니다. 여는 쪽은 이 노드라 따로 적지 않습니다. 받는 쪽에는 노드 ID를, 포트에는 받는 쪽(도착지)이 연결을 받는 포트를 적습니다.", EN: "Write the connections this node opens to other nodes that you expect to be observed on this node. The opening side is this node, so it is not typed. Write the node ID of the accepting side and the port the accepting side (the destination) takes the connection on."}
+	tNodeEdgesInHint  = T{KO: "이 노드가 받는 연결 가운데 이 노드에서 관측되기를 기대하는 것을 적습니다. 받는 쪽은 이 노드라 따로 적지 않습니다. 여는 쪽에는 노드 ID를 적고, 등록하지 않은 상대는 IP를 적습니다. 포트는 이 노드가 연결을 받는 포트입니다.", EN: "Write the connections this node accepts that you expect to be observed on this node. The accepting side is this node, so it is not typed. Write the node ID of the opening side, or the IP of a peer that is not registered. The port is the one this node takes the connection on."}
+	tExpectNodeHint   = T{KO: "여기 적은 기대는 이 노드의 기록으로만 확인됩니다. 같은 통신을 상대 노드도 기대한다면 그 노드의 화면에서 따로 적습니다. 한쪽을 고치거나 지워도 다른 쪽은 그대로입니다. 「어느 쪽에서든 관측」은 쪽을 적지 않은 예전 선언이고 어느 노드의 기록으로든 확인됩니다. 「이 노드의 기대로 전환」을 고르고 저장하면 이 노드의 기대가 되고, 상대 노드의 기록으로는 더 확인되지 않습니다.", EN: "An expectation written here is confirmed only by the record of this node. If the peer node expects the same connection too, write it on the screen of that node. Editing or removing one side leaves the other. \"Observed on either side\" is an older declaration with no side, confirmed by the record of either node. Choosing \"Make it this node's expectation\" and saving turns it into the expectation of this node, and the record of the peer node no longer confirms it."}
+	tExpectHint       = T{KO: "「기대하는 쪽」은 그 통신이 어느 노드에서 관측되기를 기대하는지입니다. 여는 쪽 노드 · 받는 쪽 노드를 고르면 그 노드의 기록으로만 확인되고, 「어느 쪽에서든」은 어느 노드의 기록으로든 확인됩니다. 같은 통신을 두 노드가 각자 기대하면 줄을 둘 적습니다.", EN: "\"Expected on\" says on which node the connection is expected to be observed. With the opening node or the accepting node chosen, only the record of that node confirms it; \"either side\" is confirmed by the record of either node. When both nodes expect the same connection, write two lines."}
+	tColSideSrc       = T{KO: "여는 쪽 노드에서", EN: "On the opening node"}
+	tColSideDst       = T{KO: "받는 쪽 노드에서", EN: "On the accepting node"}
+	tColExpect        = T{KO: "기대하는 쪽", EN: "Expected on"}
+	tColExpectNode    = T{KO: "기대", EN: "Expectation"}
+	tColPeerSrc       = T{KO: "여는 쪽 (노드 ID 또는 IP)", EN: "Opening side (node ID or IP)"}
+	tColOwnPort       = T{KO: "이 노드의 포트", EN: "Port on this node"}
+	tExpectOptEither  = T{KO: "어느 쪽에서든", EN: "either side"}
+	tExpectOptSrc     = T{KO: "여는 쪽 노드", EN: "the opening node"}
+	tExpectOptDst     = T{KO: "받는 쪽 노드", EN: "the accepting node"}
+	tExpectEither     = T{KO: "어느 쪽에서든 관측", EN: "Observed on either side"}
+	tExpectThis       = T{KO: "이 노드의 기대", EN: "This node's expectation"}
+	tExpectEitherDrop = T{KO: "삭제하면 양쪽 노드 화면에서 함께 사라집니다", EN: "Removing it takes it off the screens of both nodes"}
+	tRemoveEitherAsk  = T{KO: "이 통신 줄은 어느 쪽에서든 관측되면 맞는 예전 선언입니다. 지우면 양쪽 노드 화면에서 함께 사라집니다. 지울까요? 저장해야 파일에서 빠집니다.", EN: "This line is an older declaration that either side confirms. Removing it takes it off the screens of both nodes. Remove it? It leaves the file only when you save."}
+	tSetDeclEdit      = T{KO: "선언", EN: "Declaration"}
+	tSetDeclEditGo    = T{KO: "조직과 선언 전체 편집", EN: "Edit the organization and the whole declaration"}
+	tSetDeclEditHow   = T{KO: "조직 이름과 모든 노드 · 통신을 한 화면에서 고칩니다. 노드 하나의 정보와 통신은 01 관측에서 그 노드의 「수정」으로 고칩니다.", EN: "Edit the organization name and every node and communication on one screen. The details and communications of one node are edited with \"Edit\" on that node in 01 Observation."}
+	tExpectConvert    = T{KO: "이 노드의 기대로 전환", EN: "Make it this node's expectation"}
 	// 02: 대조에 쓴 결과와 마지막 관측 실행을 구별해 적는다. 결과가 화면 밖에서 왔으면 관측 시각을 지어내지 않는다.
 	tUsedHead      = T{KO: "대조에 사용한 결과", EN: "Results used for this reconciliation"}
 	tUsedFromRun   = T{KO: "화면에서 돌린 관측의 결과 · 종료 %s · 노드 %d곳 · 파일 %d개", EN: "Results of an observation run from this screen · ended %s · %d nodes · %d files"}
@@ -1383,13 +1414,13 @@ var (
 	tRunLastInfo   = T{KO: "마지막 관측 정보", EN: "Last observation"}
 	tRunLastInfoGo = T{KO: "마지막 관측 정보 보기", EN: "See the last observation"}
 	tObsNodesHelp  = T{
-		KO: "관측할 노드의 목록입니다. 노드를 더하려면 「노드 추가」를, 노드의 정보 · 접속 정보 · 기대 자산을 고치거나 노드를 지우려면 그 줄의 「수정」을 누릅니다. " +
+		KO: "관측할 노드의 목록입니다. 노드를 더하려면 「노드 추가」를, 노드의 정보 · 접속 정보 · 기대 자산 · 기대 통신을 고치거나 노드를 지우려면 그 줄의 「수정」을 누릅니다. " +
 			"접속 정보를 적지 않은 노드는 관측에서만 빠지고, 대조에는 등록한 모든 노드가 남습니다.",
-		EN: "These are the nodes to observe. Use \"Add a node\" to add one, and \"Edit\" on a row to change a node's details, access details and expected assets, or to delete it. " +
+		EN: "These are the nodes to observe. Use \"Add a node\" to add one, and \"Edit\" on a row to change a node's details, access details, expected assets and expected communications, or to delete it. " +
 			"A node without access details is only left out of the observation; reconciliation keeps every registered node."}
 	tObsNodesCols = T{
-		KO: "「관측된 이름」은 마지막 관측 결과에서 그 노드가 나온 이름이고, 결과에 없으면 「관측되지 않음」입니다. 「기대 통신」은 그 노드가 한쪽 끝인 통신의 수입니다.",
-		EN: "\"Observed as\" is the name the node appeared under in the last observation, or \"not observed\" when it is not in the results. \"Expected communications\" counts those with the node at either end."}
+		KO: "「관측된 이름」은 마지막 관측 결과에서 그 노드가 나온 이름이고, 결과에 없으면 「관측되지 않음」입니다. 「기대 통신」은 그 노드가 기대한다고 선언한 통신(여는 통신과 받는 통신)의 수입니다.",
+		EN: "\"Observed as\" is the name the node appeared under in the last observation, or \"not observed\" when it is not in the results. \"Expected communications\" counts the ones that node declared it expects (those it opens and those it accepts)."}
 	tObsDeclLede = T{
 		KO: "관측할 노드를 한 번 등록하고, 그 노드에 있어야 할 암호 자산과 통신을 적습니다. 접속 정보는 같은 노드에 아래에서 채웁니다. 대조는 접속 준비나 관측의 성공과 무관하게 여기 등록한 전부를 대상으로 합니다.",
 		EN: "Register each node to observe once, and write the crypto assets and communications that should be on it. Access details are filled in below for the same node. Reconciliation covers everything registered here, whether or not a node is ready or was observed."}

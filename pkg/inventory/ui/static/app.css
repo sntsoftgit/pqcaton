@@ -483,3 +483,13 @@ body.wb .ui-next fieldset.plain .node { border: 0; padding: 0; }
 .ui-next dl.kv dt { color: var(--muted); }
 .ui-next dl.kv dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 650px) { .ui-next dl.kv { grid-template-columns: 1fr; } }
+
+/* 02 통신 표의 쪽별 결과 칸: 그쪽 노드를 결과 위에 작게 적는다(표를 옆으로 밀어도 어느 노드의 결과인지 읽힌다). */
+table.edges .side-node {
+  display: block;
+  font-size: .8em;
+  color: var(--muted);
+}
+
+/* 노드 화면의 「어느 쪽에서든 관측」 줄: 지우면 양쪽 노드 화면에서 함께 사라진다는 안내를 기대 칸 아래에 한 줄로 둔다. */
+.either-drop { display: block; }

@@ -99,6 +99,10 @@ const (
 	KindNode  = "node"
 	KindAsset = "asset"
 	KindEdge  = "edge"
+	// KindOwnEdge — 노드 하나를 고치는 화면의 통신 줄. 보내는 쪽은 그 노드라 칸이 없다(EdgeOwnField).
+	KindOwnEdge = "ownedge"
+	// KindInEdge — 노드 하나를 고치는 화면의 「받는 통신」 줄. 받는 쪽은 그 노드라 칸이 없다(EdgeInField).
+	KindInEdge = "inedge"
 	// KindHost — 01 관측 화면의 접근 정보 한 줄.
 	KindHost = "host"
 )
@@ -107,7 +111,7 @@ const (
 func ValidKind(kind string) bool {
 	switch kind {
 	// 접근 정보의 줄은 선언의 노드가 정한다. 화면에서 줄을 더하지 않는다(KindHost는 그 표의 이름으로만 쓴다).
-	case KindNode, KindAsset, KindEdge:
+	case KindNode, KindAsset, KindEdge, KindOwnEdge, KindInEdge:
 		return true
 	}
 	return false
@@ -143,12 +147,18 @@ func addRowID(kind string, node int) string {
 	if kind == KindAsset {
 		return "add-asset-" + strconv.Itoa(node)
 	}
+	if kind == KindOwnEdge {
+		kind = KindEdge
+	}
 	return "add-" + kind
 }
 
 func addTarget(kind string, node int) string {
 	if kind == KindAsset {
 		return assetRowsID(node)
+	}
+	if kind == KindOwnEdge {
+		kind = KindEdge
 	}
 	return rowsID(kind)
 }

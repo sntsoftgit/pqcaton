@@ -333,6 +333,10 @@ type DeclView struct {
 	Nodes []DeclNode
 	// Edges — 통신 엣지. 노드 둘을 잇는 것이라 노드 안에 넣지 않는다.
 	Edges []DeclEdge
+	// EdgeHidden — 노드 하나를 다루는 화면에서 숨겨 싣는 통신 줄(다른 노드 사이의 통신). WithNodeEdges가 채운다.
+	EdgeHidden []bool
+	// EdgeTable — 노드 하나를 다루는 화면에서 그 줄이 보이는 표(「여는 통신」 · 「받는 통신」). 숨겨 싣는 줄은 비어 있다.
+	EdgeTable []string
 	// Comment — 생성 도구가 남긴 머리말. 화면에 칸은 없지만 저장에서 사라지면 안 된다.
 	Comment string
 	// Unmatched — 관측에는 있는데 **어느 선언 노드에도 붙지 않은** 노드 이름.
@@ -521,6 +525,11 @@ func groupByNode(d decl.Declaration) []DeclNode {
 // 저장 경로라, 둘로 갈라지면 새로 추가한 줄이 저장에서 빠져도 오류가 보고되지 않는다.
 //
 // node는 자산일 때만 쓴다 — 자산은 어느 노드의 것인지가 폼 이름에 들어간다.
+// RenderEdgeRow — 노드 화면의 「엣지 추가」가 돌려주는 조각(edgeFragment). out · in은 두 표에 지금 있는 줄의 수다.
+func RenderEdgeRow(w io.Writer, l Lang, kind string, i, out, in int) error {
+	return edgeFragment(l, kind, i, out, in).Render(context.Background(), w)
+}
+
 func RenderRow(w io.Writer, l Lang, kind string, node, i int) error {
 	return rowFragment(l, kind, node, i).Render(context.Background(), w)
 }

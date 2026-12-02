@@ -4,6 +4,7 @@
 package decl_test
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -198,5 +199,59 @@ func TestOrgOrDefault(t *testing.T) {
 	}
 	if got := (decl.Declaration{Org: "acme"}).OrgOrDefault(); got != "acme" {
 		t.Errorf("적힌 조직 = %q", got)
+	}
+}
+
+// IC-D39 — **통신 엣지는 어느 노드의 기대인지를 적을 수 있고, 적지 않은 줄은 전과 같은 바이트다.** `expect_at`은 `src`(여는
+// 노드의 기대) · `dst`(받는 노드의 기대)이고, 없으면 쪽을 적지 않은 선언이다. 왕복에서 값이 그대로 남고, 값이 없는 줄에는 칸이
+// 생기지 않는다. 모르는 값은 「어느 쪽에서든」으로 읽지 않고 읽기를 멈춘다. 받는 노드의 기대는 여는 쪽이 등록하지 않은
+// 주소여도 「보내는 쪽 노드가 관리 대상이 아닙니다」로 짚지 않는다(쪽을 적지 않은 줄과 여는 쪽 줄은 전처럼 짚는다).
+func TestEdgeExpectAt(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "declaration.json")
+	in := decl.Declaration{
+		Org: "acme", Scope: []string{"web", "db"},
+		Nodes: []decl.Node{{Name: "web", IPs: []string{"10.0.0.1"}}, {Name: "db", IPs: []string{"10.0.0.2"}}},
+		Edges: []decl.Edge{
+			{Src: "web", Dst: "db", Port: 5432, Proto: "TLS"},
+			{Src: "web", Dst: "db", Port: 5432, Proto: "TLS", ExpectAt: decl.ExpectSrc},
+			{Src: "web", Dst: "db", Port: 5432, Proto: "TLS", ExpectAt: decl.ExpectDst},
+			{Src: "203.0.113.9", Dst: "web", Port: 443, Proto: "TLS", ExpectAt: decl.ExpectDst},
+		},
+	}
+	if err := decl.Save(p, in); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(raw), `"expect_at"`); n != 3 {
+		t.Errorf("the file has %d expect_at fields, want 3 (none on the line with no side):\n%s", n, raw)
+	}
+	out, err := decl.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Edges) != 4 || out.Edges[0].ExpectAt != "" || out.Edges[1].ExpectAt != decl.ExpectSrc || out.Edges[2].ExpectAt != decl.ExpectDst {
+		t.Errorf("the round trip changed which node expects each edge: %+v", out.Edges)
+	}
+	if ps := decl.Check(out); raised(ps, decl.EdgeSrcOffScope) != 0 {
+		t.Errorf("an inbound expectation from an unlisted address is flagged:\n%s", whats(ps))
+	}
+	out.Edges = append(out.Edges, decl.Edge{Src: "203.0.113.9", Dst: "web", Port: 22, Proto: "SSH"},
+		decl.Edge{Src: "203.0.113.9", Dst: "web", Port: 22, Proto: "SSH", ExpectAt: decl.ExpectSrc})
+	if ps := decl.Check(out); raised(ps, decl.EdgeSrcOffScope) != 2 {
+		t.Errorf("an edge whose opening side is not in scope is not flagged when it is not an inbound expectation:\n%s", whats(ps))
+	}
+
+	bad := strings.Replace(string(raw), `"expect_at": "src"`, `"expect_at": "source"`, 1)
+	if bad == string(raw) {
+		t.Fatal("the saved file has no expect_at to break")
+	}
+	if err := os.WriteFile(p, []byte(bad), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decl.Load(p); err == nil || !strings.Contains(err.Error(), "expect_at") {
+		t.Errorf("an unknown expect_at was read: %v", err)
 	}
 }

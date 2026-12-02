@@ -47,6 +47,9 @@ reconciliation. Above all, without "the layers not seen", readers cannot tell wh
 seen in principle."
 
 The core story (against the declaration). **No asset-scope policy applies to edge reconciliation, so it stands as it is.**
+The `[opens: … · accepts: …]` at the end of a line is the result per side: on the opening node and on the accepting node, each
+from the declaration and the record of that node alone, with a dash when that node has neither. A connection is one line. The
+declaration of the demo has lines with no side, so the record of either node confirms them.
 - 🟢 `web-gw→pay-app` MLKEM **CONFIRMED** · 🔴 `web-gw→pay-db` classical **CONFIRMED**
 - 🟢 `web-gw→pay-app` SSH sntrup761 · 🔴 `web-gw→pay-db` SSH curve25519. **Both UNDECLARED.** Managed communication nobody declared is
   actually running

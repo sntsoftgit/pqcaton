@@ -64,7 +64,23 @@ type Edge struct {
 	Dst   string `json:"dst"`
 	Port  uint32 `json:"port"`
 	Proto string `json:"proto"`
+	// ExpectAt — 이 통신이 **어느 노드에서 관측되기를 기대하는가**. 통신 한 건은 여는 노드와 받는 노드가 각자 기록하므로
+	// (상류 netcap v0.18.0부터), 기대도 노드마다 따로 선언한다.
+	//
+	//   - ExpectSrc: 여는 쪽(src) 노드의 「여는 통신」. 그 노드의 기록이 있어야 맞는다.
+	//   - ExpectDst: 받는 쪽(dst) 노드의 「받는 통신」. 그 노드의 기록이 있어야 맞는다. 여는 쪽은 등록하지 않은 상대의
+	//     주소일 수 있다.
+	//   - 비어 있으면 이 칸이 생기기 전의 선언이다: 어느 쪽에서든 관측되면 맞는다.
+	//
+	// 같은 통신에 여는 쪽 줄과 받는 쪽 줄이 따로 있을 수 있고, 한 줄을 고치거나 지워도 다른 줄은 그대로다.
+	ExpectAt string `json:"expect_at,omitempty"`
 }
+
+// ExpectAt의 값.
+const (
+	ExpectSrc = "src"
+	ExpectDst = "dst"
+)
 
 // DefaultOrg — 조직을 적지 않은 선언의 조직. 한 조직만 다루는 자리다.
 const DefaultOrg = "local"
@@ -86,6 +102,14 @@ func Load(path string) (Declaration, error) {
 	}
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return d, fmt.Errorf("declaration file: %w", err)
+	}
+	// 모르는 값을 「어느 쪽에서든」으로 읽으면 오타 하나가 기대를 느슨하게 만든다. 읽지 않고 멈춘다.
+	for _, e := range d.Edges {
+		switch e.ExpectAt {
+		case "", ExpectSrc, ExpectDst:
+		default:
+			return d, fmt.Errorf("declaration file: edge %s→%s: expect_at is %q, want %q, %q or no value", e.Src, e.Dst, e.ExpectAt, ExpectSrc, ExpectDst)
+		}
 	}
 	return d, nil
 }
@@ -310,7 +334,8 @@ func Check(d Declaration) []Problem {
 		}
 	}
 	for _, e := range d.Edges {
-		if e.Src != "" && !inScope[e.Src] {
+		// 받는 쪽 노드가 선언한 「받는 통신」의 여는 쪽은 등록하지 않은 상대(주소)일 수 있다.
+		if e.Src != "" && !inScope[e.Src] && e.ExpectAt != ExpectDst {
 			out = append(out, Problem{
 				Where: fmt.Sprintf("edges/%s→%s", e.Src, e.Dst), Code: EdgeSrcOffScope,
 			})

@@ -152,7 +152,7 @@ templ declRefused(v DeclView) {
 			<ul>
 				for _, e := range v.FieldErrors {
 					<li id={ FieldErrID(e.Field) }>
-						<a href={ templ.SafeURL("#" + FieldID(e.Field)) } data-focus-field>{ e.Label(v.Page.Lang) }</a>: { e.Text(v.Page.Lang) }
+						<a href={ templ.SafeURL("#" + FieldID(e.Field)) } data-focus-field>{ v.errLabel(e) }</a>: { e.Text(v.Page.Lang) }
 					</li>
 				}
 			</ul>

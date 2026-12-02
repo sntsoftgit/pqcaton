@@ -102,7 +102,8 @@ func (s *server) observe(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			for _, e := range wd.decl.Edges {
-				if e.Src == id || e.Dst == id {
+				// 그 노드가 기대한다고 선언한 통신(여는 통신 · 받는 통신)을 센다.
+				if ui.ExpectsEdge(e, id) {
 					v.Hosts[i].WantEdges++
 				}
 			}

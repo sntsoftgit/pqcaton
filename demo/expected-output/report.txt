@@ -32,11 +32,11 @@ mandatory review queue (by priority):
 1   UNOBSERVED   n/a    openssl  libssl
 
 ──────── ③ Communication edges + quantum-resistance grade ────────
-  ⚪ pay-app    → web-gw             TLS    (unknown)                UNOBSERVED
-  🟢 web-gw     → pay-app            SSH    sntrup761x25519-sha512@openssh.com UNDECLARED
-  🟢 web-gw     → pay-app            TLS    X25519MLKEM768           CONFIRMED
-  🔴 web-gw     → pay-db             SSH    curve25519-sha256        UNDECLARED
-  🔴 web-gw     → pay-db             TLS    x25519                   CONFIRMED
+  ⚪ pay-app    → web-gw             :8443  TLS    (unknown)                UNOBSERVED [opens: — · accepts: —]
+  🟢 web-gw     → pay-app            :22    SSH    sntrup761x25519-sha512@openssh.com UNDECLARED [opens: UNDECLARED · accepts: UNDECLARED]
+  🟢 web-gw     → pay-app            :8443  TLS    X25519MLKEM768           CONFIRMED [opens: CONFIRMED · accepts: CONFIRMED]
+  🔴 web-gw     → pay-db             :22    SSH    curve25519-sha256        UNDECLARED [opens: UNDECLARED · accepts: UNDECLARED]
+  🔴 web-gw     → pay-db             :4433  TLS    x25519                   CONFIRMED [opens: CONFIRMED · accepts: CONFIRMED]
 
   grade totals: 🟢 PQC 2 · 🔴 classical 2 · ⚪ unknown 1
 

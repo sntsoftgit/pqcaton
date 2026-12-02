@@ -235,11 +235,14 @@ func focusRow(nodes []DeclNode, focus string) int {
 	return at
 }
 
-// ownErrors — 저장을 막을 칸 가운데 그 노드 줄(과 그 자산)의 것만.
-func ownErrors(errs []DeclFieldError, at int) []DeclFieldError {
+// ownErrors — 저장을 막을 칸 가운데 그 노드 줄(과 그 자산), 그리고 그 화면이 다루는 통신 줄(mine)의 것만.
+func ownErrors(errs []DeclFieldError, at int, mine []bool) []DeclFieldError {
 	var out []DeclFieldError
 	for _, e := range errs {
-		if (e.kind == KindNode || e.kind == KindAsset) && e.node == at {
+		switch {
+		case (e.kind == KindNode || e.kind == KindAsset) && e.node == at:
+			out = append(out, e)
+		case e.kind == KindEdge && e.row < len(mine) && mine[e.row]:
 			out = append(out, e)
 		}
 	}
@@ -247,9 +250,274 @@ func ownErrors(errs []DeclFieldError, at int) []DeclFieldError {
 }
 
 // OwnErrors — 저장을 막은 칸 가운데 그 노드 화면이 다루는 줄의 것만. 노드 하나를 고치는 저장은 다른 줄을 검사하지 않는다.
+// 통신 줄은 WithNodeEdges가 가른 것을 따른다(숨기지 않은 줄이 그 화면의 줄이다).
 func (v DeclView) OwnErrors(focus string) []DeclFieldError {
-	return ownErrors(v.FieldErrors, focusRow(v.Nodes, focus))
+	mine := make([]bool, len(v.Edges))
+	for i := range mine {
+		mine[i] = !v.hideEdge(i)
+	}
+	return ownErrors(v.FieldErrors, focusRow(v.Nodes, focus), mine)
 }
+
+// EdgeExpectField — 통신 줄이 숨겨 싣는 「어느 노드의 기대인가」(`edge.expect.N`).
+const EdgeExpectField = "edge.expect."
+
+// 통신 엣지를 견주는 열쇠. 포트는 숫자로 읽을 수 있으면 숫자의 꼴로 맞춘다. 어느 노드의 기대인지도 열쇠에 든다: 같은 통신의
+// 여는 쪽 줄과 받는 쪽 줄은 서로 다른 줄이다.
+func edgeKey(src, dst, port, proto, expect string) string {
+	return strings.Join([]string{strings.TrimSpace(src), strings.TrimSpace(dst), port, strings.TrimSpace(proto), expect}, "\x00")
+}
+
+// opens — 그 줄이 그 노드의 「여는 통신」인가: 보내는 쪽이 그 노드이고, 받는 쪽 노드의 기대로 적힌 줄이 아니다.
+func opens(src, expect string, names []string) bool {
+	return expect != decl.ExpectDst && sends(src, names)
+}
+
+// accepts — 그 줄이 그 노드의 「받는 통신」인가: 받는 쪽이 그 노드이고, 여는 쪽 노드의 기대로 적힌 줄이 아니다.
+func accepts(dst, expect string, names []string) bool {
+	return expect != decl.ExpectSrc && sends(dst, names)
+}
+
+// ofNode — 그 줄이 그 노드의 기대인가(여는 통신이거나 받는 통신). 쪽을 적지 않은 줄은 양쪽 노드 모두의 화면에 보인다.
+func ofNode(src, dst, expect string, names []string) bool {
+	return opens(src, expect, names) || accepts(dst, expect, names)
+}
+
+// ExpectsEdge — 그 노드가 이 통신을 기대한다고 선언했는가. 01의 노드 표가 「기대 통신」을 이것으로 센다.
+func ExpectsEdge(e decl.Edge, node string) bool {
+	return ofNode(e.Src, e.Dst, e.ExpectAt, []string{node})
+}
+
+func formEdgeKey(e DeclEdge) string {
+	port := strings.Trim(e.Port, " \t")
+	if portRe.MatchString(e.Port) {
+		port = portText(portOf(e.Port))
+	}
+	return edgeKey(e.Src, e.Dst, port, e.Proto, e.ExpectAt)
+}
+
+func fileEdgeKey(e decl.Edge) string {
+	return edgeKey(e.Src, e.Dst, portText(e.Port), e.Proto, e.ExpectAt)
+}
+
+// sends — 그 통신의 보내는 쪽이 그 이름들 가운데 하나인가. 빈 이름은 세지 않는다.
+func sends(src string, names []string) bool {
+	src = strings.TrimSpace(src)
+	for _, n := range names {
+		if n != "" && src == n {
+			return true
+		}
+	}
+	return false
+}
+
+// 노드 화면의 통신 줄이 싣는 표시.
+const (
+	// EdgeOwnField — 「여는 통신」 줄이다(`edge.own.N`). 보내는 쪽은 그 노드다. 칸으로 받지 않는다.
+	EdgeOwnField = "edge.own."
+	// EdgeInField — 「받는 통신」 줄이다(`edge.in.N`). 받는 쪽은 그 노드다. 칸으로 받지 않는다.
+	EdgeInField = "edge.in."
+	// EdgeConvertField — 쪽을 적지 않은 줄을 그 노드의 기대로 바꾼다(`edge.convert.N`). 운영자가 고른 줄에만 실린다.
+	EdgeConvertField = "edge.convert."
+)
+
+// OwnEdgesInForm — 노드 화면의 통신 줄을 저장할 모양으로 채운다.
+//
+//   - 「여는 통신」 줄의 보내는 쪽과 「받는 통신」 줄의 받는 쪽은 그 화면이 다루는 노드의 ID다(같은 양식에서 ID를 바꿨으면
+//     새 ID). 나머지 칸을 하나도 적지 않은 줄은 쓰지 않은 줄이라 채우지 않는다.
+//   - 「이 노드의 기대로 전환」을 고른 줄은, 쪽을 적지 않은 줄일 때만 그 표의 쪽(여는 통신이면 src, 받는 통신이면 dst)이
+//     된다. 고르지 않은 줄은 고쳐도 쪽을 적지 않은 줄이다.
+func OwnEdgesInForm(f url.Values, focus string) {
+	name := ""
+	for _, i := range formRows(f, "node.name.", "") {
+		at := strconv.Itoa(i)
+		was := strings.TrimSpace(f.Get("node.was." + at))
+		if (focus == NodeNew && was == "") || (focus != NodeNew && was == focus) {
+			name = strings.TrimSpace(f.Get("node.name." + at))
+		}
+	}
+	if name == "" {
+		name = focus // 노드 ID를 비운 저장은 그 칸에서 거절된다. 통신 줄의 끝을 따로 짚지 않게 자리만 채운다.
+	}
+	fill := func(marker, mine, other string) {
+		for _, i := range formRows(f, marker, "") {
+			at := strconv.Itoa(i)
+			if strings.TrimSpace(f.Get(other+at)) == "" && strings.Trim(f.Get("edge.port."+at), " \t") == "" && strings.TrimSpace(f.Get("edge.proto."+at)) == "" {
+				f.Del(mine + at)
+				continue
+			}
+			f.Set(mine+at, name)
+		}
+	}
+	fill(EdgeOwnField, "edge.src.", "edge.dst.")
+	fill(EdgeInField, "edge.dst.", "edge.src.")
+	for _, i := range formRows(f, EdgeConvertField, "") {
+		at := strconv.Itoa(i)
+		if f.Get(EdgeExpectField+at) != "" {
+			continue
+		}
+		switch {
+		case f.Get(EdgeOwnField+at) != "":
+			f.Set(EdgeExpectField+at, decl.ExpectSrc)
+		case f.Get(EdgeInField+at) != "":
+			f.Set(EdgeExpectField+at, decl.ExpectDst)
+		}
+	}
+}
+
+// nodeEdges — 양식의 통신 줄 가운데 그 노드의 화면이 다루는 줄. 그 노드의 기대인 줄(여는 통신 · 받는 통신)과, 파일에 없는
+// 줄(그 화면에서 새로 적은 줄)이다. 나머지(다른 노드의 기대)는 숨겨 실린 것이라 읽지 않는다.
+func nodeEdges(edges []DeclEdge, prev []decl.Edge, names []string) []bool {
+	left := map[string]int{}
+	for _, e := range prev {
+		if !ofNode(e.Src, e.Dst, e.ExpectAt, names) {
+			left[fileEdgeKey(e)]++
+		}
+	}
+	mine := make([]bool, len(edges))
+	for i, e := range edges {
+		if k := formEdgeKey(e); !ofNode(e.Src, e.Dst, e.ExpectAt, names) && left[k] > 0 {
+			left[k]--
+			continue
+		}
+		mine[i] = true
+	}
+	return mine
+}
+
+// WithNodeEdges — 노드 하나를 다루는 화면(focus)에서 보일 통신 줄을 가른다. 그 노드가 한쪽 끝인 통신과 새로 적은 줄만 보이고,
+// 다른 노드 사이의 통신은 양식에 숨겨 싣는다. prev는 파일의 통신 엣지다.
+func (v DeclView) WithNodeEdges(focus string, prev []decl.Edge) DeclView {
+	names := []string{""}
+	if focus != NodeNew {
+		names = append(names, focus)
+	}
+	if at := focusRow(v.Nodes, focus); at >= 0 && v.Nodes[at].Name != "" {
+		names = append(names, v.Nodes[at].Name)
+	}
+	// 같은 양식에서 노드 ID를 바꾸는 중이면 파일의 통신도 새 ID로 읽어 견준다(양식의 줄은 이미 새 ID를 따랐을 수 있다).
+	now := names[len(names)-1]
+	same := func(x string) string {
+		if focus != NodeNew && now != "" && strings.TrimSpace(x) == focus {
+			return now
+		}
+		return x
+	}
+	moved := make([]decl.Edge, len(prev))
+	for i, e := range prev {
+		e.Src, e.Dst = same(e.Src), same(e.Dst)
+		moved[i] = e
+	}
+	edges := make([]DeclEdge, len(v.Edges))
+	for i, e := range v.Edges {
+		e.Src, e.Dst = same(e.Src), same(e.Dst)
+		edges[i] = e
+	}
+	mine := nodeEdges(edges, moved, names)
+	v.EdgeHidden = make([]bool, len(mine))
+	v.EdgeTable = make([]string, len(mine))
+	for i := range mine {
+		v.EdgeHidden[i] = !mine[i]
+		if !mine[i] {
+			continue
+		}
+		// 어느 표의 줄인가. 양식에서 온 줄은 그 표시를 따르고, 파일에서 온 줄은 그 노드가 여는 통신이면 「여는 통신」이다.
+		switch e := edges[i]; {
+		case e.In:
+			v.EdgeTable[i] = edgeTableIn
+		case e.Own, opens(e.Src, e.ExpectAt, names):
+			v.EdgeTable[i] = edgeTableOut
+		case accepts(e.Dst, e.ExpectAt, names):
+			v.EdgeTable[i] = edgeTableIn
+		default:
+			v.EdgeTable[i] = edgeTableOut
+		}
+	}
+	return v
+}
+
+// 노드 화면의 두 통신 표.
+const (
+	edgeTableOut = "out" // 이 노드가 여는 통신
+	edgeTableIn  = "in"  // 이 노드가 받는 통신
+)
+
+// edgeRow가 그리는 모양.
+const (
+	edgeModeFull = ""    // 전체 편집 화면: 양끝과 기대하는 쪽을 모두 적는다(노드 화면이 숨겨 싣는 줄도 이 모양이다)
+	edgeModeOut  = "out" // 노드 화면의 「여는 통신」: 여는 쪽은 그 노드
+	edgeModeIn   = "in"  // 노드 화면의 「받는 통신」: 받는 쪽은 그 노드
+)
+
+// edgePortLabel — 포트 칸의 이름표. 포트는 늘 받는 쪽의 포트이고, 「받는 통신」 표에서는 그것이 이 노드의 포트다.
+func edgePortLabel(l Lang, mode string) string {
+	if mode == edgeModeIn {
+		return tColOwnPort.In(l)
+	}
+	return tColDstPort.In(l)
+}
+
+// edgeIn — 그 줄이 노드 화면의 그 표에 보이는가.
+func (v DeclView) edgeIn(i int, table string) bool {
+	return i < len(v.EdgeTable) && v.EdgeTable[i] == table
+}
+
+// edgePos — 노드 화면에서 그 줄이 자기 표의 몇 번째 행인가(1부터). 접근성 이름에 쓴다.
+func (v DeclView) edgePos(i int) int {
+	if i >= len(v.EdgeTable) || v.EdgeTable[i] == "" {
+		return 0
+	}
+	n := 0
+	for j := 0; j <= i; j++ {
+		if v.EdgeTable[j] == v.EdgeTable[i] {
+			n++
+		}
+	}
+	return n
+}
+
+// edgeCount — 노드 화면의 그 표에 있는 줄의 수.
+func (v DeclView) edgeCount(table string) int {
+	n := 0
+	for _, t := range v.EdgeTable {
+		if t == table {
+			n++
+		}
+	}
+	return n
+}
+
+// errLabel — 저장을 막은 칸의 이름. 노드 화면의 통신 줄이면 그 칸의 접근성 이름과 같게 「받는 통신 2행, 여는 쪽」으로 적는다.
+func (v DeclView) errLabel(e DeclFieldError) string {
+	if e.kind == KindEdge && v.Focus != "" && e.row < len(v.EdgeTable) && v.EdgeTable[e.row] != "" {
+		mode := edgeModeOut
+		if v.EdgeTable[e.row] == edgeTableIn {
+			mode = edgeModeIn
+		}
+		col := e.col.In(v.Page.Lang)
+		switch e.Code {
+		case FieldEdgeSrcMissing:
+			col = edgeSrcName(v.Page.Lang, mode)
+		case FieldEdgeDstMissing:
+			col = tColDstID.In(v.Page.Lang)
+		case FieldPortMalformed:
+			col = edgePortLabel(v.Page.Lang, mode)
+		}
+		return edgeLabel(v.Page.Lang, mode, e.row, v.edgePos(e.row), col)
+	}
+	return e.Label(v.Page.Lang)
+}
+
+// edgeSrcName — 여는 쪽 칸의 이름. 노드 화면의 「받는 통신」에서는 노드 ID 또는 IP를 적는다.
+func edgeSrcName(l Lang, mode string) string {
+	if mode == edgeModeIn {
+		return tColPeerSrc.In(l)
+	}
+	return tColSrcID.In(l)
+}
+
+// hideEdge — 노드 하나만 다루는 화면에서 이 통신 줄을 숨기는가.
+func (v DeclView) hideEdge(i int) bool { return i < len(v.EdgeHidden) && v.EdgeHidden[i] }
 
 // DeclNodeNames — 선언이 아는 노드 이름 모두(스코프 · 주소 표 · 자산의 노드). 화면의 노드 표에 오르는 이름과 같다.
 func DeclNodeNames(d decl.Declaration) []string {
@@ -273,15 +541,80 @@ func ApplyDeclNode(prev decl.Declaration, f url.Values, focus string) (d decl.De
 	if at < 0 {
 		return ApplyDecl(prev, f)
 	}
-	if errs = ownErrors(form.errs, at); len(errs) > 0 {
-		return decl.Declaration{}, errs
-	}
 	n := form.nodes[at]
 	was := n.Was
+	names := []string{was, n.Name}
+	// 그 화면의 통신 줄은 보내는 쪽을 칸으로 받지 않는다. 그 노드의 ID로 채운 뒤 다시 읽는다.
+	OwnEdgesInForm(f, focus)
+	form = readDeclForm(f)
+	// 노드 ID를 바꿨으면 파일의 통신을 먼저 새 ID로 읽는다(그 노드가 받는 통신의 받는 쪽도 따라간다).
+	base := prev.Edges
+	if was != "" && was != n.Name {
+		base = make([]decl.Edge, len(prev.Edges))
+		for i, e := range prev.Edges {
+			if strings.TrimSpace(e.Src) == was {
+				e.Src = n.Name
+			}
+			if strings.TrimSpace(e.Dst) == was {
+				e.Dst = n.Name
+			}
+			base[i] = e
+		}
+	}
+	mine := nodeEdges(form.edges, base, names)
+	if errs = ownErrors(form.errs, at, mine); len(errs) > 0 {
+		return decl.Declaration{}, errs
+	}
+	// 통신 엣지: 그 화면이 다루는 줄(그 노드가 보내는 줄과 새로 적은 줄)만 양식에서 읽는다. 파일과 같은 줄은 파일의 것을
+	// 그대로 쓰고, 그 노드의 통신이 있던 자리에 차례로 놓는다. 노드 ID를 바꿨으면 양끝이 새 ID를 따른다.
+	had := map[string][]decl.Edge{}
+	for _, e := range base {
+		if ofNode(e.Src, e.Dst, e.ExpectAt, names) {
+			had[fileEdgeKey(e)] = append(had[fileEdgeKey(e)], e)
+		}
+	}
+	var own []decl.Edge
+	for i, e := range form.edges {
+		if !mine[i] {
+			continue
+		}
+		if q := had[formEdgeKey(e)]; len(q) > 0 {
+			own, had[formEdgeKey(e)] = append(own, q[0]), q[1:]
+			continue
+		}
+		own = append(own, decl.Edge{Src: e.Src, Dst: e.Dst, Port: portOf(e.Port), Proto: e.Proto, ExpectAt: e.ExpectAt})
+	}
+	if was != "" && was != n.Name {
+		for i := range own {
+			if strings.TrimSpace(own[i].Src) == was {
+				own[i].Src = n.Name
+			}
+			if strings.TrimSpace(own[i].Dst) == was {
+				own[i].Dst = n.Name
+			}
+		}
+	}
+	var edges []decl.Edge
+	next := 0
+	for _, e := range base {
+		if !ofNode(e.Src, e.Dst, e.ExpectAt, names) {
+			edges = append(edges, e)
+		} else if next < len(own) {
+			edges = append(edges, own[next])
+			next++
+		}
+	}
+	edges = append(edges, own[next:]...)
 	if was != "" {
 		for _, old := range groupByNode(prev) {
 			if old.Name == was && sameDeclNode(old, n) {
-				return prev, nil
+				// 노드의 칸이 파일과 같다. 통신도 같으면 선언은 한 글자도 달라지지 않는다.
+				if slices.Equal(prev.Edges, edges) {
+					return prev, nil
+				}
+				d = prev
+				d.Edges = edges
+				return d, nil
 			}
 		}
 	}
@@ -317,15 +650,15 @@ func ApplyDeclNode(prev decl.Declaration, f url.Values, focus string) (d decl.De
 		d.Nodes = append(d.Nodes, node)
 	}
 	// 자산: 그 노드의 것을 있던 자리에서 통째로 바꾼다.
-	var mine []decl.Asset
+	var theirs []decl.Asset
 	for _, a := range n.Assets {
-		mine = append(mine, decl.Asset{Node: n.Name, Runtime: a.Runtime, Component: a.Component})
+		theirs = append(theirs, decl.Asset{Node: n.Name, Runtime: a.Runtime, Component: a.Component})
 	}
 	placed = false
 	for _, a := range prev.Assets {
 		if was != "" && strings.TrimSpace(a.Node) == was {
 			if !placed {
-				d.Assets = append(d.Assets, mine...)
+				d.Assets = append(d.Assets, theirs...)
 			}
 			placed = true
 			continue
@@ -333,21 +666,16 @@ func ApplyDeclNode(prev decl.Declaration, f url.Values, focus string) (d decl.De
 		d.Assets = append(d.Assets, a)
 	}
 	if !placed {
-		d.Assets = append(d.Assets, mine...)
+		d.Assets = append(d.Assets, theirs...)
 	}
-	// 통신 엣지: 노드 ID를 바꿨으면 양끝이 새 ID를 따른다.
-	for _, e := range prev.Edges {
-		if was != "" && was != n.Name {
-			if e.Src == was {
-				e.Src = n.Name
-			}
-			if e.Dst == was {
-				e.Dst = n.Name
-			}
-		}
-		d.Edges = append(d.Edges, e)
-	}
+	d.Edges = edges
 	return d, nil
+}
+
+// edgeShown — 그 번호의 통신 줄이 노드 화면에 보이는 줄인가(WithNodeEdges가 갈랐을 때만 참이다).
+func edgeShown(v DeclView, row string) bool {
+	i, err := strconv.Atoi(row)
+	return err == nil && len(v.EdgeHidden) > 0 && i < len(v.EdgeHidden) && !v.EdgeHidden[i]
 }
 
 // sameDeclNode — 양식의 노드 줄이 파일의 그 노드와 같은가(이름 · IP · 관측 이름 · 자산).
@@ -378,6 +706,7 @@ func (v DeclView) ErrorsOutside(focus string) bool {
 		switch {
 		case len(parts) == 3 && parts[0] == "node" && parts[2] == own:
 		case len(parts) == 4 && parts[0] == "asset" && parts[1] == own:
+		case len(parts) == 3 && parts[0] == "edge" && edgeShown(v, parts[2]):
 		default:
 			return true
 		}

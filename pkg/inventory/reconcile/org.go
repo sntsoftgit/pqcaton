@@ -121,10 +121,23 @@ func (e *Engine) Reconcile(declared []AssetKey, observed []Observed, excluded []
 }
 
 // ReconcileEdges — 통신 엣지의 3-상태 대조(IC-E1). 자산과 같은 규칙으로 중단한다.
+//
+// 선언은 쪽을 적지 않은 것으로 읽는다(어느 쪽에서든 관측되면 맞는다). 노드별 선언은 [Engine.ReconcileEdgesBySide]가 받는다.
 func (e *Engine) ReconcileEdges(declared []EdgeKey, observed []*discoveryv1.ObservedEdge,
 	scope map[string]bool, gapLayers []string) ([]ReconciledEdge, error) {
+	sided := make([]DeclaredEdge, 0, len(declared))
 	for _, k := range declared {
-		if err := e.want(k.Org, "declared edge", k.Src+"→"+k.Dst); err != nil {
+		sided = append(sided, DeclaredEdge{Key: k})
+	}
+	return e.ReconcileEdgesBySide(sided, observed, scope, gapLayers)
+}
+
+// ReconcileEdgesBySide — 통신 엣지의 대조. **통신은 한 건으로 세고, 선언과 관측은 노드별로 판정한다.** 여는 노드의 기록과
+// 받는 노드의 기록은 한 엣지로 합치되, 엣지는 쪽마다 선언했는지와 관측됐는지를 따로 든다(SrcResult · DstResult).
+func (e *Engine) ReconcileEdgesBySide(declared []DeclaredEdge, observed []*discoveryv1.ObservedEdge,
+	scope map[string]bool, gapLayers []string) ([]ReconciledEdge, error) {
+	for _, d := range declared {
+		if err := e.want(d.Key.Org, "declared edge", d.Key.Src+"→"+d.Key.Dst); err != nil {
 			return nil, err
 		}
 	}

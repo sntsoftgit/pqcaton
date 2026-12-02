@@ -19,13 +19,13 @@ var (
 
 // IC-U261 — **01 관측의 개념 설명은 접혀 있고, 제목 · 지금 상태 · 다음 동작은 접힌 채로 보인다.** 구역 제목 옆의 도움말은
 // details라 스크립트 없이 열리고, 처음에는 모두 닫혀 있으며, 화면 낭독기에 「대상 노드 도움말」처럼 구역 이름까지 전한다.
-// 구역 설명은 도움말 안에만 있다. 도움말과 접힌 것을 모두 걷어 낸 화면에 노드 표(줄마다 노드 ID와 「수정」), 「노드 추가」,
-// 「기대 통신 편집」이 남아 있다. 01에는 고치는 양식이 없다. 상단의 「이 화면 도움말 펼치기」는 hidden으로 그려진다.
+// 구역 설명은 도움말 안에만 있다. 도움말과 접힌 것을 모두 걷어 낸 화면에 노드 표(줄마다 노드 ID와 「수정」)와 「노드 추가」가
+// 남아 있다. 기대 통신은 노드의 「수정」 화면에서 고치므로 01에 따로 가는 단추가 없다. 01에는 고치는 양식이 없다. 상단의 「이 화면 도움말 펼치기」는 hidden으로 그려진다.
 func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
 	s, _ := fullServer(t)
-	for _, c := range []struct{ lang, nodes, run, lede, toggle, add, edges string }{
-		{"ko", `aria-label="대상 노드 도움말"`, `aria-label="관측 실행 도움말"`, "관측할 노드의 목록입니다", "이 화면 도움말 펼치기", "노드 추가", "기대 통신 편집"},
-		{"en", `aria-label="Help: Target nodes"`, `aria-label="Help: Run the observation"`, "These are the nodes to observe", "Show this screen&#39;s help", "Add a node", "Edit expected communications"},
+	for _, c := range []struct{ lang, nodes, run, lede, toggle, add string }{
+		{"ko", `aria-label="대상 노드 도움말"`, `aria-label="관측 실행 도움말"`, "관측할 노드의 목록입니다", "이 화면 도움말 펼치기", "노드 추가"},
+		{"en", `aria-label="Help: Target nodes"`, `aria-label="Help: Run the observation"`, "These are the nodes to observe", "Show this screen&#39;s help", "Add a node"},
 	} {
 		body := get(t, s, ui.ScreenObserve+"?lang="+c.lang).Body.String()
 		for _, want := range []string{c.nodes, c.run, `data-help-all hidden`, c.toggle, c.lede} {
@@ -47,7 +47,7 @@ func TestObserveHelpIsFoldedAndNamed(t *testing.T) {
 		if strings.Contains(closed, c.lede) {
 			t.Errorf("%s: the section explanation is shown outside the help", c.lang)
 		}
-		for _, want := range []string{"data-node-add data-decl-edit", ">" + c.add + "<", "data-edges-edit", ">" + c.edges + "<", `data-target-node=`, `data-node-edit=`} {
+		for _, want := range []string{"data-node-add data-decl-edit", ">" + c.add + "<", `data-target-node=`, `data-node-edit=`} {
 			if !strings.Contains(closed, want) {
 				t.Errorf("%s: with every help closed, 01 lacks %s", c.lang, want)
 			}

@@ -20,6 +20,18 @@ func rowLabel(l Lang, row T, n int, col string) string {
 	return fmt.Sprintf("%s %d %s", row.In(l), n, col)
 }
 
+// edgeLabel — 통신 줄 칸의 접근성 이름. 전체 편집 화면은 「엣지 3 받는 쪽」, 노드 화면은 「받는 통신 2행, 여는 쪽」처럼
+// 표 이름 · 그 표 안의 행 번호 · 칸 이름을 전한다. 폼 이름의 번호(i)는 저장에 쓰는 식별자라 전하지 않는다.
+func edgeLabel(l Lang, mode string, i, pos int, col string) string {
+	switch mode {
+	case edgeModeOut:
+		return tRowEdgeOut.F(l, pos, col)
+	case edgeModeIn:
+		return tRowEdgeIn.F(l, pos, col)
+	}
+	return rowLabel(l, tRowEdge, i+1, col)
+}
+
 // assetLabel — 「노드 1 · 자산 2 런타임」. 자산 표는 노드마다 따로라 노드 번호까지 단다.
 func assetLabel(l Lang, node, i int, col string) string {
 	return fmt.Sprintf("%s %d · %s %d %s", tRowNode.In(l), node+1, tRowAsset.In(l), i+1, col)

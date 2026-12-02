@@ -123,7 +123,7 @@ func TestObserveOpensOnlyInAWorkspace(t *testing.T) {
 		t.Fatalf("a declaration without a workspace: /observe = %d, want 200", w0.Code)
 	}
 	page := w0.Body.String()
-	for _, want := range []string{`data-observe="no-remote"`, "접속 정보를 입력하고 관측하려면 작업 폴더로 시작하십시오", `<h2 class="eyebrow">01 · 관측</h2>`, `data-node-add data-decl-edit`, `data-edges-edit`} {
+	for _, want := range []string{`data-observe="no-remote"`, "접속 정보를 입력하고 관측하려면 작업 폴더로 시작하십시오", `<h2 class="eyebrow">01 · 관측</h2>`, `data-node-add data-decl-edit`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("a declaration without a workspace: 01 lacks %q", want)
 		}

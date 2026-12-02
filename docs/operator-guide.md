@@ -669,7 +669,8 @@ required judgment, and 03 counts those still without a conclusion as the require
 1. **Target nodes.** One row of the table is one node, and it is read-only: the node ID, the observed name, the alias, the access
    IP, the expected assets and the expected communications. "Observed as" is the name the node appeared under in the current
    results, or "not observed" when it is not in them. "Edit" on a row opens the screen for that one node, and "Add a node" opens
-   a screen for one new node. "Edit expected communications" goes to the screen where the edges are edited. A node without
+   a screen for one new node. The expected communications of a node are edited on that screen too. The "Expected
+   communications" column counts the ones that node declared it expects (those it opens and those it accepts). A node without
    access details is only left out of the observation; reconciliation keeps every registered node.
 2. **Run the observation.** Only the pre-start checks that block are shown; the ones that passed are folded under "N pre-start
    checks passed". The steps show here while it runs. When an observation ends well the screen moves to "Last observation run"
@@ -706,7 +707,47 @@ done.
    assets, those edges and the access row at once and saves right away. It cannot be undone. If either file changed after the page
    was shown, nothing is deleted and you are asked again. "Cancel" changes nothing.
 
-   The edges and the organization name are edited on the full edit screen that "Edit expected communications" opens. Places that
+   **Expected communications are written per node, as "Communications this node opens" and "Communications this node
+   accepts".** The opening node and the accepting node each record a connection, so each node declares what it expects to
+   be observed on itself.
+
+   - Under "opens", write the node ID of the accepting side, the port on the accepting side and the protocol. The opening
+     side is this node, so it has no field.
+   - Under "accepts", write the opening side, the port on this node and the protocol. The opening side is a node ID, or an
+     IP for a peer that is not registered. A connection opened by an unregistered peer can only be declared in this table.
+   - In either table the port is the one the accepting side takes the connection on.
+   - An expectation written here is confirmed only by the record of this node. If the peer node expects the same
+     connection too, write it on the screen of that node. Editing or removing one side leaves the other.
+   - A line marked "Observed on either side" is an older declaration with no side. The record of either node confirms it,
+     and the same line shows on the screens of both nodes. Changing its port or protocol does not change that meaning.
+     Only a line saved with "Make it this node's expectation" chosen becomes the expectation of this node, and from then
+     on the record of the peer node does not confirm it. Such a line is a single line, so removing it on the screen of one
+     node takes it off the screens of both nodes.
+
+   In the declaration file the `expect_at` of an edge line records this: `src` is the expectation of the opening node,
+   `dst` that of the accepting node, and a line without it is a declaration with no side. With any other value the
+   declaration is not read. On the full edit screen (`/decl`) you pick "Expected on" for each line yourself. The full edit screen opens from "Edit the organization and the
+   whole declaration" under "Organization and files" in the settings.
+
+   **02 Reconciliation counts a connection once and shows the result per node.** "On the opening node" and "On the
+   accepting node" in the edge table are the results from the declaration and the record of that node alone.
+
+   | Declared on that side | Recorded on that side | Result on that side |
+   |---|---|---|
+   | yes | yes | CONFIRMED |
+   | yes | no | UNOBSERVED |
+   | no | yes | UNDECLARED |
+   | no | no | shown as a dash and left out when "Reconciled" is decided |
+
+   The "Reconciled" column is the first of UNDECLARED · UNOBSERVED · CONFIRMED among the two results. When only the
+   opening node declared the connection and only the accepting node recorded it, "Reconciled" is UNDECLARED, with the
+   opening side UNOBSERVED and the accepting side UNDECLARED shown together. When a node had no network collection and did
+   not see a connection it expects, that side is marked "rescan candidate". It is marked even when the peer node saw the
+   same connection, and it is not marked for a gap on some other node. `pqcaton-report` writes the port on the accepting
+   side on each line (`:5432`) and the same results at the end of the line as `[opens: … · accepts: …]`.
+
+   The organization name is edited on the
+   full edit screen ("Edit the organization and the whole declaration" in the settings). Places that
    do not add up (an IP used twice, port 0 and the like) are pointed out field by field. The save is not blocked, but left as they
    are the reconciliation is wrong without an error.
 2. **Editing the asset scope: a screen opened from 02 Reconciliation.** Press "Edit the rules" in the "Asset scope" section of the 02
@@ -825,7 +866,7 @@ done.
 
    **Rows outside the declaration are for the operator to sort out.** Changing a node ID on the screen moves its access row along,
    so no such row appears that way. A row left by editing the declaration or `hosts.csv` outside is not fixed automatically, and
-   opening a screen does not change the file. The full edit screen that "Edit expected communications" opens shows the line
+   opening a screen does not change the file. The full edit screen that the link in the notice on 01 opens shows the line
    number in the file and the ID, as in "access details row 4: node `db-old` is not in the declaration", and for each row you
    choose "keep as is", "remove this row" or "move to declared node …". You pick the target yourself (the screen does not pick
    it by IP or observed name), and the file changes only when you press "Save". Moving changes only the node ID of that row; the

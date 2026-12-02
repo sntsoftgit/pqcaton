@@ -13,6 +13,7 @@ import (
 	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/reconcile"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
 )
 
@@ -251,5 +252,49 @@ func TestLoadResultsReadsJSONLines(t *testing.T) {
 	}
 	if jvm != 2 {
 		t.Errorf("JSON Lines 의 두 JVM 결과가 다 읽혀야 한다: %d", jvm)
+	}
+}
+
+// IC-R29 — **대조는 선언의 줄마다 어느 노드의 기대인지를 읽고, 통신은 한 건으로 센다.** `web → db:5432`를 web(여는 쪽)과
+// db(받는 쪽)가 각자 선언하고 db의 수집기만 그 연결을 기록했으면, 엣지는 한 줄이고 여는 쪽은 UNOBSERVED, 받는 쪽은
+// CONFIRMED이며 한 줄 상태는 UNOBSERVED다. 선언한 통신은 한 건, 관측된 통신도 한 건으로 센다. 등록하지 않은 주소에서
+// db가 받는 통신을 db의 기대로 선언하면 CONFIRMED다.
+func TestBuildReadsWhichNodeExpectsAnEdge(t *testing.T) {
+	dir := t.TempDir()
+	tls := discoveryv1.NetworkProtocol_NETWORK_PROTOCOL_TLS
+	server := discoveryv1.EdgeRole_EDGE_ROLE_SERVER
+	writeResults(t, dir, resultFiles("db", "network-collector", 200, "3.0.2",
+		&discoveryv1.ObservedEdge{SrcNodeId: "db", DstAddr: "10.0.0.1", Port: 5432, Protocol: tls, Role: server, NegotiatedGroup: "X25519"},
+		&discoveryv1.ObservedEdge{SrcNodeId: "db", DstAddr: "203.0.113.9", Port: 5432, Protocol: tls, Role: server, NegotiatedGroup: "X25519"},
+	))
+	d := decl.Declaration{
+		Org: "acme", Scope: []string{"web", "db"},
+		Nodes: []decl.Node{{Name: "web", IPs: []string{"10.0.0.1"}}, {Name: "db", IPs: []string{"10.0.0.2"}}},
+		Edges: []decl.Edge{
+			{Src: "web", Dst: "db", Port: 5432, Proto: "TLS", ExpectAt: decl.ExpectSrc},
+			{Src: "web", Dst: "db", Port: 5432, Proto: "TLS", ExpectAt: decl.ExpectDst},
+			{Src: "203.0.113.9", Dst: "db", Port: 5432, Proto: "TLS", ExpectAt: decl.ExpectDst},
+		},
+	}
+	r, err := report.Build(dir, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Edges) != 2 || r.DeclaredEdges != 2 || r.ObservedEdges != 2 {
+		t.Fatalf("%d edges · %d declared · %d observed, want 2 of each: %+v", len(r.Edges), r.DeclaredEdges, r.ObservedEdges, r.Edges)
+	}
+	for _, e := range r.Edges {
+		switch e.Key.Src {
+		case "web":
+			if e.State != reconcile.Unobserved || e.SrcResult != reconcile.SideUnobserved || e.DstResult != reconcile.SideConfirmed {
+				t.Errorf("web → db: state %s src %v dst %v, want UNOBSERVED with the opening side unobserved and the accepting side confirmed", e.State, e.SrcResult, e.DstResult)
+			}
+		case "203.0.113.9":
+			if e.State != reconcile.Confirmed || e.SrcResult != reconcile.SideNone || e.DstResult != reconcile.SideConfirmed || !e.OffScopeSrc {
+				t.Errorf("unlisted address → db: state %s src %v dst %v, want CONFIRMED on the accepting side", e.State, e.SrcResult, e.DstResult)
+			}
+		default:
+			t.Errorf("an edge from %q", e.Key.Src)
+		}
 	}
 }

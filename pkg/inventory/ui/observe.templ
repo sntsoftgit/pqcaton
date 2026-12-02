@@ -654,11 +654,9 @@ templ observeDecl(p Page, v ObserveDecl) {
 			{ v.State }
 		</p>
 	}
-	// 노드를 더하는 길과 전체(통신 엣지 포함)를 고치는 길. 노드 하나를 고치는 길은 표의 줄마다 있다.
+	// 노드를 더하는 길. 노드 하나를 고치는 길(정보 · 접속 정보 · 기대 자산 · 기대 통신)은 표의 줄마다 있다.
 	<div class="actions">
 		<a class="quiet" href={ templ.SafeURL(nodeEditHref(v.Href, p.Lang, NodeNew)) } data-node-add data-decl-edit>{ tNodeAdd.In(p.Lang) }</a>
-		// 통신 엣지는 노드 하나에 딸린 것이 아니라 두 노드 사이의 것이라 따로 고친다(전체 편집 화면의 통신 엣지 구역).
-		<a class="quiet" href={ templ.SafeURL(v.Href + "?" + LangParam + "=" + string(p.Lang) + "#" + rowsID(KindEdge)) } data-edges-edit>{ tEdgesEdit.In(p.Lang) }</a>
 	</div>
 }
 

@@ -38,7 +38,121 @@ type ReconciledEdge struct {
 	OffScopeSrc bool
 	// SeenByClient · SeenByServer — 이 엣지를 관측한 쪽. 연결을 연 노드의 기록과 받은 노드의 기록은 한 엣지로 합친다.
 	SeenByClient, SeenByServer bool
+	// DeclaredBySrc · DeclaredByDst — 그쪽 노드가 이 통신을 기대한다고 선언했다(여는 통신 · 받는 통신).
+	// DeclaredEither — 쪽을 적지 않은 선언이 있다(쪽별 선언이 생기기 전의 줄): 어느 쪽에서든 관측되면 맞는다.
+	DeclaredBySrc, DeclaredByDst, DeclaredEither bool
+	// SrcResult · DstResult — 쪽별 결과. 그쪽의 선언과 그쪽의 관측만으로 정한다([sideResult]). State는 이 둘에서 나온다:
+	// 결과가 없는 쪽(SideNone)을 빼고 UNDECLARED → UNOBSERVED → CONFIRMED 순으로 앞선 것이다.
+	SrcResult, DstResult SideResult
+	// SrcRescan · DstRescan — 그쪽 노드의 네트워크 수집이 불완전했고, 그쪽에서 이 통신을 기대했는데 보지 못했다
+	// ([MarkEdgeRescan]). 다른 쪽에서 같은 통신을 봤어도 그쪽은 재수집 후보다.
+	SrcRescan, DstRescan bool
 }
+
+// Observed — 어느 쪽에서든 관측된 통신인가. 쪽별 선언에서는 관측된 통신도 State가 UNOBSERVED일 수 있다(선언한 쪽에서는
+// 보지 못했다). 통신을 셀 때는 State가 아니라 이것으로 센다.
+func (e ReconciledEdge) Observed() bool { return e.SeenByClient || e.SeenByServer }
+
+// DeclSide — 선언한 쪽.
+type DeclSide int
+
+const (
+	DeclEither DeclSide = iota // 쪽을 적지 않았다: 어느 쪽에서든 관측되면 맞는다
+	DeclAtSrc                  // 여는 쪽 노드의 기대
+	DeclAtDst                  // 받는 쪽 노드의 기대
+)
+
+// DeclaredEdge — 선언한 통신 한 줄: 엣지와, 어느 노드의 기대인가.
+type DeclaredEdge struct {
+	Key  EdgeKey
+	Side DeclSide
+}
+
+// SideResult — 한쪽 노드에서의 결과.
+type SideResult int
+
+const (
+	// SideNone — 그쪽에는 선언도 관측도 없다. 화면은 「—」로 적고, 한 줄 상태를 정할 때 뺀다.
+	SideNone SideResult = iota
+	SideConfirmed
+	SideUnobserved
+	SideUndeclared
+)
+
+// String — 쪽별 결과를 적는 글. 상태의 이름과 같고, 결과가 없으면 줄표다. 화면과 글 보고서가 같은 글을 쓴다.
+func (r SideResult) String() string {
+	if s, ok := r.State(); ok {
+		return string(s)
+	}
+	return "—"
+}
+
+// State — 쪽별 결과에 해당하는 상태. SideNone이면 ok가 false다.
+func (r SideResult) State() (s State, ok bool) {
+	switch r {
+	case SideConfirmed:
+		return Confirmed, true
+	case SideUnobserved:
+		return Unobserved, true
+	case SideUndeclared:
+		return Undeclared, true
+	}
+	return "", false
+}
+
+// sideResult — 한쪽의 결과. 그쪽의 선언과 그쪽의 관측만 본다. 다른 쪽의 기록으로 채우지 않는다.
+//
+//	그쪽의 선언  그쪽의 관측  결과
+//	있음         있음         CONFIRMED
+//	있음         없음         UNOBSERVED
+//	없음         있음         UNDECLARED (쪽을 적지 않은 선언이 있으면 CONFIRMED: 어느 쪽에서든 관측되면 맞는다)
+//	없음         없음         결과 없음
+func sideResult(declared, either, seen bool) SideResult {
+	switch {
+	case declared && seen:
+		return SideConfirmed
+	case declared:
+		return SideUnobserved
+	case seen && either:
+		return SideConfirmed
+	case seen:
+		return SideUndeclared
+	}
+	return SideNone
+}
+
+// rowState — 쪽별 결과에서 한 줄 상태를 정한다. 결과가 없는 쪽은 빼고 UNDECLARED → UNOBSERVED → CONFIRMED 순으로 앞선
+// 것이다. 두 쪽 다 결과가 없으면(쪽을 적지 않은 선언만 있고 어느 쪽에서도 보지 못했다) UNOBSERVED다.
+func rowState(src, dst SideResult) State {
+	switch {
+	case src == SideUndeclared || dst == SideUndeclared:
+		return Undeclared
+	case src == SideUnobserved || dst == SideUnobserved:
+		return Unobserved
+	case src == SideConfirmed || dst == SideConfirmed:
+		return Confirmed
+	}
+	return Unobserved
+}
+
+// MarkEdgeRescan — 재수집 후보를 **노드별 근거로** 건다. gapNodes는 네트워크 계층을 관측하지 못한 노드다.
+//
+// 그 노드가 선언한 쪽인데 보지 못했으면(쪽별 결과가 UNOBSERVED) 그쪽이 후보다. 다른 쪽에서 같은 통신을 봤어도 마찬가지다.
+// 쪽을 적지 않은 선언이 어느 쪽에서도 관측되지 않았으면, 수집이 불완전했던 쪽이 후보다. 다른 노드의 수집 누락은 근거가 아니다.
+func MarkEdgeRescan(edges []ReconciledEdge, gapNodes map[string]bool) {
+	for i := range edges {
+		e := &edges[i]
+		unseen := e.DeclaredEither && !e.Observed()
+		e.SrcRescan = gapNodes[e.Key.Src] && (e.SrcResult == SideUnobserved || unseen)
+		e.DstRescan = gapNodes[e.Key.Dst] && (e.DstResult == SideUnobserved || unseen)
+		if e.SrcRescan || e.DstRescan {
+			e.RescanCandidate = true
+		}
+	}
+}
+
+// declFlags — 한 엣지에 걸린 선언.
+type declFlags struct{ src, dst, either bool }
 
 // UnconfirmedEdge — 수집기가 어느 쪽이 연결을 열었는지 확인하지 못한 기록(상류 role = UNSPECIFIED, 포트 0, 협상 그룹 없음).
 // 방향과 포트를 모르므로 선언과 대조하지 않고 따로 보인다(IC-E6).
@@ -89,17 +203,30 @@ func sideOf(oe *discoveryv1.ObservedEdge) edgeSide {
 //
 // scope: 스코프 마스터 등재 노드 집합. 관측 상대(dst)가 여기 없으면 off-scope로 표기한다(IC-E3).
 // gapLayers: 관측 완전성 맵의 미커버 계층 — NETWORK 갭이면 UNOBSERVED를 재수집 후보로 본다.
-func reconcileEdges(o org.ID, declared []EdgeKey, observed []*discoveryv1.ObservedEdge, scope map[string]bool, gapLayers []string) []ReconciledEdge {
-	dset := make(map[EdgeKey]bool, len(declared))
-	for _, k := range declared {
-		dset[k] = true
+func reconcileEdges(o org.ID, declared []DeclaredEdge, observed []*discoveryv1.ObservedEdge, scope map[string]bool, gapLayers []string) []ReconciledEdge {
+	dset := make(map[EdgeKey]declFlags, len(declared))
+	var order []EdgeKey // 선언에 처음 나온 차례
+	for _, d := range declared {
+		f, had := dset[d.Key]
+		switch d.Side {
+		case DeclAtSrc:
+			f.src = true
+		case DeclAtDst:
+			f.dst = true
+		default:
+			f.either = true
+		}
+		dset[d.Key] = f
+		if !had {
+			order = append(order, d.Key)
+		}
 	}
 	hasNetGap := containsNetworkGap(gapLayers)
-	seen := map[EdgeKey]bool{}
 	var out []ReconciledEdge
+	evidence := map[EdgeKey]string{}
 
-	// 관측 기준: 선언에도 있으면 CONFIRMED, 없으면 UNDECLARED. 연 쪽 기록을 먼저 놓고 받은 쪽 기록을 거기에 합친다.
-	// 순서를 정해 두어야 두 기록의 협상 그룹이 다를 때 결과가 입력 순서에 좌우되지 않는다.
+	// 관측을 엣지로 모은다. 연 쪽 기록을 먼저 놓고 받은 쪽 기록을 거기에 합친다. 순서를 정해 두어야 두 기록의 협상 그룹이
+	// 다를 때 결과가 입력 순서에 좌우되지 않는다.
 	at := map[EdgeKey]int{}
 	for _, side := range []edgeSide{sideClient, sideServer} {
 		for _, oe := range observed {
@@ -117,47 +244,45 @@ func reconcileEdges(o org.ID, declared []EdgeKey, observed []*discoveryv1.Observ
 				}
 				continue
 			}
-			seen[key] = true
 			at[key] = len(out)
-
-			ev := evidenceStr(normalize.EvidenceStrength(oe.GetDetectionMethod()))
-			post := posture.Classify(oe.GetNegotiatedGroup(), oe.GetCipher())
-			offScope := offSrc || offDst
-			re := ReconciledEdge{
+			evidence[key] = evidenceStr(normalize.EvidenceStrength(oe.GetDetectionMethod()))
+			out = append(out, ReconciledEdge{
 				Key:          key,
-				Posture:      post,
+				Posture:      posture.Classify(oe.GetNegotiatedGroup(), oe.GetCipher()),
 				Group:        oe.GetNegotiatedGroup(),
 				OffScopeDst:  offDst,
 				OffScopeSrc:  offSrc,
 				SeenByClient: side == sideClient,
 				SeenByServer: side == sideServer,
-			}
-			if dset[key] {
-				re.State = Confirmed
-				re.Confidence = confidence(Confirmed, ev)
-				re.NeedsReview = offScope // 정상 CONFIRMED는 자동통과 후보, off-scope면 리뷰
-			} else {
-				re.State = Undeclared // 관측 only = UNDECLARED 통신
-				re.Confidence = confidence(Undeclared, ev)
-				re.NeedsReview = true
-			}
-			out = append(out, re)
+			})
+		}
+	}
+	// 선언만 있고 어느 쪽에서도 관측되지 않은 엣지.
+	for _, k := range order {
+		if _, ok := at[k]; !ok {
+			at[k] = len(out)
+			out = append(out, ReconciledEdge{Key: k})
 		}
 	}
 
-	// 선언만 있고 관측 안 됨 → UNOBSERVED. 네트워크 갭이면 재수집 후보.
-	for _, k := range declared {
-		if seen[k] {
-			continue
+	// 쪽별 결과와 한 줄 상태. 여는 쪽의 결과는 여는 노드의 선언과 기록만으로, 받는 쪽의 결과는 받는 노드의 것만으로 정한다.
+	for i := range out {
+		re := &out[i]
+		f := dset[re.Key]
+		re.DeclaredBySrc, re.DeclaredByDst, re.DeclaredEither = f.src, f.dst, f.either
+		re.SrcResult = sideResult(f.src, f.either, re.SeenByClient)
+		re.DstResult = sideResult(f.dst, f.either, re.SeenByServer)
+		re.State = rowState(re.SrcResult, re.DstResult)
+		if re.Observed() {
+			re.Confidence = confidence(re.State, evidence[re.Key])
+		} else {
+			re.Confidence = ConfidenceFor(Unobserved)
 		}
-		seen[k] = true
-		out = append(out, ReconciledEdge{
-			Key:             k,
-			State:           Unobserved,
-			Confidence:      ConfidenceFor(Unobserved),
-			NeedsReview:     true,
-			RescanCandidate: hasNetGap,
-		})
+		// 정상 CONFIRMED는 자동통과 후보다. 그 밖과 off-scope는 사람이 본다.
+		re.NeedsReview = re.State != Confirmed || re.OffScopeSrc || re.OffScopeDst
+		// 노드에 귀속되지 않은 갭(gapLayers)은 어느 쪽에서도 보지 못한 엣지에만 건다. 다른 노드의 수집 누락으로, 한쪽에서
+		// 이미 본 통신의 다른 쪽을 재수집 후보로 올리지 않는다. 노드별 근거는 [MarkEdgeRescan]이 건다.
+		re.RescanCandidate = hasNetGap && !re.Observed()
 	}
 	sortEdges(out)
 	return out

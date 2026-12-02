@@ -1623,6 +1623,10 @@ func (s *server) declScreen(w http.ResponseWriter, r *http.Request) {
 				v.Access.Hosts = append(v.Access.Hosts, ui.HostRow{NewFor: strconv.Itoa(len(v.Nodes) - 1), Declared: true})
 			}
 		}
+		// 그 노드의 기대 통신만 보인다(다른 노드 사이의 통신은 숨겨 싣는다).
+		if v.Focus != "" {
+			v = v.WithNodeEdges(v.Focus, d.Edges)
+		}
 	}
 	html(w, r, func(out io.Writer) error { return ui.RenderDecl(out, v) })
 }
@@ -1721,6 +1725,18 @@ func (s *server) declRow(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// 노드 화면의 두 통신 표는 줄의 식별자를 함께 쓰고, 표마다의 행 수를 따로 든다.
+	if kind == ui.KindOwnEdge || kind == ui.KindInEdge {
+		cnt := [2]int{}
+		for j, name := range []string{"out", "in"} {
+			if cnt[j], err = strconv.Atoi(r.URL.Query().Get(name)); err != nil || cnt[j] < 0 || cnt[j] > maxRows {
+				errorPage(w, r, http.StatusBadRequest, ui.ErrBadRequest, nil)
+				return
+			}
+		}
+		html(w, r, func(out io.Writer) error { return ui.RenderEdgeRow(out, ui.PickLang(r), kind, i, cnt[0], cnt[1]) })
+		return
+	}
 	html(w, r, func(out io.Writer) error { return ui.RenderRow(out, ui.PickLang(r), kind, node, i) })
 }
 
@@ -1781,6 +1797,10 @@ func (s *server) declSave(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		// 노드 ID를 바꿨으면 그 노드의 통신 엣지도 같은 저장에서 새 ID를 따른다. 새 ID가 다른 노드와 겹치면 전체를 거절한다.
+		// 노드 화면의 통신 줄은 보내는 쪽을 칸으로 받지 않는다. 그 노드의 ID로 채운다.
+		if focus := r.PostForm.Get(ui.NodeParam); focus != "" {
+			ui.OwnEdgesInForm(r.PostForm, focus)
+		}
 		if _, bad = ui.RenameInForm(r.PostForm); len(bad) > 0 {
 			return nil, errDeclForm
 		}
@@ -1887,6 +1907,9 @@ func (s *server) declRefused(w http.ResponseWriter, r *http.Request, hostPrev []
 	v := ui.NewDeclFormView(r.PostForm, page).WithObserved(wd.seen, wd.unmatched)
 	// 노드 하나를 고치는 저장을 막는 것은 그 노드의 칸뿐이다. 숨겨 실린 다른 줄의 흠은 저장을 막지 않았으므로 짚지 않는다.
 	if f := r.PostForm.Get(ui.NodeParam); f != "" {
+		if wd.declErr == nil {
+			v = v.WithNodeEdges(f, wd.decl.Edges)
+		}
 		if own := v.OwnErrors(f); len(own) > 0 || len(bad) == 0 {
 			v.FieldErrors, v.Refused = own, true
 		}

@@ -30,7 +30,9 @@ templ settingsPage(v SettingsView) {
 										if r.Live {
 											@settingsLang(v.Page.Lang)
 										} else {
-											if r.Plain {
+											if r.Href != "" {
+												<a href={ templ.SafeURL(r.Href) } data-setting-link>{ r.Value }</a>
+											} else if r.Plain {
 												{ r.Value }
 											} else {
 												<code>{ r.Value }</code>

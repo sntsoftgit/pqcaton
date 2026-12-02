@@ -82,6 +82,11 @@ type EdgeRow struct {
 	ServerOnly bool
 	// Uncovered — 보내는 쪽을 관측하지 못했다. **부재가 아니라 미관측**이다.
 	Uncovered bool
+	// SrcSide · DstSide — 쪽별 결과(여는 쪽 노드에서 · 받는 쪽 노드에서). 글 보고서와 같은 값이다(report.EdgeSides).
+	// SrcRescan · DstRescan — 그쪽이 재수집 후보다. Either — 쪽을 적지 않은 선언이 있다(어느 쪽에서든 관측되면 맞는다).
+	SrcSide, DstSide     string
+	SrcRescan, DstRescan bool
+	Either               bool
 }
 
 // NewSurveyView — 대조 결과를 화면이 보는 모양으로 옮긴다.
@@ -104,7 +109,9 @@ func NewSurveyView(r *report.Result, page Page) SurveyView {
 
 	for _, e := range r.Edges {
 		mark, grade := posture(e.Posture)
+		srcSide, dstSide, srcRescan, dstRescan := report.EdgeSides(e)
 		v.Edges = append(v.Edges, EdgeRow{
+			SrcSide: srcSide, DstSide: dstSide, SrcRescan: srcRescan, DstRescan: dstRescan, Either: e.DeclaredEither,
 			Src: e.Key.Src, Dst: e.Key.Dst, Port: e.Key.Port, Proto: e.Key.Proto,
 			State: string(e.State), Mark: mark, Grade: grade, Group: e.Group,
 			OffScope: e.OffScopeDst, OffScopeSrc: e.OffScopeSrc, ServerOnly: e.SeenByServer && !e.SeenByClient,

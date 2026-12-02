@@ -409,7 +409,7 @@ func TestDeclHiddenWithoutFile(t *testing.T) {
 	if body := get(t, s2, "/review").Body.String(); !strings.Contains(body, `href="/observe"`) {
 		t.Error("선언 파일을 줬는데 01 관측으로 가는 카드가 없다")
 	}
-	if body := get(t, s2, ui.ScreenObserve+"?lang=ko").Body.String(); !strings.Contains(body, `data-node-add data-decl-edit`) || !strings.Contains(body, `data-edges-edit`) {
+	if body := get(t, s2, ui.ScreenObserve+"?lang=ko").Body.String(); !strings.Contains(body, `data-node-add data-decl-edit`) || strings.Contains(body, `data-edges-edit`) {
 		t.Error("01 관측에 「대상 노드와 기대 상태」로 가는 길이 없다")
 	}
 }

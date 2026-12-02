@@ -1,6 +1,10 @@
 package ui
 
-import "strconv"
+import (
+	"strconv"
+
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
+)
 
 // declForm — 선언을 적는 폼. **껍데기와 갈라 둔다** — 요약을 얹은 새 화면이 같은 폼을
 // 그대로 쓴다. 폼 이름이 곧 저장 경로라(`node.name.0` → 선언의 그 자리) 두 벌로 두면
@@ -46,33 +50,109 @@ templ declForm(v DeclView) {
 				@addRow(v.Page.Lang, KindNode, 0, len(v.Nodes), false)
 			}
 		</fieldset>
-		<fieldset hidden?={ v.Focus != "" }>
-			<legend>{ tDeclEdges.In(v.Page.Lang) }</legend>
-			@tipFor(v.Page.Lang, tDeclEdges.In(v.Page.Lang)) {
-				<p class="hint">
-					@templ.Raw(tDeclEdgesHint.In(v.Page.Lang))
-				</p>
-			}
-			<div class="table-wrap">
-				<table class="editable" role="table">
-					<thead role="rowgroup">
-						<tr role="row">
-							<th role="columnheader" style="width:11rem">{ tColSrc.In(v.Page.Lang) }</th>
-							<th role="columnheader" style="width:11rem">{ tColDst.In(v.Page.Lang) }</th>
-							<th role="columnheader" style="width:6rem">{ tColPort.In(v.Page.Lang) }</th>
-							<th role="columnheader">{ tColProto.In(v.Page.Lang) }</th>
-							<th role="columnheader" style="width:5rem"></th>
-						</tr>
-					</thead>
-					<tbody role="rowgroup" id={ rowsID(KindEdge) }>
-						for i, e := range v.Edges {
-							@edgeRow(v.Page.Lang, i, e, v.fieldErrs())
+		if v.Focus == "" {
+			<fieldset>
+				<legend>{ tDeclEdges.In(v.Page.Lang) }</legend>
+				@tipFor(v.Page.Lang, tDeclEdges.In(v.Page.Lang)) {
+					<p class="hint">
+						@templ.Raw(tDeclEdgesHint.In(v.Page.Lang))
+					</p>
+					<p class="hint">{ tExpectHint.In(v.Page.Lang) }</p>
+				}
+				<div class="table-wrap">
+					<table class="editable" role="table">
+						<thead role="rowgroup">
+							<tr role="row">
+								<th role="columnheader" style="width:11rem">{ tColSrcID.In(v.Page.Lang) }</th>
+								<th role="columnheader" style="width:11rem">{ tColDstID.In(v.Page.Lang) }</th>
+								<th role="columnheader" style="width:7rem">{ tColDstPort.In(v.Page.Lang) }</th>
+								<th role="columnheader">{ tColProto.In(v.Page.Lang) }</th>
+								<th role="columnheader" style="width:10rem">{ tColExpect.In(v.Page.Lang) }</th>
+								<th role="columnheader" style="width:5rem"></th>
+							</tr>
+						</thead>
+						<tbody role="rowgroup" id={ rowsID(KindEdge) }>
+							for i, e := range v.Edges {
+								@edgeRow(v.Page.Lang, i, e, v.fieldErrs(), edgeModeFull, 0)
+							}
+						</tbody>
+					</table>
+				</div>
+				@addRow(v.Page.Lang, KindEdge, 0, len(v.Edges), false)
+			</fieldset>
+		} else {
+			// 노드 하나를 고치는 화면: 그 노드의 기대만 보인다. 이 노드가 여는 통신과 받는 통신을 따로 적는다. 다른 노드의
+			// 기대는 숨겨 싣는다(저장해도 그대로 남는다).
+			<fieldset class="plain" data-node-edges="out">
+				<div class="helped">
+					<h4>{ tNodeEdgesOut.In(v.Page.Lang) }</h4>
+					@help(v.Page.Lang, tNodeEdgesOut.In(v.Page.Lang)) {
+						<p class="hint">{ tNodeEdgesOutHint.In(v.Page.Lang) }</p>
+						<p class="hint">{ tExpectNodeHint.In(v.Page.Lang) }</p>
+					}
+				</div>
+				<div class="table-wrap">
+					<table class="editable" role="table">
+						<thead role="rowgroup">
+							<tr role="row">
+								<th role="columnheader" style="width:12rem">{ tColDstID.In(v.Page.Lang) }</th>
+								<th role="columnheader" style="width:7rem">{ tColDstPort.In(v.Page.Lang) }</th>
+								<th role="columnheader" style="width:8rem">{ tColProto.In(v.Page.Lang) }</th>
+								<th role="columnheader">{ tColExpectNode.In(v.Page.Lang) }</th>
+								<th role="columnheader" style="width:5rem"></th>
+							</tr>
+						</thead>
+						<tbody role="rowgroup" id={ rowsID(KindEdge) }>
+							for i, e := range v.Edges {
+								if v.edgeIn(i, edgeTableOut) {
+									@edgeRow(v.Page.Lang, i, e, v.fieldErrs(), edgeModeOut, v.edgePos(i))
+								}
+							}
+						</tbody>
+					</table>
+				</div>
+				@edgeAdd(v.Page.Lang, KindOwnEdge, len(v.Edges), v.edgeCount(edgeTableOut), v.edgeCount(edgeTableIn), false)
+			</fieldset>
+			<fieldset class="plain" data-node-edges="in">
+				<div class="helped">
+					<h4>{ tNodeEdgesIn.In(v.Page.Lang) }</h4>
+					@help(v.Page.Lang, tNodeEdgesIn.In(v.Page.Lang)) {
+						<p class="hint">{ tNodeEdgesInHint.In(v.Page.Lang) }</p>
+						<p class="hint">{ tExpectNodeHint.In(v.Page.Lang) }</p>
+					}
+				</div>
+				<div class="table-wrap">
+					<table class="editable" role="table">
+						<thead role="rowgroup">
+							<tr role="row">
+								<th role="columnheader" style="width:12rem">{ tColPeerSrc.In(v.Page.Lang) }</th>
+								<th role="columnheader" style="width:7rem">{ tColOwnPort.In(v.Page.Lang) }</th>
+								<th role="columnheader" style="width:8rem">{ tColProto.In(v.Page.Lang) }</th>
+								<th role="columnheader">{ tColExpectNode.In(v.Page.Lang) }</th>
+								<th role="columnheader" style="width:5rem"></th>
+							</tr>
+						</thead>
+						<tbody role="rowgroup" id={ rowsID(KindInEdge) }>
+							for i, e := range v.Edges {
+								if v.edgeIn(i, edgeTableIn) {
+									@edgeRow(v.Page.Lang, i, e, v.fieldErrs(), edgeModeIn, v.edgePos(i))
+								}
+							}
+						</tbody>
+					</table>
+				</div>
+				@edgeAdd(v.Page.Lang, KindInEdge, len(v.Edges), v.edgeCount(edgeTableOut), v.edgeCount(edgeTableIn), false)
+			</fieldset>
+			<table hidden>
+				<tbody>
+					for i, e := range v.Edges {
+						if v.hideEdge(i) {
+							@edgeRow(v.Page.Lang, i, e, v.fieldErrs(), edgeModeFull, 0)
 						}
-					</tbody>
-				</table>
-			</div>
-			@addRow(v.Page.Lang, KindEdge, 0, len(v.Edges), false)
-		</fieldset>
+					}
+				</tbody>
+			</table>
+		}
 		// 접속 정보도 이 양식에 있다. 저장 한 번으로 노드와 접속 정보를 함께 저장한다(어느 파일에 쓰이는지는 화면 뒤의 일이다).
 		if v.Access != nil {
 			// 접속 정보의 칸은 노드마다 그 노드 블록 안에 있다(nodeBlock). 여기에는 문제 목록과, 선언에 없는 접근 정보 행만 온다.
@@ -314,13 +394,60 @@ templ assetRow(l Lang, node, i int, a DeclAsset, fe fieldErrs) {
 
 // edgeRow — 엣지 한 줄. 보내는 쪽과 받는 쪽은 그 줄에 무엇이든 적었으면 있어야 한다(app.js가 required를 건다. 서버도 같은
 // 것을 본다). 포트의 pattern은 서버가 쓰는 식과 같다.
-templ edgeRow(l Lang, i int, e DeclEdge, fe fieldErrs) {
+templ edgeRow(l Lang, i int, e DeclEdge, fe fieldErrs, mode string, pos int) {
+	{{ n := strconv.Itoa(i) }}
 	<tr role="row">
-		<td role="cell" data-label={ tColSrc.In(l) }><input type="text" name={ "edge.src." + strconv.Itoa(i) } value={ e.Src } aria-label={ rowLabel(l, tRowEdge, i+1, tColSrc.In(l)) } data-need-scope="tr" { fieldAttrs(fe, "edge.src." + strconv.Itoa(i))... }/></td>
-		<td role="cell" data-label={ tColDst.In(l) }><input type="text" name={ "edge.dst." + strconv.Itoa(i) } value={ e.Dst } aria-label={ rowLabel(l, tRowEdge, i+1, tColDst.In(l)) } data-need-scope="tr" { fieldAttrs(fe, "edge.dst." + strconv.Itoa(i))... }/></td>
-		<td role="cell" data-label={ tColPort.In(l) }><input type="text" name={ "edge.port." + strconv.Itoa(i) } value={ e.Port } aria-label={ rowLabel(l, tRowEdge, i+1, tColPort.In(l)) } inputmode="numeric" pattern={ PortPattern } title={ tFieldPortTitle.In(l) } { fieldAttrs(fe, "edge.port." + strconv.Itoa(i))... }/></td>
-		<td role="cell" data-label={ tColProto.In(l) }><input type="text" name={ "edge.proto." + strconv.Itoa(i) } value={ e.Proto } placeholder="TLS | SSH" aria-label={ rowLabel(l, tRowEdge, i+1, tColProto.In(l)) }/></td>
-		<td role="cell" data-label="">@removeButton(l, "tr", tRemoveEdgeAsk.In(l))</td>
+		switch mode {
+			case edgeModeOut:
+				// 여는 쪽은 이 화면의 노드다. 칸으로 받지 않고, 서버가 그 노드의 ID로 채운다(OwnEdgesInForm).
+				<td role="cell" hidden>
+					<input type="hidden" name={ EdgeOwnField + n } value="1"/>
+					<input type="hidden" name={ "edge.src." + n } value={ e.Src }/>
+				</td>
+				<td role="cell" data-label={ tColDstID.In(l) }><input type="text" name={ "edge.dst." + n } value={ e.Dst } aria-label={ edgeLabel(l, mode, i, pos, tColDstID.In(l)) } data-need-scope="tr" { fieldAttrs(fe, "edge.dst." + n)... }/></td>
+			case edgeModeIn:
+				// 받는 쪽은 이 화면의 노드다. 여는 쪽은 노드 ID이거나, 등록하지 않은 상대의 IP다.
+				<td role="cell" hidden>
+					<input type="hidden" name={ EdgeInField + n } value="1"/>
+					<input type="hidden" name={ "edge.dst." + n } value={ e.Dst }/>
+				</td>
+				<td role="cell" data-label={ tColPeerSrc.In(l) }><input type="text" name={ "edge.src." + n } value={ e.Src } aria-label={ edgeLabel(l, mode, i, pos, edgeSrcName(l, mode)) } data-need-scope="tr" { fieldAttrs(fe, "edge.src." + n)... }/></td>
+			default:
+				<td role="cell" data-label={ tColSrcID.In(l) }><input type="text" name={ "edge.src." + n } value={ e.Src } aria-label={ edgeLabel(l, mode, i, pos, edgeSrcName(l, mode)) } data-need-scope="tr" { fieldAttrs(fe, "edge.src." + n)... }/></td>
+				<td role="cell" data-label={ tColDstID.In(l) }><input type="text" name={ "edge.dst." + n } value={ e.Dst } aria-label={ edgeLabel(l, mode, i, pos, tColDstID.In(l)) } data-need-scope="tr" { fieldAttrs(fe, "edge.dst." + n)... }/></td>
+		}
+		<td role="cell" data-label={ edgePortLabel(l, mode) }><input type="text" name={ "edge.port." + n } value={ e.Port } aria-label={ edgeLabel(l, mode, i, pos, edgePortLabel(l, mode)) } inputmode="numeric" pattern={ PortPattern } title={ tFieldPortTitle.In(l) } { fieldAttrs(fe, "edge.port." + n)... }/></td>
+		<td role="cell" data-label={ tColProto.In(l) }><input type="text" name={ "edge.proto." + n } value={ e.Proto } placeholder="TLS | SSH" aria-label={ edgeLabel(l, mode, i, pos, tColProto.In(l)) }/></td>
+		// 어느 노드의 기대인가. 전체 편집 화면에서는 고르고, 노드 화면에서는 그 노드의 기대다. 쪽을 적지 않은 옛 줄은 「어느
+		// 쪽에서든 관측」으로 보이고, 운영자가 고를 때만 그 노드의 기대로 바뀐다.
+		if mode == edgeModeFull {
+			<td role="cell" data-label={ tColExpect.In(l) }>
+				<select name={ EdgeExpectField + n } aria-label={ edgeLabel(l, mode, i, pos, tColExpect.In(l)) }>
+					<option value="" selected?={ e.ExpectAt == "" }>{ tExpectOptEither.In(l) }</option>
+					<option value={ decl.ExpectSrc } selected?={ e.ExpectAt == decl.ExpectSrc }>{ tExpectOptSrc.In(l) }</option>
+					<option value={ decl.ExpectDst } selected?={ e.ExpectAt == decl.ExpectDst }>{ tExpectOptDst.In(l) }</option>
+				</select>
+			</td>
+		} else if e.ExpectAt == "" {
+			<td role="cell" data-label={ tColExpectNode.In(l) } data-edge-expect="either">
+				<span>{ tExpectEither.In(l) }</span>
+				<label class="inline"><input type="checkbox" name={ EdgeConvertField + n } value="1" aria-label={ edgeLabel(l, mode, i, pos, tExpectConvert.In(l)) }/> { tExpectConvert.In(l) }</label>
+				// 바로 오른쪽의 「제거」에 대한 안내. 좁은 단추 칸에 넣으면 글이 한 글자씩 꺾인다.
+				<span class="hint either-drop" data-edge-either-drop>{ tExpectEitherDrop.In(l) }</span>
+			</td>
+		} else {
+			<td role="cell" data-label={ tColExpectNode.In(l) } data-edge-expect={ e.ExpectAt }>
+				<input type="hidden" name={ EdgeExpectField + n } value={ e.ExpectAt }/>
+				<span>{ tExpectThis.In(l) }</span>
+			</td>
+		}
+		// 쪽을 적지 않은 예전 줄은 양쪽 노드의 화면에 같은 한 줄로 보인다. 지우면 두 화면에서 함께 사라진다는 것을 지우는 자리
+		// 가까이 적는다.
+		if mode != edgeModeFull && e.ExpectAt == "" {
+			<td role="cell" data-label="">@removeButton(l, "tr", tRemoveEitherAsk.In(l))</td>
+		} else {
+			<td role="cell" data-label="">@removeButton(l, "tr", tRemoveEdgeAsk.In(l))</td>
+		}
 	</tr>
 }
 
@@ -371,11 +498,40 @@ templ rowFragment(l Lang, kind string, node, i int) {
 		case KindAsset:
 			@assetRow(l, node, i, DeclAsset{}, nil)
 		case KindEdge:
-			@edgeRow(l, i, DeclEdge{}, nil)
+			@edgeRow(l, i, DeclEdge{}, nil, edgeModeFull, 0)
 		case KindHost:
 			@hostRow(l, i, HostRow{}, TargetRow{}, false, false)
 	}
 	@addRow(l, kind, node, i+1, true)
+}
+
+// edgeAdd — 노드 화면의 두 통신 표(「여는 통신」 · 「받는 통신」)의 「엣지 추가」. **두 단추가 줄의 식별자(next)를 함께
+// 쓴다**: 한 단추가 줄을 내주면 두 단추를 함께 갈아 끼워(hx-swap-oob) 다음 식별자를 같이 올린다. 그래서 두 표에서 번갈아
+// 더해도 같은 식별자가 두 번 나오지 않는다. out · in은 표마다 지금 있는 줄의 수이고, 새 줄의 접근성 이름에 그 표 안의 행
+// 번호로 쓴다.
+templ edgeAdd(l Lang, kind string, next, out, in int, oob bool) {
+	<div class="addrow" id={ addRowID(kind, 0) } { oobAttr(oob)... }>
+		<button
+			type="button"
+			hx-get={ RowPath + "?kind=" + kind + "&i=" + strconv.Itoa(next) + "&out=" + strconv.Itoa(out) + "&in=" + strconv.Itoa(in) + "&" + LangParam + "=" + string(l) }
+			hx-target={ "#" + addTarget(kind, 0) }
+			hx-swap="beforeend"
+			data-focus="new"
+		>{ addLabel(l, kind) }</button>
+	</div>
+}
+
+// edgeFragment — 노드 화면의 「엣지 추가」가 돌려주는 것: 그 표의 새 줄 하나와, 다음 식별자를 든 두 단추.
+templ edgeFragment(l Lang, kind string, i, out, in int) {
+	if kind == KindInEdge {
+		@edgeRow(l, i, DeclEdge{ExpectAt: decl.ExpectDst}, nil, edgeModeIn, in+1)
+		@edgeAdd(l, KindOwnEdge, i+1, out, in+1, true)
+		@edgeAdd(l, KindInEdge, i+1, out, in+1, true)
+	} else {
+		@edgeRow(l, i, DeclEdge{ExpectAt: decl.ExpectSrc}, nil, edgeModeOut, out+1)
+		@edgeAdd(l, KindOwnEdge, i+1, out+1, in, true)
+		@edgeAdd(l, KindInEdge, i+1, out+1, in, true)
+	}
 }
 
 // reloadButton — 「다시 불러오기」. 편집을 버리고 **마지막으로 저장된 선언**을 다시

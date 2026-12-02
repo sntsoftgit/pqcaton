@@ -38,6 +38,7 @@ func (s *server) settingsData(mode ui.Mode) ui.SettingsData {
 		UpstreamOrg: s.upstreamOrgName, DSNFromEnv: s.dsnFromEnv, DSNReadVar: s.dsnReadVar,
 		CollectorKeysDir: s.collectorKeys, CollectorVerify: s.collectorVerify,
 		Collectors: s.collectors, CollectorPin: s.collectorPin, AllowUnverified: s.allowUnverified,
+		DeclEdit: s.decl != "",
 	}
 	if cfg, err := s.loadDSNs(); err == nil {
 		d.IngestOn, d.IngestFromEnv = cfg.ingest != "", cfg.ingestFromEnv

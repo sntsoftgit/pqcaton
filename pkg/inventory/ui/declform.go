@@ -161,6 +161,10 @@ func guardState(refused bool) string {
 // DeclEdge — 엣지 한 줄. **포트는 적은 글자 그대로 든다**: 숫자가 아닌 값을 되돌려 보여야 고칠 수 있다.
 type DeclEdge struct {
 	Src, Dst, Port, Proto string
+	// ExpectAt — 어느 노드의 기대인가(decl.ExpectSrc · decl.ExpectDst, 비면 어느 쪽에서든). 칸으로 고치지 않고 숨겨 싣는다.
+	ExpectAt string
+	// Own · In — 노드 화면의 「여는 통신」 · 「받는 통신」 표에서 온 줄이다(양식의 표시 EdgeOwnField · EdgeInField).
+	Own, In bool
 }
 
 // declInput — 양식에서 읽은 것. 줄 번호는 화면에 다시 그릴 차례(0부터)로 새로 매긴다.
@@ -232,6 +236,11 @@ func readDeclForm(f url.Values) declInput {
 			Src: strings.TrimSpace(f.Get("edge.src." + at)), Dst: strings.TrimSpace(f.Get("edge.dst." + at)),
 			Port: f.Get("edge.port." + at), Proto: strings.TrimSpace(f.Get("edge.proto." + at)),
 		}
+		// 모르는 값은 싣지 않는다(양식은 밖에서 오는 값이다).
+		if x := f.Get(EdgeExpectField + at); x == decl.ExpectSrc || x == decl.ExpectDst {
+			e.ExpectAt = x
+		}
+		e.Own, e.In = f.Get(EdgeOwnField+at) != "", f.Get(EdgeInField+at) != ""
 		if e.Src == "" && e.Dst == "" && strings.Trim(e.Port, " \t") == "" && e.Proto == "" {
 			continue // 쓰지 않은 엣지 줄
 		}
@@ -298,7 +307,7 @@ func ApplyDecl(prev decl.Declaration, f url.Values) (d decl.Declaration, errs []
 		}
 	}
 	for _, e := range form.edges {
-		d.Edges = append(d.Edges, decl.Edge{Src: e.Src, Dst: e.Dst, Port: portOf(e.Port), Proto: e.Proto})
+		d.Edges = append(d.Edges, decl.Edge{Src: e.Src, Dst: e.Dst, Port: portOf(e.Port), Proto: e.Proto, ExpectAt: e.ExpectAt})
 	}
 	return d, nil
 }
@@ -315,7 +324,7 @@ func NewDeclFormView(f url.Values, page Page) DeclView {
 func declEdges(in []decl.Edge) []DeclEdge {
 	var out []DeclEdge
 	for _, e := range in {
-		out = append(out, DeclEdge{Src: e.Src, Dst: e.Dst, Port: portText(e.Port), Proto: e.Proto})
+		out = append(out, DeclEdge{Src: e.Src, Dst: e.Dst, Port: portText(e.Port), Proto: e.Proto, ExpectAt: e.ExpectAt})
 	}
 	return out
 }

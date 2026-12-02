@@ -141,9 +141,11 @@ templ surveyBody(v SurveyView) {
 					<th>{ tColProto.In(v.Page.Lang) }</th>
 					<th>{ tColGroup.In(v.Page.Lang) }</th>
 					<th>{ tColReconcile.In(v.Page.Lang) }</th>
+					<th>{ tColSideSrc.In(v.Page.Lang) }</th>
+					<th>{ tColSideDst.In(v.Page.Lang) }</th>
 				</tr>
 				for _, e := range v.Edges {
-					<tr>
+					<tr data-edge={ e.Src + ">" + e.Dst + ":" + portText(e.Port) + "/" + e.Proto } data-edge-state={ e.State } data-edge-src={ e.SrcSide } data-edge-dst={ e.DstSide }>
 						<td>{ e.Mark }</td>
 						<td>
 							<code>{ e.Src }</code>
@@ -172,11 +174,32 @@ templ surveyBody(v SurveyView) {
 								<span class="hint">{ gradeLabel(v.Page.Lang, e.Grade) }</span>
 							}
 						</td>
-						<td class={ templ.KV("must", e.State != "CONFIRMED") }>{ e.State }</td>
+						<td class={ templ.KV("must", e.State != "CONFIRMED") }>
+							{ e.State }
+							if e.Either {
+								<span class="hint" data-edge-either>{ tExpectOptEither.In(v.Page.Lang) }</span>
+							}
+						</td>
+						// 쪽별 결과: 그쪽 노드의 선언과 그쪽 노드의 기록만으로 정한 것이다. 결과가 없는 쪽은 줄표다. 좁은 화면에서
+						// 표를 옆으로 밀면 앞쪽 열(노드 이름)이 가려지므로, 결과 칸에도 그쪽 노드를 적는다.
+						<td class={ templ.KV("must", e.SrcSide == "UNDECLARED" || e.SrcSide == "UNOBSERVED") }>
+							<code class="side-node" data-side-node="src">{ e.Src }</code>
+							{ e.SrcSide }
+							if e.SrcRescan {
+								<span class="hint" data-edge-rescan="src">{ tRescan.In(v.Page.Lang) }</span>
+							}
+						</td>
+						<td class={ templ.KV("must", e.DstSide == "UNDECLARED" || e.DstSide == "UNOBSERVED") }>
+							<code class="side-node" data-side-node="dst">{ e.Dst }</code>
+							{ e.DstSide }
+							if e.DstRescan {
+								<span class="hint" data-edge-rescan="dst">{ tRescan.In(v.Page.Lang) }</span>
+							}
+						</td>
 					</tr>
 				}
 				if len(v.Edges) == 0 {
-					<tr><td colspan="7">{ tSurveyNoEdges.In(v.Page.Lang) }</td></tr>
+					<tr><td colspan="9">{ tSurveyNoEdges.In(v.Page.Lang) }</td></tr>
 				}
 			</table>
 		</div>

@@ -59,6 +59,8 @@ type SettingsData struct {
 	CollectorKeysState, CollectorVerifyState KeyState
 	Collectors, CollectorPin                 string
 	AllowUnverified                          bool
+	// DeclEdit — 선언 파일이 있어 전체 편집 화면을 열 수 있다.
+	DeclEdit bool
 }
 
 // SettingRow — 설정 한 줄. Value는 지금 값, State는 그 상태(키처럼 값에 상태가 따르는 것), How는 무엇으로 바꾸는지다.
@@ -72,6 +74,8 @@ type SettingRow struct {
 	Live        bool
 	// Plain — 값이 경로나 식별자가 아니라 문장이다(저장 상태 · 연결의 출처 · 켬/끔). code로 그리지 않는다.
 	Plain bool
+	// Href — 값 자리에 둘 링크. 있으면 Value가 그 링크의 글이다.
+	Href string
 }
 
 // SettingGroup — 설정 한 묶음.
@@ -163,6 +167,11 @@ func NewSettingsView(d SettingsData, page Page) SettingsView {
 	work := SettingGroup{ID: "workspace", Title: tSetGroupWork.In(l), Rows: []SettingRow{
 		{ID: "org", Name: tSetOrg.In(l), Value: val(d.Org), How: orgHow, Restart: true},
 	}}
+	// 조직 이름과 선언 전체(모든 노드 · 통신의 「기대하는 쪽」)를 한 화면에서 고치는 길. 노드 하나는 01에서 고친다.
+	if d.DeclEdit {
+		work.Rows = append(work.Rows, SettingRow{ID: "decl-edit", Name: tSetDeclEdit.In(l), Value: tSetDeclEditGo.In(l),
+			Href: ScreenDecl + "?" + LangParam + "=" + string(l), How: tSetDeclEditHow.In(l), Plain: true})
+	}
 	if d.Workspace != "" {
 		work.Rows = append(work.Rows, SettingRow{ID: "workspace", Name: tSetWorkspace.In(l), Value: d.Workspace, How: tSetWorkspaceHow.In(l), Restart: true})
 	}

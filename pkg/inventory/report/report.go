@@ -188,16 +188,26 @@ func BuildWith(dir string, d decl.Declaration, policy *scope.AssetPolicy) (*Resu
 	// 받은 쪽 기록(상류 v0.18.0부터)에서는 연결을 연 노드가 이어진다.
 	ResolveEdgeDsts(observedEdges, d.Nodes)
 
-	declaredEdges := make([]reconcile.EdgeKey, 0, len(d.Edges))
+	// 선언의 줄마다 어느 노드의 기대인지를 함께 넘긴다. 같은 통신에 여는 쪽 줄과 받는 쪽 줄이 따로 있어도 통신은 한 건이다.
+	declaredEdges := make([]reconcile.DeclaredEdge, 0, len(d.Edges))
+	declaredKeys := map[reconcile.EdgeKey]bool{}
 	for _, e := range d.Edges {
-		declaredEdges = append(declaredEdges, reconcile.EdgeKey{
-			Org: org.ID(orgName), Src: e.Src, Dst: e.Dst, Port: e.Port, Proto: e.Proto})
+		de := reconcile.DeclaredEdge{Key: reconcile.EdgeKey{
+			Org: org.ID(orgName), Src: e.Src, Dst: e.Dst, Port: e.Port, Proto: e.Proto}}
+		switch e.ExpectAt {
+		case decl.ExpectSrc:
+			de.Side = reconcile.DeclAtSrc
+		case decl.ExpectDst:
+			de.Side = reconcile.DeclAtDst
+		}
+		declaredEdges = append(declaredEdges, de)
+		declaredKeys[de.Key] = true
 	}
 	scope := map[string]bool{}
 	for _, n := range d.Scope {
 		scope[n] = true
 	}
-	if out.Edges, err = eng.ReconcileEdges(declaredEdges, observedEdges, scope, nil); err != nil {
+	if out.Edges, err = eng.ReconcileEdgesBySide(declaredEdges, observedEdges, scope, nil); err != nil {
 		return nil, err
 	}
 	out.UnconfirmedEdges = reconcile.UnconfirmedEdges(observedEdges, scope)
@@ -207,6 +217,8 @@ func BuildWith(dir string, d decl.Declaration, policy *scope.AssetPolicy) (*Resu
 			out.Uncovered[n] = true
 		}
 	}
+	// 재수집 후보는 노드별 근거로 건다: 네트워크 계층을 관측하지 못한 노드가 선언한 쪽에서 보지 못한 통신이다.
+	reconcile.MarkEdgeRescan(out.Edges, out.Uncovered)
 	for _, rec := range out.Assets {
 		if rec.State != reconcile.Unobserved {
 			out.ObservedAssets++
@@ -216,11 +228,11 @@ func BuildWith(dir string, d decl.Declaration, policy *scope.AssetPolicy) (*Resu
 		}
 	}
 	for _, e := range out.Edges {
-		if e.State != reconcile.Unobserved {
+		if e.Observed() {
 			out.ObservedEdges++
 		}
 	}
-	out.DeclaredAssets, out.DeclaredEdges = len(declaredAssets), len(declaredEdges)
+	out.DeclaredAssets, out.DeclaredEdges = len(declaredAssets), len(declaredKeys)
 	return out, nil
 }
 

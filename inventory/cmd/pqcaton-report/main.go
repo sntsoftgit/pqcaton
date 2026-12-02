@@ -16,8 +16,6 @@ import (
 	"sort"
 	"strings"
 
-	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
-	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/posture"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/reconcile"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
@@ -145,43 +143,7 @@ func printObservation(r *report.Result) {
 }
 
 func printEdges(recs []reconcile.ReconciledEdge, uncovered map[string]bool) {
-	// 안정 정렬: 엔진이 정한 키 전체의 순서를 출발지가 같은 것끼리 깨지 않는다.
-	sort.SliceStable(recs, func(i, j int) bool { return recs[i].Key.Src < recs[j].Key.Src })
-	pqc, classical, unknown := 0, 0, 0
-	for _, e := range recs {
-		sym := posture.Symbol(e.Posture)
-		switch e.Posture {
-		case discoveryv1.QuantumPosture_QUANTUM_POSTURE_PQC_HYBRID:
-			pqc++
-		case discoveryv1.QuantumPosture_QUANTUM_POSTURE_CLASSICAL:
-			classical++
-		default:
-			unknown++
-		}
-		grp := e.Group
-		if grp == "" {
-			grp = "(unknown)"
-		}
-		flags := ""
-		if e.OffScopeDst {
-			flags += " [off-scope → needs enrollment decision]"
-		}
-		if e.OffScopeSrc {
-			flags += " [off-scope source → needs enrollment decision]"
-		}
-		if e.SeenByServer && !e.SeenByClient {
-			flags += " [seen by the accepting node only]"
-		}
-		if e.RescanCandidate {
-			flags += " [rescan candidate]"
-		}
-		fmt.Printf("  %s %-10s → %-18s %-6s %-24s %s%s\n",
-			sym, e.Key.Src, e.Key.Dst, e.Key.Proto, grp, e.State, flags)
-	}
-	fmt.Printf("\n  grade totals: 🟢 PQC %d · 🔴 classical %d · ⚪ unknown %d\n", pqc, classical, unknown)
-	if len(uncovered) > 0 {
-		fmt.Printf("  collectors not installed (partial observation): %v\n", keys(uncovered))
-	}
+	report.WriteEdges(os.Stdout, recs, uncovered)
 }
 
 // printUnconfirmed — 역할을 확인하지 못한 기록. 없으면 아무것도 찍지 않는다(없는 것이 보통이다).
