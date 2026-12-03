@@ -178,6 +178,9 @@ type Source struct {
 	CarriedFiles int
 	// Origins — 노드마다 그 결과를 실제로 관측한 실행. Nodes와 같은 차례다. 이어 받기가 없던 기록은 모든 노드가 이 실행이다.
 	Origins []Origin
+	// Files — 이 세대의 기록에 적힌 결과 파일(이름 · 노드 · 지문). 노드 차례, 그 안에서 이름 차례다. 지문이 없는 옛 기록은 이름과
+	// 노드만 있다. 지금 results/가 이 기록과 같은지는 ResultsDrift가 본다.
+	Files []SourceFile
 }
 
 // Origin — 노드 하나의 결과가 어느 관측에서 왔는가. Carried면 이 세대가 지난 세대에서 이어 받은 것이다.
@@ -194,7 +197,7 @@ func (r *Runner) ResultsSource() *Source {
 	if m == nil {
 		return nil
 	}
-	src := &Source{ID: m.ID, Ended: m.Ended, Received: m.Received, CarriedFiles: m.CarriedFiles}
+	src := &Source{ID: m.ID, Ended: m.Ended, Received: m.Received, CarriedFiles: m.CarriedFiles, Files: m.sourceFiles()}
 	for _, o := range m.origins() {
 		src.Nodes = append(src.Nodes, o.Node)
 		src.Origins = append(src.Origins, o)

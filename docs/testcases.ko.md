@@ -366,6 +366,13 @@
 | **[IC-US10](../pkg/inventory/observerun/carry_test.go) ✅** | 기록에는 db · app이 있지만 results/에서 그 결과 파일만 모두 지운 뒤 web만 고름 | **시작 전에 db · app을 모두 돌려준다**(RefuseNotCarried). 실행 자리가 생기지 않는다. 점검 뒤에 파일이 사라지면 지금처럼 실행 안의 「실패」다 |
 | **[IC-US11](../pkg/inventory/observerun/carry_test.go) ✅** | 세대 사이에 이어 받을 db의 파일을 서명이 맞는 다른 결과로 바꿈(지난 세대에서 이어 받은 자리 c… · 관측한 자리 n… 두 경우) | **새 세대를 올리지 않는다.** 지난 세대가 기록한 파일 이름과 지문으로 복사할 바이트를 견주므로, 바뀐 바이트가 처음 관측한 실행의 출처를 물려받지 못한다. results/는 그대로다 |
 | **[IC-US12](../pkg/inventory/observerun/carry_test.go) ✅** | web은 새로 관측하고 db는 이어 받은 실행이 결과를 맞바꾼 직후에 끊김(실행 기록의 두 수가 빈 경우 포함) | **다음 시작의 복구 뒤 실행 기록 · 상태와 ResultsSource의 받은 수 · 이어 받은 수가 각각 같다.** 복구가 지금 세대의 기록에서 두 수를 채운다 |
+| **[IC-US13](../pkg/inventory/observerun/drift_test.go) ✅** | 관측 직후 · 이어 받은 세대 직후 ResultsDrift, 기록이 없는 results/ | **모든 노드가 「기록과 같음」(same)이다.** 기록이 없으면 nil이다. Source.Files는 노드마다 이름과 지문을 돌려주고, 지문은 그 파일의 바이트와 같다 |
+| **[IC-US14](../pkg/inventory/observerun/drift_test.go) ✅** | 기록된 파일의 내용을 바꿈(이름 · 개수 그대로). 같은 노드에 파일 추가 · 삭제를 겹침. 이어 받은 노드(c…)의 파일 내용을 바꿈 | **그 노드가 「내용이 다름」(changed)이다.** 여러 가지가 겹치면 상태는 changed > missing > extra > unverifiable > same 가운데 앞선 하나이고, 해당 파일 목록은 모두 채운다 |
+| **[IC-US15](../pkg/inventory/observerun/drift_test.go) ✅** | 그 노드의 별칭으로 파일을 더함. 기록된 파일을 지우거나 그 이름 자리에 디렉터리 · 심볼릭 링크를 둠 | **「기록 밖 파일」(extra) · 「기록에 있는데 없음」(missing)이다.** 보통 파일이 아닌 것은 결과 로더도 읽지 않으므로 없는 것이다 |
+| **[IC-US16](../pkg/inventory/observerun/drift_test.go) ✅** | 노드별 파일과 지문이 없는 옛 기록(이름은 기록의 files에만 있음) | **이름이 모두 맞으면 「내용 확인 불가」(unverifiable)이다.** 더하거나 지우면 지금처럼 이름으로 extra · missing이다. Source.Files는 이름과 노드만 있고 지문이 비어 있다 |
+| **[IC-US17](../pkg/inventory/observerun/drift_test.go) ✅** | 기록에 없는 별칭(old-openssl.json · n9-net.json), 이름 끝이 맞지 않는 파일(x.json · n1-notes.json), 로더가 읽지 않는 파일(.hidden.json · notes.txt) | **앞의 두 부류는 노드가 아니라 Unknown에 모인다.** 로더가 읽지 않는 파일은 보지 않는다. 노드의 상태는 바뀌지 않는다 |
+| **[IC-US18](../pkg/inventory/observerun/drift_test.go) ✅** | 결과 파일을 읽지 못함(읽기 함수를 바꿔 끼워 만든 실패) | **오류를 돌려준다.** 「내용이 다름」으로 치지 않고 ErrResultsChanged와도 구분된다 |
+| **[IC-US19](../pkg/inventory/observerun/drift_test.go) ✅** | 대조하는 동안 세대가 다른 실행으로 맞바뀜(늘 · 한 번). 맞바뀜이 읽기 오류(앞 세대에만 있던 이름의 「파일 없음」)로 나타나는 경우 포함 | **한 번 다시 센다.** 그래도 바뀌면 ErrResultsChanged이고, 한 번만 바뀌었으면 다시 센 세대의 결과를 돌려준다. 읽기 오류가 나도 실행 ID가 바뀌었으면 읽기 오류가 아니라 맞바뀜으로 다룬다 |
 
 ### K. 문체의 경계 (`tools/checkprose`): 엔진은 상류에
 
