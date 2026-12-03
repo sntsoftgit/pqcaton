@@ -60,6 +60,9 @@ func testSign(keyFile, collector, node string, rest []string) int {
 		return 2
 	}
 	r := &discoveryv1.CollectionResult{Envelope: &commonv1.Envelope{CollectorId: collector, CollectorVersion: "v0.16.0", TargetNodeId: node}}
+	if len(rest) > 0 && rest[0] == "other" {
+		r.Envelope.CollectorVersion = "v0.16.1" // 서명이 맞는 다른 결과
+	}
 	if err := sign.SignAll(string(priv), []*discoveryv1.CollectionResult{r}); err != nil {
 		fmt.Fprintln(os.Stderr, "test-sign: cannot sign")
 		return 2
@@ -92,6 +95,7 @@ orphan() {
 book=$5; keys=""
 if [ "$5" = "-e" ]; then keys=${6#@}; book=$7; fi
 { echo "BOOK=$book ARGS=$*"; env; echo "---"; } >> "$FAKE_OUT/env.txt"
+echo "BOOK=$book NODES=$(sed -n "s/.*pqcaton_node: !unsafe '\(.*\)'\$/\1/p" targets.yml | tr '\n' ' ')" >> "$FAKE_OUT/targets.txt"
 aliases=$(sed -n 's/^    \(n[0-9]*\):$/\1/p' targets.yml)
 if [ "$book" = "cleanup.yml" ]; then
   grep -q 'state: absent' cleanup.yml && echo "CLEANUP ran"
@@ -127,6 +131,7 @@ grep -q 'name: pqcaton observation' observe.yml && echo "PLAYBOOK=embedded"
 echo "SSH_ARGS=$(sed -n 's/^ssh_args = //p' "$ANSIBLE_CONFIG") MARKED=${PQCATON_RUN:+yes}"
 if [ -n "${PQCOTA_DSN:-}" ]; then echo "OBSERVE DSN_ENV=set"; else echo "OBSERVE DSN_ENV=none"; fi
 if [ "$FAKE_MODE" = "escape" ]; then orphan; fi
+[ -n "${FAKE_SLEEP:-}" ] && sleep "$FAKE_SLEEP"
 res() { printf '{"envelope":{"collectorId":"%s","targetNodeId":"%s"}}' "$1" "$2"; }
 sign() { "$FAKE_HELPER" -test-sign "$@"; }
 for a in $aliases; do
@@ -142,7 +147,7 @@ for a in $aliases; do
   wrongkey) [ "$a" = "n2" ] && sign "$kn" openssl-collector "$node" > "$rd/$a-openssl.json" ;;
   tamper) [ "$a" = "n2" ] && sign "$ko" openssl-collector "$node" tamper > "$rd/$a-openssl.json" ;;
   esac
-  [ "$FAKE_MODE" = "incomplete" ] && [ "$a" = "n2" ] && continue
+  [ "$FAKE_MODE" = "incomplete" ] && [ "$a" = "${FAKE_SKIP:-n2}" ] && continue
   sign "$kn" network-collector "$node" > "$rd/$a-net.json"
   echo "collector note for $a" > "$(sed -n 's/.*"logs_dir":"\([^"]*\)".*/\1/p' vars.json)/$a-openssl.txt"
 done

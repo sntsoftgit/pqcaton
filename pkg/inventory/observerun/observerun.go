@@ -21,6 +21,10 @@ package observerun
 // 이름을 바꿔 남긴다. 실패 · 중지 · 빠진 노드가 있는 실행은 `partial/`로 격리하고 `results/`는 건드리지
 // 않는다. 이전 결과와 새 부분 결과가 한 번의 관측으로 섞이지 않는다.
 //
+// **일부 관측(StartNodes, carry.go)도 한 세대다.** 고르지 않은 노드는 지금 results/의 결과를 이어 받아, results/는 노드마다
+// 가장 최근의 결과를 합친 「지금 결과」가 된다. 노드 단위로는 섞이지 않는다: 한 노드의 결과 파일들은 늘 같은 실행에서 온다.
+// 시점이 다른 결과를 견주는 일은 이력(pqcota)이 맡는다.
+//
 // **비밀은 실행하는 동안에만 있다.** 인벤토리(`targets.yml`, 접근 비밀이 실린다)는 실행이 끝나면 지운다.
 // 서버가 끝날 때도 실행을 끝내고 기다린 뒤 지우고, 서버가 비정상으로 끝났으면 다음 시작에서 남은 것을 지운다
 // (recoverRuns). 로그는 비밀번호를 가린 뒤에 화면과 파일에 남긴다.
@@ -149,6 +153,12 @@ type runManifest struct {
 	// 감독이 점검 통과 뒤 이것으로 임시 키를 만든다(runkeys.go).
 	CollectorKeys map[string]string `json:"collector_keys,omitempty"`
 	KeyHome       string            `json:"key_home,omitempty"`
+	// Base · Carried · CarriedFiles: 일부 관측(carry.go). Base는 이어 받을 결과를 낸 지금 세대의 실행 ID, Carried는 고르지 않아
+	// 그 세대에서 이어 받는 노드(인벤토리에 없다), CarriedFiles는 이어 받은 결과 파일 수(Received와 따로 센다). 전체 관측의
+	// 기록에는 셋 다 없다.
+	Base         string    `json:"base,omitempty"`
+	Carried      []runSlot `json:"carried,omitempty"`
+	CarriedFiles int       `json:"carried_files,omitempty"`
 	// KeysLeft: 임시 서명 키를 지우지 못한 까닭. 있으면 실행 상태와 따로 「회수 필요」로 보이고 새 관측을 받지 않는다. 다음 시작의
 	// 복구가 다시 지운다. 실행 상태(끝남 · 실패 …)는 그대로 둔다.
 	KeysLeft string `json:"keys_left,omitempty"`
@@ -159,6 +169,12 @@ type runSlot struct {
 	Alias string `json:"alias"`
 	Node  string `json:"node"`
 	OS    string `json:"os"`
+	// 이어 받은 자리(Carried)에만 있다. From은 지난 세대에서의 별칭, Run · At은 그 노드를 실제로 관측한 실행과 그 실행이 끝난
+	// 시각(여러 번 이어 받아도 처음 것을 그대로 든다), Files는 시작할 때 복사한 파일과 그 내용 지문이다.
+	From  string      `json:"from,omitempty"`
+	Run   string      `json:"run,omitempty"`
+	At    time.Time   `json:"at,omitzero"`
+	Files []carryFile `json:"files,omitempty"`
 }
 
 // runNodes: 화면이 로그의 별칭을 노드 ID로 읽을 수 있게 실행의 노드를 넘긴다.
@@ -204,7 +220,7 @@ func (r *Runner) Status() *Status {
 	return &Status{ID: m.ID, State: m.State, Started: m.Started, Ended: m.Ended, Received: m.Received,
 		Exit: m.Exit, Window: m.Window, Dropped: j.dropped, Missing: m.Missing, NodeCleanup: m.NodeCleanup, Stuck: m.Stuck,
 		StuckWhy: m.StuckWhy, StuckProcs: append([]StuckProc(nil), m.StuckProcs...), Nodes: runNodes(m.Nodes),
-		Log: strings.Join(j.log, "\n")}
+		Carried: carriedNodes(m.Carried), CarriedFiles: m.CarriedFiles, Log: strings.Join(j.log, "\n")}
 }
 
 // Running — 관측이 돌거나 마무리 중이다(노드 정리 · 프로세스 회수 · 마지막 기록까지). 그동안은 새 관측도, 결과를 쓰는 다른
@@ -416,7 +432,11 @@ func (r *Runner) runsDir() string { return filepath.Join(filepath.Dir(r.cfg.Resu
 // Start — 관측을 띄운다(window는 네트워크 관측 구간의 초). 작업 자리를 만들고 인벤토리 · 플레이북 · 변수를 쓰고 `ansible-playbook`을 부른다.
 // 끝나기를 기다리지 않는다. 띄우기 전에 실패하면 그 실행은 「실패」로 남고 까닭이 로그에 적힌다(화면이 그대로
 // 보인다). 오류로 돌려주는 것은 이미 돌고 있을 때뿐이다.
-func (r *Runner) Start(window int) error {
+func (r *Runner) Start(window int) error { return r.start(window, nil) }
+
+// start: Start와 StartNodes가 함께 쓰는 길. sel이 nil이면 접근 정보의 노드를 모두 관측한다. 아니면 고른 노드만 관측하고 나머지는
+// 지금 결과에서 이어 받는다(carry.go). 시작 요청 뒤에 접근 정보나 지금 결과가 바뀌어 그 계획이 서지 않으면 실행은 「실패」로 남는다.
+func (r *Runner) start(window int, sel *selection) error {
 	// 선언된 노드만 관측한다. 접근 정보를 실행 직전에 다시 읽는 함수와 그것을 선언과 대조하는 함수가 둘 다 있어야 한다. 하나라도
 	// 없으면 실행 자리도 감독도 만들지 않는다.
 	if r.cfg.LoadHosts == nil || r.cfg.CheckHosts == nil {
@@ -462,6 +482,18 @@ func (r *Runner) Start(window int) error {
 		}
 	}
 	sort.Slice(j.secrets, func(a, b int) bool { return len(j.secrets[a]) > len(j.secrets[b]) })
+	// 일부 관측: 인벤토리에는 고른 노드만 싣는다. 고르지 않은 노드는 점검 · 관측 · 정리 어디에도 들어가지 않는다.
+	var plan carryPlan
+	if sel != nil {
+		var rerr error
+		hosts, plan, rerr = planCarry(r.cfg.ResultsDir, hosts, sel.nodes, r.resultsManifest())
+		if rerr == nil && len(plan.from) > 0 && plan.base.ID != sel.base {
+			rerr = fmt.Errorf("the current results changed after the start was asked (run %s, now %s)", sel.base, plan.base.ID)
+		}
+		if rerr != nil {
+			return fail(fmt.Errorf("%w; nothing was started", rerr))
+		}
+	}
 	slots, targets, err := renderTargets(hosts)
 	if err != nil {
 		return fail(err)
@@ -474,6 +506,18 @@ func (r *Runner) Start(window int) error {
 	}
 	if j.logFile, err = os.OpenFile(filepath.Join(j.dir, runLog), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err != nil {
 		return fail(err)
+	}
+	if len(plan.from) > 0 {
+		carried, err := copyCarry(r.cfg.ResultsDir, j.dir, plan)
+		if err != nil {
+			return fail(fmt.Errorf("%w; nothing was started", err))
+		}
+		r.mu.Lock()
+		j.m.Base, j.m.Carried = plan.base.ID, carried
+		r.mu.Unlock()
+		for _, c := range carried {
+			r.logf("pqcaton: %s (%s) is not observed this time; its results from run %s are carried over", c.Node, c.Alias, c.Run)
+		}
 	}
 	// 인벤토리를 쓰기 전에, **인벤토리에 실을 바로 그 접근 정보**를 지금 선언과 한 번 더 견준다(targets.go). 시작 요청의
 	// 검사와 이 자리 사이에 파일이 바뀌었어도 선언에 없는 노드에는 접속하지 않는다. 실행 자리와 로그를 만든 뒤에 본다:
@@ -602,7 +646,21 @@ func (r *Runner) finishRun(j *runJob) {
 	next := filepath.Join(j.dir, "next")
 	// 서명은 운영자가 신뢰하도록 둔 공개 키(verify.pub)로만 검증한다. 지금 다시 읽는다.
 	trusted := readCollectorVerify(r.cfg.KeyHome, r.cfg.CollectorVerify)
-	files, missing, signed := expectedResults(next, j.m.Nodes, trusted)
+	// 이어 받은 파일은 **이번 관측이 잘 끝났을 때만** 합친다. 합친 파일도 시작 때의 지문과 견주고, 새 파일과 같은 확인(서명은
+	// 지금 신뢰하는 키로)을 거친다. 별칭이 c…라 이번 관측의 n… 자리를 채울 수 없다: 이번에 빠진 결과는 그대로 빠진 것이다.
+	r.mu.Lock()
+	slots, carried := j.m.Nodes, j.m.Carried
+	ran := j.m.State == StateDone
+	r.mu.Unlock()
+	var carryMissing []string
+	if ran && len(carried) > 0 {
+		carryMissing = mergeCarry(j.dir, next, carried)
+		slots = append(append([]runSlot(nil), slots...), carried...)
+	}
+	files, missing, signed, digests := expectedResults(next, slots, trusted)
+	missing = append(missing, carryMissing...)
+	sort.Strings(missing)
+	received, carriedFiles := countFiles(files, carried)
 	r.collectorLogs(j)
 	r.mu.Lock()
 	for _, line := range signed {
@@ -638,7 +696,7 @@ func (r *Runner) finishRun(j *runJob) {
 	}
 	var notes []string
 	if state == StateDone {
-		committed, note := r.promote(j, files)
+		committed, note := r.promote(j, received, carriedFiles, digests)
 		notes = append(notes, note...)
 		if !committed {
 			state = StateFailed
@@ -653,7 +711,11 @@ func (r *Runner) finishRun(j *runJob) {
 		notes = append(notes, note)
 	}
 	r.mu.Lock()
-	j.m.State, j.m.Ended, j.m.Received = state, time.Now(), len(files)
+	j.m.State, j.m.Ended, j.m.Received = state, time.Now(), received
+	j.m.CarriedFiles = 0 // 올리지 못한 세대는 이어 받은 것이 없다
+	if state == StateDone {
+		j.m.CarriedFiles = carriedFiles
+	}
 	for _, n := range notes {
 		r.appendLocked(n)
 	}
@@ -669,16 +731,30 @@ func (r *Runner) finishRun(j *runJob) {
 //     두고, 이전 결과의 보관만 「정리 필요」로 적는다. 다음 시작이 results/의 기록과 실행 기록을 견주어 마친다.
 //
 // 교환하기 전에 실행 기록을 「교환 중」으로 남긴다. 그 사이에 끊기면 다음 시작이 results/의 기록으로 교환이 일어났는지 안다.
-func (r *Runner) promote(j *runJob, files []string) (bool, []string) {
+func (r *Runner) promote(j *runJob, received, carriedFiles int, digests map[string]string) (bool, []string) {
 	next := filepath.Join(j.dir, "next")
 	r.mu.Lock()
 	m := j.m
 	r.mu.Unlock()
-	m.State, m.Received, m.Ended = StateDone, len(files), time.Now()
+	m.State, m.Received, m.CarriedFiles, m.Ended = StateDone, received, carriedFiles, time.Now()
+	// 이어 받는 세대는 맞바꾸기 직전에 지금 결과가 시작 때의 그것인지 한 번 더 본다(실행 ID, 이어 받은 노드의 파일 목록과 내용).
+	// 달라졌으면 새 세대를 올리지 않는다: 그 사이에 들어온 결과를 덮지 않는다. 잠금 없이 results/를 쓰는 다른 프로세스가 이
+	// 대조와 맞바꾸기 사이에 끼어드는 것까지는 막지 못한다.
+	if len(m.Carried) > 0 {
+		if why := baseChanged(r.cfg.ResultsDir, m); why != "" {
+			_ = os.Rename(next, filepath.Join(j.dir, "partial"))
+			return false, []string{"pqcaton: not used as the current results: " + why + "; the current results stay as they are"}
+		}
+	}
+	// 관측한 노드의 파일 이름과 지문을 세대의 기록에 남긴다(다음 일부 관측이 견준다). 지문은 expectedResults가 **서명을 확인한
+	// 바로 그 바이트**에서 계산한 것이다. 디렉터리를 다시 읽지 않는다.
+	m.Nodes = withDigests(m.Nodes, digests)
 	err := writeManifestAs(filepath.Join(next, currentMark), m)
 	if err == nil {
 		r.mu.Lock()
 		j.m.Swapping = true
+		// 맞바꾼 직후에 끊기면 복구가 이 기록을 읽는다. 두 수는 지금 세대의 기록과 같아야 한다.
+		j.m.Received, j.m.CarriedFiles = received, carriedFiles
 		pre := j.m
 		r.mu.Unlock()
 		err = writeSwapManifest(j.dir, pre)
@@ -690,7 +766,10 @@ func (r *Runner) promote(j *runJob, files []string) (bool, []string) {
 		_ = os.Rename(next, filepath.Join(j.dir, "partial"))
 		return false, []string{"pqcaton: the results could not become current (" + writeFailure(err) + "), so the earlier results stay"}
 	}
-	notes := []string{fmt.Sprintf("pqcaton: %d result files are now the current results", len(files))}
+	notes := []string{fmt.Sprintf("pqcaton: %d result files are now the current results", received+carriedFiles)}
+	if carriedFiles > 0 {
+		notes[0] += fmt.Sprintf(" (%d received in this run, %d carried over)", received, carriedFiles)
+	}
 	r.mu.Lock()
 	j.m.Swapping = false
 	r.mu.Unlock()
@@ -894,8 +973,10 @@ var collectorOf = map[string]string{
 //
 // **서명도 본다.** 결과마다 신뢰할 공개 키(trusted)로 상류 sign.VerifyBound를 돌린다(적재 `pqcota-ingest`와 같은 판정). 하나라도
 // 서명 검증을 지나지 못하면 그 까닭(signatureProblem)을 missing에 적어 세대 전체를 지금 결과로 쓰지 않는다. 통과한 결과는
-// 맞은 키의 지문을 signed에 적는다(화면 로그).
-func expectedResults(dir string, slots []runSlot, trusted collectorVerify) (files, missing, signed []string) {
+// 맞은 키의 지문을 signed에 적는다(화면 로그). digests는 확인을 모두 통과한 파일마다 **확인에 쓴 바이트**의 SHA-256이다(세대의
+// 기록이 남기는 지문).
+func expectedResults(dir string, slots []runSlot, trusted collectorVerify) (files, missing, signed []string, digests map[string]string) {
+	digests = map[string]string{}
 	if trusted.State != KeyOK {
 		missing = append(missing, "the trusted collector public keys cannot be used ("+string(trusted.State)+"), so no signature could be checked")
 	}
@@ -932,6 +1013,10 @@ func expectedResults(dir string, slots []runSlot, trusted collectorVerify) (file
 			continue
 		}
 		label := sl.Node + " (" + strings.TrimPrefix(strings.TrimSuffix(strings.TrimSuffix(kind, ".json"), ".jsonl"), "-") + ")"
+		if sl.From != "" {
+			// 이어 받은 결과다. 복구 안내가 어느 노드를 다시 골라 관측하면 되는지 보이게 한다.
+			label += " carried over from run " + sl.Run
+		}
 		b, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			missing = append(missing, label+": "+err.Error())
@@ -979,6 +1064,7 @@ func expectedResults(dir string, slots []runSlot, trusted collectorVerify) (file
 			continue
 		}
 		have[name] = true
+		digests[name] = digest(b)
 	}
 	sort.Strings(files)
 	for _, sl := range slots {
@@ -993,7 +1079,7 @@ func expectedResults(dir string, slots []runSlot, trusted collectorVerify) (file
 		}
 	}
 	sort.Strings(missing)
-	return files, missing, signed
+	return files, missing, signed, digests
 }
 
 // collectorLogs: 수집기가 표준 오류로 남긴 것을 실행 로그에 옮긴다(노드 · 수집기마다). 서명 작업은 no_log라 Ansible 출력에는
@@ -1159,8 +1245,9 @@ func (r *Runner) Recover() {
 			}
 			m.Stuck, m.StuckProcs, m.StuckWhy = nil, nil, ""
 			if cur := r.resultsManifest(); m.Swapping && cur != nil && cur.ID == m.ID {
-				// 교환은 끝났다. 새 결과가 지금 결과다.
+				// 교환은 끝났다. 새 결과가 지금 결과다. 받은 수와 이어 받은 수는 지금 세대의 기록을 따른다.
 				m.State, m.Swapping = StateDone, false
+				m.Received, m.CarriedFiles = cur.Received, cur.CarriedFiles
 				if err := finishSwap(dir); err != nil {
 					m.PreviousPending = true
 				}

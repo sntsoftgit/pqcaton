@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
@@ -144,8 +145,21 @@ type Status struct {
 	Stuck      []int
 	StuckWhy   string
 	StuckProcs []StuckProc
-	// Nodes — 이 실행의 노드(로그에 찍히는 별칭과 노드 ID).
+	// Nodes — 이 실행의 인벤토리에 넣은 노드(로그에 찍히는 별칭과 노드 ID). 이 노드에만 점검 · 관측 · 정리가 붙는다. 노드마다
+	// 접속이 됐는지는 실행 결과(Missing · 로그)가 알려 준다.
 	Nodes []Node
+	// Carried — 일부 관측(StartNodes)에서 고르지 않아, 지금 결과에서 이어 받는 노드. 인벤토리에 넣지 않으므로 접속하지 않는다.
+	// 별칭은 c1, c2…다(이 세대에서만 쓴다). CarriedFiles — 이어 받은 결과 파일 수. Received에는 세지 않는다.
+	Carried      []CarriedNode
+	CarriedFiles int
+}
+
+// CarriedNode — 이어 받은 노드 하나. Run · At은 그 노드를 **실제로 관측한** 실행과 그 실행이 끝난 시각이다. 여러 번 이어 받아도
+// 바뀌지 않는다.
+type CarriedNode struct {
+	Alias, Node string
+	Run         string
+	At          time.Time
 }
 
 // Node — 실행용 인벤토리의 별칭과 그것이 가리키는 노드 ID.
@@ -155,10 +169,23 @@ type Node struct {
 
 // Source — 지금 results/를 만든 실행(가장 최근의 성공 실행). 지금 돌고 있거나 실패한 실행과 다를 수 있다.
 type Source struct {
-	ID       string
-	Ended    time.Time
-	Nodes    []string // 노드 ID
-	Received int      // 받은 결과 파일 수
+	ID    string
+	Ended time.Time
+	// Nodes — 이 세대에 든 노드 전체(이번에 관측한 노드와 이어 받은 노드). Received — 그 실행이 받은 결과 파일 수(이어 받은 것은
+	// CarriedFiles에 따로 센다).
+	Nodes        []string
+	Received     int
+	CarriedFiles int
+	// Origins — 노드마다 그 결과를 실제로 관측한 실행. Nodes와 같은 차례다. 이어 받기가 없던 기록은 모든 노드가 이 실행이다.
+	Origins []Origin
+}
+
+// Origin — 노드 하나의 결과가 어느 관측에서 왔는가. Carried면 이 세대가 지난 세대에서 이어 받은 것이다.
+type Origin struct {
+	Node    string
+	Run     string
+	At      time.Time
+	Carried bool
 }
 
 // ResultsSource — results/가 어느 실행의 결과인가. 화면에서 관측을 돌린 적이 없거나 results/를 밖에서 채웠으면 nil이다.
@@ -167,11 +194,46 @@ func (r *Runner) ResultsSource() *Source {
 	if m == nil {
 		return nil
 	}
-	src := &Source{ID: m.ID, Ended: m.Ended, Received: m.Received}
-	for _, n := range m.Nodes {
-		src.Nodes = append(src.Nodes, n.Node)
+	src := &Source{ID: m.ID, Ended: m.Ended, Received: m.Received, CarriedFiles: m.CarriedFiles}
+	for _, o := range m.origins() {
+		src.Nodes = append(src.Nodes, o.Node)
+		src.Origins = append(src.Origins, o)
 	}
 	return src
+}
+
+// RefuseReason — 일부 관측을 시작하지 않은 까닭. 이때는 실행을 만들지 않는다(기록도 로그도 없다).
+type RefuseReason string
+
+const (
+	// RefuseEmpty — 고른 노드가 없다. 전체 관측은 Start로 한다.
+	RefuseEmpty RefuseReason = "no-node-chosen"
+	// RefuseUnknown — 고른 노드가 지금 접근 정보에 없다(Nodes가 그 노드들).
+	RefuseUnknown RefuseReason = "unknown-node"
+	// RefuseNoBase — 지금 results/에 실행 기록이 없다(화면 밖에서 채웠거나 비었다). 이어 받을 근거가 없다.
+	RefuseNoBase RefuseReason = "no-recorded-results"
+	// RefuseNotCarried — 고르지 않은 노드 가운데 지금 결과에 그 노드의 결과가 없는 것(Nodes). 이번 선택에 더하면 시작할 수 있다.
+	RefuseNotCarried RefuseReason = "nothing-to-carry"
+)
+
+// RefusedError — StartNodes가 실행을 만들기 전에 거절했다. Nodes는 까닭에 걸린 노드 ID다(차례대로).
+type RefusedError struct {
+	Reason RefuseReason
+	Nodes  []string
+}
+
+func (e *RefusedError) Error() string {
+	switch e.Reason {
+	case RefuseEmpty:
+		return "no node was chosen; nothing was started"
+	case RefuseUnknown:
+		return "not in the access details: " + strings.Join(e.Nodes, ", ") + "; nothing was started"
+	case RefuseNoBase:
+		return "the current results have no run record, so nothing can be carried over; observe every node instead"
+	case RefuseNotCarried:
+		return "no current result to carry over for: " + strings.Join(e.Nodes, ", ") + "; choose them too"
+	}
+	return "refused: " + string(e.Reason)
 }
 
 // ── 키와 신뢰 ─────────────────────────────────────────────────────────────

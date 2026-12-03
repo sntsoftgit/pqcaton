@@ -354,6 +354,18 @@
 | **[IC-U287](../pkg/inventory/observerun/api_test.go) ✅** | 실행부의 Config에서 LoadHosts만 · CheckHosts만 · 둘 다 빼고 Start, 이어서 둘 다 넣고 Start | **선언된 노드를 관측하는 실행부는 접근 정보를 다시 읽는 함수와 선언 대조 함수를 둘 다 받아야 시작한다.** 하나라도 빠지면 설정 오류이고, 실행 자리 · 감독을 만들지 않으며 ansible-playbook도 부르지 않는다. 둘 다 있으면 끝까지 돈다 |
 | **[IC-U288](../pkg/inventory/observerun/api_test.go) ✅** | Playbooks가 돌려준 플레이북 세 개의 바이트를 모두 고친 뒤 다시 부름 | **실행부가 내주는 플레이북은 사본이다.** 다시 부르면 원문 그대로이고, 실행에 쓰는 원문도 바뀌지 않는다 |
 | **[IC-U291](../pkg/inventory/observerun/api_test.go) ✅** | FindMarked · KillMarked · Reap에 빈 표지, 실행 ID가 빠졌거나 모양이 다른 표지, 다른 환경 변수를 넘김. 이어서 NewRunID로 만든 실행의 표지 | **프로세스를 다루는 공개 함수는 표지의 형식이 다르면 찾거나 끝내기 전에 거절한다.** 앞의 것은 모두 ErrMark이고 아무것도 찾거나 끝내지 않는다. 형식만 보며, 그 실행을 누가 시작했는지는 호출 조건으로 둔다. 실행 ID의 표지는 받고, 그 실행의 프로세스가 없으면 빈 결과다 |
+| **[IC-US1](../pkg/inventory/observerun/carry_test.go) ✅** | 세 노드(web · db · app)를 모두 관측 → web만 → 직전에 이어 받은 db만 | **마지막 세대의 출처는 web 둘째, db 셋째, app 첫째 실행이다.** 고르지 않은 노드는 점검 · 관측 인벤토리에 없다. 직전에 c1이던 db가 이번에는 n1이다. Received는 이번에 받은 파일만 세고 이어 받은 수는 CarriedFiles에 따로 센다. 두 번 이어 받은 app의 관측 시각은 첫째 실행의 것 그대로다 |
+| **[IC-US2](../pkg/inventory/observerun/carry_test.go) ✅** | app만 골랐는데(별칭 n1) app의 네트워크 결과가 이번에 빠짐. 직전 세대에는 그 파일이 있음 | **「불완전」이다.** 예전 파일이 이번 관측의 실패를 가리지 못한다(이어 받은 자리는 c…라 n… 자리를 채울 수 없다). results/는 그대로이고 받은 것은 `partial/`로 간다 |
+| **[IC-US3](../pkg/inventory/observerun/carry_test.go) ✅** | 빈 선택 · 접근 정보에 없는 노드 · 실행 기록이 없는 지금 결과로 StartNodes. 이어서 첫 관측에서 모든 노드를(중복 포함) 고름 | **실행을 만들기 전에 거절한다**(RefusedError: 까닭과 노드 ID). 실행 자리도 상태도 생기지 않는다. 모든 노드를 고르면 지금 결과가 없어도 Start와 같은 결과다(노드 · 받은 수 · results/의 파일) |
+| **[IC-US4](../pkg/inventory/observerun/carry_test.go) ✅** | 고르지 않은 노드 둘(app · cache)이 지금 결과에 없음. 이어서 그 둘을 선택에 더함. 그 뒤 db를 접근 정보에서 빼고 web만 다시 관측 | **시작 전에 그 노드를 모두 돌려준다**(차례대로). 선택에 더하면 시작한다. 접근 정보에서 뺀 노드는 새 세대에서 빠진다 |
+| **[IC-US5](../pkg/inventory/observerun/carry_test.go) ✅** | 일부 관측이 도는 동안 이어 받을 db의 파일을 바꿈 · 더함 · 지움(실행 ID는 그대로) | **새 세대를 올리지 않는다.** 맞바꾸기 직전에 실행 ID와 이어 받을 노드의 파일 목록 · 내용을 시작 때와 견준다. results/는 그때의 것으로 남고 까닭이 로그에 나온다 |
+| **[IC-US6](../pkg/inventory/observerun/carry_test.go) ✅** | 시작 때 실행 자리의 `carry/`에 복사한 파일을 실행 도중 고침 | **「불완전」이다.** 합칠 때 시작 때의 지문과 견주어, 어느 노드의 어느 파일이 바뀌었는지 보인다 |
+| **[IC-US7](../pkg/inventory/observerun/carry_test.go) ✅** | 신뢰할 공개 키(와 서명 키)를 바꾼 뒤 web만 관측 | **세대를 올리지 않는다.** 이어 받은 결과도 끝날 때 신뢰하는 키로 검증한다. 새로 받은 web은 통과하고, 실패한 쪽은 「db (openssl) carried over from run …」처럼 이어 받은 노드로 보인다(그 노드를 다시 골라 관측하면 된다) |
+| **[IC-US8](../pkg/inventory/observerun/carry_test.go) ✅** | 일부 관측이 실패 · 중지로 끝남 | **이어 받은 파일을 합치지 않는다.** Received는 이번에 받은 것뿐이고 CarriedFiles는 0이다. 노드 정리 인벤토리에도 고른 노드만 있다. results/는 그대로다 |
+| **[IC-US9](../pkg/inventory/observerun/carry_test.go) ✅** | 이 기능 전의 전체 관측 기록(carried · run 칸이 없고 노드 항목은 alias · node · os뿐, 노드별 파일 지문 없음)이 지금 결과의 기록 | **그대로 읽힌다.** 모든 노드의 출처는 그 실행과 그 완료 시각이다. 그 기록에서 일부 관측을 이어 가면 새 세대의 이어 받은 노드는 처음 관측한 실행 · 시각을 지키고, 이번에 읽은 파일의 지문이 생긴다 |
+| **[IC-US10](../pkg/inventory/observerun/carry_test.go) ✅** | 기록에는 db · app이 있지만 results/에서 그 결과 파일만 모두 지운 뒤 web만 고름 | **시작 전에 db · app을 모두 돌려준다**(RefuseNotCarried). 실행 자리가 생기지 않는다. 점검 뒤에 파일이 사라지면 지금처럼 실행 안의 「실패」다 |
+| **[IC-US11](../pkg/inventory/observerun/carry_test.go) ✅** | 세대 사이에 이어 받을 db의 파일을 서명이 맞는 다른 결과로 바꿈(지난 세대에서 이어 받은 자리 c… · 관측한 자리 n… 두 경우) | **새 세대를 올리지 않는다.** 지난 세대가 기록한 파일 이름과 지문으로 복사할 바이트를 견주므로, 바뀐 바이트가 처음 관측한 실행의 출처를 물려받지 못한다. results/는 그대로다 |
+| **[IC-US12](../pkg/inventory/observerun/carry_test.go) ✅** | web은 새로 관측하고 db는 이어 받은 실행이 결과를 맞바꾼 직후에 끊김(실행 기록의 두 수가 빈 경우 포함) | **다음 시작의 복구 뒤 실행 기록 · 상태와 ResultsSource의 받은 수 · 이어 받은 수가 각각 같다.** 복구가 지금 세대의 기록에서 두 수를 채운다 |
 
 ### K. 문체의 경계 (`tools/checkprose`): 엔진은 상류에
 
