@@ -112,6 +112,16 @@ go build -o bin/ ./inventory/cmd/...
 스크립트에서는 이 줄에서 멈춥니다). 명령은 `bin/`에 만들어지므로 `./bin/...`로 실행합니다(또는 `PATH`에 있는
 폴더로 옮깁니다).
 
+**공개 CLI 설치.** 리포를 받지 않고 명령 넷을 바로 설치할 수도 있습니다. 판을 고정한 아래 명령은 Go 모듈 프록시에서 받아
+`go env GOBIN`(비어 있으면 `$(go env GOPATH)/bin`)에 설치합니다.
+
+```bash
+go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-report@v0.34.0
+go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-decide@v0.34.0
+go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-scope@v0.34.0
+go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-collectors@v0.34.0
+```
+
 **빌드한 명령.** 검토 화면 `pqcaton-ui`는 v0.34.0부터 이 리포에 없습니다. v0.33.0까지의 화면은
 [v0.33.0 운영자 안내서](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md)에 있습니다.
 

@@ -115,6 +115,16 @@ When the last line shows the help, the build is done. It ends with exit code 2 a
 that uses `set -e` stops at that line). The commands are built into `bin/`, so run them as `./bin/...` (or copy
 them to a folder on your `PATH`).
 
+**Installing the public CLI.** You can also install the four commands without cloning the repository. The commands below, pinned to
+the version, fetch from the Go module proxy and install into `go env GOBIN` (or `$(go env GOPATH)/bin` when it is empty).
+
+```bash
+go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-report@v0.34.0
+go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-decide@v0.34.0
+go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-scope@v0.34.0
+go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-collectors@v0.34.0
+```
+
 **The commands you built.** The review screen `pqcaton-ui` is not in this repository from v0.34.0. The screen up to v0.33.0 is in
 the [operator guide of v0.33.0](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.md).
 
