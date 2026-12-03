@@ -27,7 +27,7 @@ from six to four. The mapping:
 | Screens up to v0.33.0 | Screens after it |
 |---|---|
 | 01 Declaration | 01 Observation → target nodes and expected state |
-| 02 Scope | 01 Observation → asset scope → edit rules |
+| 02 Scope | 02 Reconciliation → asset scope → edit rules |
 | 03 Observation | 01 Observation |
 | 04 Reconciliation | 02 Reconciliation |
 | 05 Judgment | 03 Judgment |

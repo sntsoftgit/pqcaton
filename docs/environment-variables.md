@@ -38,6 +38,4 @@ passes that value on the standard input of the collector on the node and keeps i
 | `PQCOTA_DIR` | demo scripts | The upstream `pqcota` checkout (the five repositories side by side at the version `go.mod` pins) |
 | `PQCATON_BIN_DIR` | demo scripts | Prebuilt Linux binaries to use instead of building with Go |
 | `PQCATON_E2E_TRACE` | `demo/scripts/extend.sh` | With `1`, runs the dedicated fixture that measures the trace chain |
-| `E2E_KEEP_WS` | `make e2e-demo` | A folder to copy the workspace to before cleaning up |
-| `E2E_UBUNTU_MIRROR` | `make e2e-demo` | An Ubuntu mirror for the builds inside dind |
 | `PQCOTA_TEST_DSN` | tests | A Postgres for the tests that need one; without it those tests are skipped |

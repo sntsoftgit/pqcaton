@@ -36,6 +36,4 @@ pqcaton이 읽는 환경 변수입니다. 운영자 안내서로 가는 링크�
 | `PQCOTA_DIR` | 데모 스크립트 | 상류 `pqcota` 체크아웃입니다(`go.mod`가 고정한 판으로 다섯 리포를 나란히) |
 | `PQCATON_BIN_DIR` | 데모 스크립트 | Go로 빌드하는 대신 쓸, 미리 빌드한 리눅스 바이너리입니다 |
 | `PQCATON_E2E_TRACE` | `demo/scripts/extend.sh` | `1`이면 되짚기 사슬을 재는 전용 픽스처로 돌립니다 |
-| `E2E_KEEP_WS` | `make e2e-demo` | 정리하기 전에 작업 폴더를 꺼내 둘 폴더입니다 |
-| `E2E_UBUNTU_MIRROR` | `make e2e-demo` | dind 안의 빌드가 쓸 우분투 미러입니다 |
 | `PQCOTA_TEST_DSN` | 시험 | Postgres가 필요한 시험이 쓰는 DB입니다. 없으면 그 시험은 건너뜁니다 |

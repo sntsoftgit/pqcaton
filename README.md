@@ -29,12 +29,14 @@ pqcota **v0.20.0** ([version table](docs/compatibility.md)).
 This repository holds the engine of reconciliation, judgment and finalization, and the commands that call it. The review screen
 (`pqcaton-ui`), which walks through the steps, was part of this repository up to v0.33.0 and is distributed separately after that.
 The screen and the operator guide of v0.33.0 stay at [that tag](https://github.com/sntsoftgit/pqcaton/tree/v0.33.0).
+The last public release with the screen is **v0.33.0**; the last commit that added screen features to this repository is **145c1a9**
+(not a release). The public core without the screen has not been released yet.
 
 ## What you receive
 
 | You receive | What it is |
 |---|---|
-| **A three-state inventory** | Every asset and connection as CONFIRMED (declared and observed), UNDECLARED (observed only, the organization does not know about it) or UNOBSERVED (declared only, left for a person to judge) |
+| **A three-state inventory** | Every asset and connection as CONFIRMED (declared and observed), UNDECLARED (observed only, the organization does not know about it) or UNOBSERVED (declared only, left for a person to judge). A connection is reconciled per side, the declaration and observation of the opening side and of the accepting side each on their own, and one connection shows both results. For example, when A declares a connection as its opening side and only B observes it, A's side is UNOBSERVED, B's side is UNDECLARED, and the connection's one-line state is UNDECLARED |
 | **A review queue** | What needs a human decision, with batch decisions per policy and individual review where it matters |
 | **A judged plan** (`plan.json`) | In pqcota's contract format, `IN_REVIEW`, each action carrying the snapshot evidence it came from. Approving execution stays a separate step |
 | **An append-only judgment ledger** | Who judged what, when and why, re-checked only where the evidence changed |
@@ -73,7 +75,7 @@ the pqcota history (PostgreSQL) take its connection from `PQCOTA_DSN` ([Environm
 | Path | When | At the end |
 |---|---|---|
 | [Try it on the demo](#try-it-on-the-demo) | You have no pqcota yet and want to go round once first | You go once from reconciliation to apply and roll back with the commands, on three nodes and a pqcota history brought up in Docker |
-| [Build this repository](#build-this-repository) | You reconcile and judge the observations of your own nodes | The four commands are built into `bin/` |
+| [Build this repository](#build-this-repository) | You reconcile and judge the observations of your own nodes | The commands are built into `bin/`: five with the screen from release v0.33.0, four from `main` without the screen |
 
 <a id="써보기"></a>
 
@@ -100,10 +102,16 @@ reconciliation and the governance topology are made. What it does is in
 
 ### Build this repository
 
-You do not need to clone and build the pqcota repositories separately. The commands below build pqcaton and show its help.
+You do not need to clone and build the pqcota repositories separately. What you clone decides which commands are built.
+
+| You clone | Command | Commands built |
+|---|---|---|
+| Release v0.33.0 | `git clone --branch v0.33.0 https://github.com/sntsoftgit/pqcaton` | Five: the four below and the review screen `pqcaton-ui` ([operator guide of v0.33.0](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.md)) |
+| The public core without the screen (`main`, not released) | `git clone https://github.com/sntsoftgit/pqcaton` | Four: the commands in the table below |
+
+After cloning either, the commands below build pqcaton and show its help.
 
 ```bash
-git clone --branch v0.33.0 https://github.com/sntsoftgit/pqcaton
 cd pqcaton
 go build -o bin/ ./inventory/cmd/...
 ./bin/pqcaton-report -h
@@ -113,7 +121,7 @@ When the last line shows the help, the build is done. It ends with exit code 2 a
 that uses `set -e` stops at that line). The commands are built into `bin/`, so run them as `./bin/...` (or copy
 them to a folder on your `PATH`).
 
-**The commands you built.**
+**The commands you built** (the four in both).
 
 | Command | What it does |
 |---|---|
