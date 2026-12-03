@@ -211,6 +211,49 @@ func filesOf(dir, alias string) ([]string, error) {
 
 func digest(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
+// readResult: 결과 파일을 읽는 함수. 시험이 읽기 실패를 넣는다(권한으로 만든 실패는 root에서 일어나지 않는다).
+var readResult = os.ReadFile
+
+// fileDiff: 한 별칭의 파일들을 기록과 견준 결과. Extra는 기록에 없는 이름, Missing은 기록에 있는데 없는 이름, Changed는 둘 다
+// 있는데 내용의 지문이 다른 이름이다(모두 이름 차례).
+type fileDiff struct{ Extra, Missing, Changed []string }
+
+func (d fileDiff) sameNames() bool { return len(d.Extra) == 0 && len(d.Missing) == 0 }
+
+// compareFiles: dir의 names를 기록(recorded: 이름 → 지문)과 견주고, 읽은 바이트를 이름마다 돌려준다. 이어 받기와 지금 결과의
+// 대조가 함께 쓰는 아래쪽 비교다. **recorded가 비면 견주지 않는다**(견줄 기록이 없다: 지문이 없는 옛 기록). 그때는 읽기만 하고
+// 차이는 비어 있다. 읽지 못하면 오류다(차이로 치지 않는다).
+func compareFiles(dir string, names []string, recorded map[string]string) (map[string][]byte, fileDiff, error) {
+	got := map[string][]byte{}
+	var d fileDiff
+	for _, n := range names {
+		b, err := readResult(filepath.Join(dir, n))
+		if err != nil {
+			return nil, fileDiff{}, fmt.Errorf("%s: %w", n, err)
+		}
+		got[n] = b
+		if len(recorded) == 0 {
+			continue
+		}
+		want, ok := recorded[n]
+		switch {
+		case !ok:
+			d.Extra = append(d.Extra, n)
+		case digest(b) != want:
+			d.Changed = append(d.Changed, n)
+		}
+	}
+	for n := range recorded {
+		if _, ok := got[n]; !ok {
+			d.Missing = append(d.Missing, n)
+		}
+	}
+	sort.Strings(d.Extra)
+	sort.Strings(d.Missing)
+	sort.Strings(d.Changed)
+	return got, d, nil
+}
+
 // copyCarry: 이어 받을 파일을 지금 결과에서 실행 자리의 carry/로 복사하고 지문을 남긴다. 그 노드의 결과 파일이 하나도 없으면
 // 이어 받을 것이 없는 것이다.
 func copyCarry(results, dir string, plan carryPlan) ([]runSlot, error) {
@@ -233,18 +276,19 @@ func copyCarry(results, dir string, plan carryPlan) ([]runSlot, error) {
 		for _, f := range from.Files {
 			recorded[f.Name] = f.SHA256
 		}
-		if len(recorded) > 0 && !sameNames(names, recorded) {
+		// 지문이 없는 옛 기록이면(recorded가 빔) 견주지 않고 그대로 복사한다.
+		got, d, err := compareFiles(results, names, recorded)
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("cannot read the current result of %s: %w", from.Node, err)
+		case !d.sameNames():
 			return nil, fmt.Errorf("the current results of %s are not the files run %s recorded", from.Node, plan.base.ID)
+		case len(d.Changed) > 0:
+			return nil, fmt.Errorf("the current result %s of %s is not the one run %s recorded", d.Changed[0], from.Node, plan.base.ID)
 		}
 		sl := runSlot{Alias: alias, Node: from.Node, OS: plan.host[i].OS, From: from.Alias, Run: from.Run, At: from.At}
 		for _, name := range names {
-			b, err := os.ReadFile(filepath.Join(results, name))
-			if err != nil {
-				return nil, fmt.Errorf("cannot read the current result of %s: %w", from.Node, err)
-			}
-			if want, ok := recorded[name]; ok && digest(b) != want {
-				return nil, fmt.Errorf("the current result %s of %s is not the one run %s recorded", name, from.Node, plan.base.ID)
-			}
+			b := got[name] // 견준 바로 그 바이트를 복사한다
 			_, kind, _ := aliasOf(name)
 			f := carryFile{From: name, Name: alias + kind, SHA256: digest(b)}
 			if err := os.WriteFile(filepath.Join(cd, f.Name), b, 0o600); err != nil {
@@ -255,19 +299,6 @@ func copyCarry(results, dir string, plan carryPlan) ([]runSlot, error) {
 		out = append(out, sl)
 	}
 	return out, nil
-}
-
-// sameNames: names가 기록된 이름과 꼭 같은가(더하거나 빠진 것 없이).
-func sameNames(names []string, recorded map[string]string) bool {
-	if len(names) != len(recorded) {
-		return false
-	}
-	for _, n := range names {
-		if _, ok := recorded[n]; !ok {
-			return false
-		}
-	}
-	return true
 }
 
 // withDigests: 관측한 자리마다 그 별칭의 파일 이름과 지문(digests: 확인에 쓴 바이트의 SHA-256)을 채운 사본. 다음 일부 관측이
@@ -327,19 +358,22 @@ func baseChanged(results string, m runManifest) string {
 		if err != nil {
 			return "the current results cannot be read"
 		}
-		var want []string
+		recorded := map[string]string{}
 		for _, f := range sl.Files {
-			want = append(want, f.From)
+			recorded[f.From] = f.SHA256
 		}
-		sort.Strings(want)
-		if strings.Join(names, "\n") != strings.Join(want, "\n") {
+		// 이어 받은 자리에는 늘 시작 때 복사한 파일이 있다. 기록이 비었는데 파일이 있으면 더해진 것이다.
+		if len(recorded) == 0 && len(names) > 0 {
 			return "the current results of " + sl.Node + " gained or lost files after this run started"
 		}
-		for _, f := range sl.Files {
-			b, err := os.ReadFile(filepath.Join(results, f.From))
-			if err != nil || digest(b) != f.SHA256 {
-				return "the current result " + f.From + " of " + sl.Node + " changed after this run started"
-			}
+		_, d, err := compareFiles(results, names, recorded)
+		switch {
+		case err != nil:
+			return "the current results of " + sl.Node + " cannot be read after this run started"
+		case !d.sameNames():
+			return "the current results of " + sl.Node + " gained or lost files after this run started"
+		case len(d.Changed) > 0:
+			return "the current result " + d.Changed[0] + " of " + sl.Node + " changed after this run started"
 		}
 	}
 	return ""
