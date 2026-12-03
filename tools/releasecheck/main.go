@@ -11,6 +11,7 @@
 //   - hashzip · hashmod: 받은 zip 과 go.mod 의 h1 해시. 발행 뒤 프록시 · 체크섬 DB 와 견줄 때 쓴다.
 //   - commands: 문서에 공개한 `go install` 명령을 뽑고, 판이 맞는지 본다.
 //   - notes: 두 릴리스 노트(영어 · 한국어) 맨 위 절의 판 · 날짜 · Apache-2.0 전환일을 본다.
+//   - license: LICENSE와 LICENSES/BUSL-1.1.txt가 바이트까지 같고 Licensed Work가 발행할 판(「pqcaton Version X.Y.Z.」)인지 본다.
 //   - body · bodycheck: 영어 절로 릴리스 본문을 만들고(링크는 태그 고정, 맨 위에 한국어 노트 링크),
 //     발행 뒤 실제 본문이 그것과 같은지와 한국어 링크의 앵커가 있는지 본다.
 //   - checks: 후보 커밋의 필수 GitHub 워크플로(ci · site)가 모두 성공했는지 본다. 없거나 진행 중이거나 실패면 실패다.
@@ -43,6 +44,8 @@ func main() {
 		err = cmdCommands(os.Args[2:])
 	case "notes":
 		err = cmdNotes(os.Args[2:])
+	case "license":
+		err = cmdLicense(os.Args[2:])
 	case "body":
 		err = cmdBody(os.Args[2:])
 	case "bodycheck":
@@ -63,6 +66,6 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: releasecheck zip|hashzip|hashmod|commands|notes|body|bodycheck|checks|info|escape [flags]")
+	fmt.Fprintln(os.Stderr, "usage: releasecheck zip|hashzip|hashmod|commands|notes|license|body|bodycheck|checks|info|escape [flags]")
 	os.Exit(2)
 }

@@ -12,21 +12,27 @@ is not on the OSI list. **"Source-available"** is the accurate term.
 | Use | Contract |
 |---|---|
 | Evaluation, development, testing, CI | **Not needed.** No size limit either |
-| Production (**5 or fewer** managed nodes) | Not needed |
+| Production (**3 or fewer** managed nodes) | Not needed |
 | Any other production use | **Needed** |
 | **Offering it to third parties as hosted or embedded** | **Needed**, regardless of the number of nodes |
 
 A node counts what pqcaton **observes or applies changes to**: hosts, virtual machines and containers alike, summed across affiliates
-under common control.
+under common control. A node that is both observed and changed counts once.
 
-**Why 5**: enough to **try this product in a real environment**. Some things documents and demos cannot tell you. Which OpenSSL fork your
-nodes run, or which provider your application registers at run time, you only learn by connecting it. We leave open the size that check
-needs.
+**Why 3**: so that an organization can run observation, reconciliation and judgment on the few nodes that make up one real service,
+we offer production use on up to 3 managed nodes without a separate contract.
 
-There is no exception for nonprofits or education. If the need is confirmed, we will widen it then. Widening after starting narrow is
-possible; narrowing after starting wide hurts those already using it.
+There is no exception for nonprofits or education. If the need is confirmed, we will widen it then.
 
-Contact: **kty@sntsoft.co.kr**
+### Versions that moved from 5 nodes to 3
+
+From v0.34.0, the free production scope went from 5 managed nodes to 3. Each copy is governed by the `LICENSE` distributed with it.
+**A copy already published under the 5-node terms stays under the terms distributed with it.** That covers the released versions up to
+v0.33.0 and the commits published with a 5-node `LICENSE`.
+
+**To run 4 or more production managed nodes on a new version, you need a commercial license before you upgrade. Evaluation,
+development, testing and CI are available without a node limit.** Offering it to third parties as hosted or embedded needs a separate
+contract regardless of the number of nodes (see the table above). Contact: **kty@sntsoft.co.kr**
 
 ## Each release becomes open source four years later
 

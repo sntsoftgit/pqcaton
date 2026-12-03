@@ -587,6 +587,7 @@ repository, the public core's share moved here. The release gate (`make release-
 |---|---|---|
 | **[IC-RC1](../tools/releasecheck/versions_test.go) ✅** | `git clone --branch` in both README editions and the version of the top section of the release notes | **They are the same.** Leaving the README as it was when releasing a new version makes people fetch the old one |
 | **[IC-RC2](../tools/releasecheck/versions_test.go) ✅** | The top row of the compatibility table, the pqcota modules in `go.mod`, and the pqcota version named by the README · the demo guide · the top release-notes section | **The table's pqcaton version is the latest release, and every pqcota version is the one version `go.mod` pins.** One module at another version makes a combination upstream never verified |
+| **[IC-RC3](../tools/releasecheck/license_test.go) ✅** | The version being released and the two license files (`LICENSE` · `LICENSES/BUSL-1.1.txt`); an old version left, "or later" added again, the two files differing, the line missing | **It passes only when Licensed Work equals the wording made from the version being released ("pqcaton Version 0.34.0." for v0.34.0) and the two files are the same bytes.** Otherwise it fails and names the file, the expected and the actual value. From v0.34.0 the version is named, so the value changes with every release |
 
 ## 2. Implementation order (pure first)
 

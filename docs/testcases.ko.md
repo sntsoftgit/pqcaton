@@ -586,6 +586,7 @@ IC-U112 · U144), 화면이 화면 리포로 간 뒤 공개 코어의 몫을 여
 |---|---|---|
 | **[IC-RC1](../tools/releasecheck/versions_test.go) ✅** | 두 판 README의 `git clone --branch`와 릴리스 노트 맨 위 절의 판 | **같다.** 새 판을 내며 README를 두면 옛 판을 받게 된다 |
 | **[IC-RC2](../tools/releasecheck/versions_test.go) ✅** | 판별 표의 맨 위 줄, `go.mod`의 pqcota 계열 모듈, README · 데모 안내 · 맨 위 릴리스 노트 절이 적은 pqcota 판 | **판별 표의 pqcaton 판은 최신 릴리스이고, pqcota 판은 모두 `go.mod`가 고정한 하나의 판이다.** 모듈 하나만 다른 판이면 상류가 검증하지 않은 조합이 된다 |
+| **[IC-RC3](../tools/releasecheck/license_test.go) ✅** | 발행할 판과 두 사용권 파일(`LICENSE` · `LICENSES/BUSL-1.1.txt`). 옛 판 번호가 남음 · 「or later」가 다시 붙음 · 두 파일이 다름 · 줄이 없음 | **Licensed Work가 발행할 판의 문구(v0.34.0이면 「pqcaton Version 0.34.0.」)와 꼭 같고 두 파일이 바이트까지 같아야 통과한다.** 아니면 실패하고 파일 · 기대값 · 실제값을 적는다. v0.34.0부터 판을 특정하므로 발행마다 바뀌는 값이다 |
 
 ## 2. 구현 순서 (pure 먼저)
 

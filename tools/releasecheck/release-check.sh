@@ -128,6 +128,8 @@ st_tools() {
 
 st_notes() {
 	"$WORK/rc" notes -repo "$REPO" -version "$VERSION" -date "$RELEASE_DATE" -draft-marker "$DRAFT_MARKER" -draft-marker "$DRAFT_MARKER_EN"
+	# 사용권: v0.34.0부터 Licensed Work가 판을 특정한다. 옛 판 번호 · 「or later」 · 두 파일의 어긋남을 태그 전에 막는다.
+	"$WORK/rc" license -repo "$REPO" -version "$VERSION"
 	# 릴리스 본문: 영어 절 그대로, 링크는 태그 고정, 맨 위에 한국어 노트의 같은 판으로 가는 링크. 발행은 이 파일을 본문으로 쓴다.
 	"$WORK/rc" body -repo "$REPO" -version "$VERSION" -ko-label "$(ko_label)" > "$RUN/release-body.md"
 	echo "release body: $RUN/release-body.md ($(wc -l < "$RUN/release-body.md") lines)"

@@ -16,8 +16,8 @@
 관측하면, pqcaton은 **그 관측을 조직이 선언한 것과 대조하고, 결정이 필요한 것을 리뷰 큐에 올리고, 사람이 내린 판정을 확정해**
 pqcota가 승인하고 실행할 수 있는 계획으로 만듭니다. 이 판은 pqcota **v0.20.0**과 함께 씁니다([판별 표](docs/compatibility.ko.md)).
 
-> **소스 공개(source-available)이지 오픈소스가 아닙니다.** [BUSL-1.1](LICENSE)입니다. 관리 노드 5대까지 무료이고 그 이상은
-> 계약이며, **각 릴리스가 4년 뒤 Apache-2.0으로 전환됩니다**([라이선스 안내](docs/licensing.ko.md)).
+> **소스 공개(source-available)이지 오픈소스가 아닙니다.** [BUSL-1.1](LICENSE)입니다. 프로덕션 관리 노드 3대까지 무료이고 그
+> 이상은 계약이며, **각 릴리스가 4년 뒤 Apache-2.0으로 전환됩니다**([라이선스 안내](docs/licensing.ko.md)).
 
 ## 이 문서의 독자
 
@@ -28,7 +28,7 @@ pqcota가 승인하고 실행할 수 있는 계획으로 만듭니다. 이 판�
 이 리포에는 대조 · 판정 · 확정의 엔진과 그것을 부르는 명령이 있습니다. 단계를 따라 안내하는 검토 화면(`pqcaton-ui`)은 v0.33.0까지
 이 리포에 있었고, 그 뒤 판은 따로 배포합니다. v0.33.0의 화면과 운영자 안내서는 [그 태그](https://github.com/sntsoftgit/pqcaton/tree/v0.33.0)에서 볼 수 있습니다.
 화면이 든 마지막 공개 발행판은 **v0.33.0**이고, 이 리포에 화면 기능을 마지막으로 더한 커밋은 **145c1a9**입니다(발행판이 아닙니다).
-화면을 떼어 낸 뒤의 공개 코어는 아직 발행하지 않았습니다.
+화면을 떼어 낸 공개 코어의 첫 발행판은 **v0.34.0**입니다.
 
 ## 제공하는 결과
 
@@ -72,7 +72,7 @@ flowchart LR
 | 길 | 이럴 때 | 끝나면 |
 |---|---|---|
 | [데모로 써 보기](#데모로-써-보기) | pqcota가 아직 없고, 먼저 한 바퀴 돌려 볼 때 | Docker로 띄운 노드 세 대와 pqcota 이력 위에서 대조부터 적용 · 되돌림까지 명령으로 한 바퀴 돕니다 |
-| [이 리포 빌드하기](#이-리포-빌드하기) | 내 노드의 관측 결과를 대조하고 판정할 때 | 명령이 `bin/`에 만들어집니다. 발행판 v0.33.0은 화면까지 다섯, 화면을 떼어 낸 `main`은 넷입니다 |
+| [이 리포 빌드하기](#이-리포-빌드하기) | 내 노드의 관측 결과를 대조하고 판정할 때 | 명령 넷이 `bin/`에 만들어집니다 |
 
 <a id="써보기"></a>
 
@@ -88,7 +88,7 @@ flowchart LR
 
 ```bash
 mkdir pqcaton-demo && cd pqcaton-demo
-git clone --branch v0.33.0 https://github.com/sntsoftgit/pqcaton
+git clone --branch v0.34.0 https://github.com/sntsoftgit/pqcaton
 for r in pqcota pqcota-common pqcota-inventory pqcota-discovery pqcota-provisioning; do git clone --branch v0.20.0 https://github.com/randyinthedev-hash/$r; done
 cd pqcaton/demo
 ```
@@ -99,16 +99,10 @@ cd pqcaton/demo
 
 ### 이 리포 빌드하기
 
-pqcota 저장소를 별도로 받아 빌드할 필요는 없습니다. 받는 판에 따라 만들어지는 명령이 다릅니다.
-
-| 받는 것 | 받는 명령 | 만들어지는 명령 |
-|---|---|---|
-| 발행판 v0.33.0 | `git clone --branch v0.33.0 https://github.com/sntsoftgit/pqcaton` | 다섯: 아래 넷과 검토 화면 `pqcaton-ui`([v0.33.0 운영자 안내서](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md)) |
-| 화면을 떼어 낸 공개 코어(`main`, 발행 전) | `git clone https://github.com/sntsoftgit/pqcaton` | 넷: 아래 표의 명령 |
-
-둘 중 하나를 받은 뒤, 아래 명령은 pqcaton을 빌드하고 도움말을 확인합니다.
+pqcota 저장소를 별도로 받아 빌드할 필요는 없습니다. 아래 명령은 pqcaton을 받아 빌드하고 도움말을 확인합니다.
 
 ```bash
+git clone --branch v0.34.0 https://github.com/sntsoftgit/pqcaton
 cd pqcaton
 go build -o bin/ ./inventory/cmd/...
 ./bin/pqcaton-report -h
@@ -118,7 +112,8 @@ go build -o bin/ ./inventory/cmd/...
 스크립트에서는 이 줄에서 멈춥니다). 명령은 `bin/`에 만들어지므로 `./bin/...`로 실행합니다(또는 `PATH`에 있는
 폴더로 옮깁니다).
 
-**빌드한 명령**(두 판에 모두 있는 넷).
+**빌드한 명령.** 검토 화면 `pqcaton-ui`는 v0.34.0부터 이 리포에 없습니다. v0.33.0까지의 화면은
+[v0.33.0 운영자 안내서](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md)에 있습니다.
 
 | 명령 | 하는 일 |
 |---|---|
@@ -173,7 +168,7 @@ Copyright 2026 (주)에스앤티소프트 (SNT Soft Co., Ltd.). 저작권자는 
 [릴리스 노트](RELEASE_NOTES.ko.md)에 있습니다(v0.1.0~v0.5.0은 2030-08-11).
 
 - 평가·개발·테스트는 규모 제한 없이 무료
-- 프로덕션은 관리 노드 5대까지 무료
+- 프로덕션은 관리 노드 3대까지 무료(5대 조건으로 이미 공개된 사본은 그 조건, [바뀐 판](docs/licensing.ko.md#5대에서-3대로-바뀐-판))
 - 그 이상은 계약: **kty@sntsoft.co.kr**
 
 자세한 것은 [라이선스 안내](docs/licensing.ko.md)에 있습니다. 기반 프로젝트 pqcota는 Apache-2.0이고, 귀속 고지는 [NOTICE](NOTICE)에

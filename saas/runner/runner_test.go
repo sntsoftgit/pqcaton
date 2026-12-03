@@ -558,7 +558,7 @@ func TestEnrollmentWithoutNodeIdIsSetAside(t *testing.T) {
 // **제품이 보내는 가장 중요한 말**(무료 기간이 끝났습니다 …)이 잡음처럼 보입니다.
 // 운영자가 그것을 알아보지 못하면, 서비스가 멈춘 이유를 코드에서 찾게 됩니다.
 func TestServerReasonIsReadableInTheRunnerLog(t *testing.T) {
-	const reason = "무료 기간이 끝났습니다 — 계약하시거나, 직접 설치하시면 5노드까지 계속 쓰실 수 있습니다"
+	const reason = "무료 기간이 끝났습니다. 계약 상태를 확인해 주십시오"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusPaymentRequired)

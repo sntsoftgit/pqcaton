@@ -74,6 +74,75 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
+## v0.34.0: The first version of the public core without the screen, with free production use on up to 3 managed nodes (2026-12-03)
+
+**Apache-2.0 conversion: 2030-12-03** (four years from the release date)
+
+**Goal**: move the review screen (`pqcaton-ui`) to the private screen repository, and release this repository as the public core: the
+engine of reconciliation, judgment and finalization with its commands, and the executor that runs inside the customer's network. The
+pqcota to use with it, the ruleset, the state format, the sessions and the plan format are the same as v0.33.0, so the workspace and the
+history are used as they are. **v0.33.0 is the last release under the 5-node production terms, and v0.34.0 is the first under the
+3-node terms.**
+
+### What changes for the receiving side
+
+- **pqcota: v0.20.0** ([version table](docs/compatibility.md)). The same as v0.33.0.
+- **License: the license bundled with v0.34.0 allows free production use on up to 3 managed nodes within an organization.** Copies
+  already published under the 5-node terms can keep being used under those terms (including v0.33.0 and the `main` copies published
+  under the 5-node terms after it and before this version). Evaluation, development, testing and CI have no node limit. From this
+  version `Licensed Work` in `LICENSE` names the version (`pqcaton Version 0.34.0.`)
+  ([license guide](docs/licensing.md#versions-that-moved-from-5-nodes-to-3)).
+- **The review screen is not in this repository.** The `pqcaton-ui` command and `pkg/inventory/ui`, the operator guide, the demo steps
+  through the screen and their end-to-end check, and the install bundles (`packaging/`) moved to the private screen repository. Building
+  this repository makes four commands (`pqcaton-decide`, `pqcaton-report`, `pqcaton-scope`, `pqcaton-collectors`). The screen and the
+  operator guide up to v0.33.0 stay at the [v0.33.0 tag](https://github.com/sntsoftgit/pqcaton/tree/v0.33.0). Changes to the screen
+  after v0.33.0 (such as the procedure going down to four steps) are covered by the screen repository's notes.
+- **The public core depends on less.** `go.mod` no longer requires `pqcota-provisioning`, `templ` or `chi`. The demo uses upstream
+  commands for approval and generation, so it keeps the five upstream repositories together at v0.20.0.
+- **Communication expectations are declared per node.** A communication edge line in the declaration has an optional field `expect_at`
+  (`src`, `dst`). One communication counts once, the declaration and observation of the opening side and of the accepting side are
+  reconciled per side, and one communication shows both results. An old declaration without the field reads as "matches when observed
+  on either side", and an unknown value stops the reading. The text report (`pqcaton-report`) writes the per-side results (`opens`,
+  `accepts`) after the one-line state.
+- **The observation executor is the public package `pkg/inventory/observerun`.** It connects to nodes inside the customer's network,
+  runs the official collectors, checks the results and swaps them with `results/`. The run record keeps the shape of v0.33.0, so records
+  already on disk are read as they are.
+  - `StartNodes(window, nodes)`: observes only the chosen nodes and carries over the current results of the others into one
+    generation. A node's origin is the run that actually observed it.
+  - `ResultsSource().Files`, `ResultsDrift()`: return the recorded result files (name, node, SHA-256 of the bytes whose signature was
+    checked) and compare, per node, whether the current `results/` matches that record.
+- The messages of `pqcaton-decide activate-scope` point to "the asset scope screen" instead of the old screen number (02). The flags and
+  the behavior are the same.
+
+### What was built
+
+- The public packages `pkg/inventory/observerun` (the observation executor) and `pkg/inventory/provrun` (judgments for an apply run:
+  the playbook's tasks, per-node states, the apply grant). The screen repository pins this version and uses these packages.
+- `pkg/inventory/upstream`: a lookup (`States`) that returns, per expected snapshot, whether its body is in the pqcota history and
+  whether it is the latest reference, separately.
+- Brand images and their source (`tools/brandgen`): logo, mark, favicon and social preview, used by the README and the documentation
+  site.
+- The release gate (`make release-check`) looks at the license files: the two license files must be the same bytes and `Licensed Work`
+  must be exactly the wording of the version being released. The gate also measures the versions in the README, the version table and
+  `go.mod`.
+- The settings of the gate tools moved to per-repository files (the allow list for text in code, the prefixes a case table owns).
+- New cases IC-US1 ~ IC-US19 · IC-RC1 ~ IC-RC3.
+
+### What was checked
+
+- The public core and the screen repository were built apart. The screen repository fetched this repository from the public module
+  proxy and passed its build, tests and installed end-to-end check (split baseline commit `dbbd5c8`).
+- The tests of partial observation and result comparison (IC-US1 ~ IC-US19) ran three times each under the race detector.
+- **The command demo ran to the end as the README says.** With the release candidate tree and the five upstream repositories
+  (v0.20.0) side by side, the four commands of the demo guide's "Running it" section (`up.sh`, `demo.sh`, `extend.sh`, `down.sh`) ran in
+  a dedicated Docker daemon (dind) apart from the shared demo. All four exited with 0 (about five minutes), and `extend.sh` went once
+  through observe → reconcile → judge → approve → generate → apply → roll back. The text report wrote the per-side results for each
+  communication. Before the tag, the README's `git clone --branch v0.34.0` was replaced by a checkout of the candidate tree. The screen
+  repository's installed end-to-end check is a separate piece of evidence.
+- The results are reported with the release gate (`make release-check`) summary when the release is approved.
+
+---
+
 ## v0.33.0: See app connections from the pqcota history on 04, with pictures drawn apart from the screen (2026-11-26)
 
 **Apache-2.0 conversion: 2030-11-26** (four years from the release date)

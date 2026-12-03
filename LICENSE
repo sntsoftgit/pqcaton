@@ -5,16 +5,23 @@ Parameters
 
 Licensor:             (주)에스앤티소프트 (SNT Soft Co., Ltd.)
 
-Licensed Work:        pqcaton Version 0.6.0 or later.
+Licensed Work:        pqcaton Version 0.34.0.
                       The Licensed Work is (c) 2026 SNT Soft Co., Ltd.
 
                       Versions 0.1.0 through 0.5.0 were published under the
                       LICENSE distributed with those versions, whose Change Date
                       is 2030-08-11. That date stands for those versions.
 
+                      Each copy of pqcaton is governed by the LICENSE
+                      distributed with that copy. A copy already published with
+                      a LICENSE whose Additional Use Grant covers 5 or fewer
+                      nodes, including Versions 0.1.0 through 0.33.0, remains
+                      under that grant.
+
 Additional Use Grant: You may make production use of the Licensed Work to manage
-                      5 or fewer nodes, counting every node observed or provisioned
-                      through the Licensed Work across your organization.
+                      3 or fewer nodes, counting every node observed or provisioned
+                      through the Licensed Work across your organization. A node
+                      that is both observed and provisioned counts once.
 
                       Use that is not production use — evaluation, development,
                       testing, and continuous integration — is always permitted,

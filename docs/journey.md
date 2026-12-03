@@ -21,7 +21,7 @@ pqcota's observation and pqcota's generation.
 
 | Step | What happens | The turning point |
 |---|---|---|
-| 0. Before starting | Everything runs inside the customer's infrastructure. Free for production up to 5 nodes | Nothing stays on a target node after a normal run; what was not observed is written down as not observed |
+| 0. Before starting | Everything runs inside the customer's infrastructure. Free for production up to 3 managed nodes | Nothing stays on a target node after a normal run; what was not observed is written down as not observed |
 | 1. Preparation | pqcota, Go and Ansible | **This repository alone can do nothing**, because without observation there is nothing to reconcile. The reverse holds: pqcota alone can finish the whole process |
 | 2. Declaration | The organization writes down "this is what we know" (from a CMDB or by hand) | Reconciliation needs two sides; the declaration is the one only the organization can write. "What to look at" has two layers: managed nodes and the cryptographic asset scope |
 | 3. Observation and ingest | pqcota observes and ingests | There is a main path (pqcota's results) and a shortcut (scanning this machine, Linux only) |

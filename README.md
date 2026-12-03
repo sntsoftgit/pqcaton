@@ -17,8 +17,8 @@ cryptography your systems use; pqcaton **reconciles those observations with what
 in a review queue, and finalizes the decisions people make** into a plan pqcota can approve and carry out. This version is used with
 pqcota **v0.20.0** ([version table](docs/compatibility.md)).
 
-> **Source-available, not open source.** It is [BUSL-1.1](LICENSE): free up to 5 managed nodes, a contract beyond that, and **each
-> release converts to Apache-2.0 four years later** ([license guide](docs/licensing.md)).
+> **Source-available, not open source.** It is [BUSL-1.1](LICENSE): free up to 3 production managed nodes, a contract beyond that, and
+> **each release converts to Apache-2.0 four years later** ([license guide](docs/licensing.md)).
 
 ## Who this page is for
 
@@ -30,7 +30,7 @@ This repository holds the engine of reconciliation, judgment and finalization, a
 (`pqcaton-ui`), which walks through the steps, was part of this repository up to v0.33.0 and is distributed separately after that.
 The screen and the operator guide of v0.33.0 stay at [that tag](https://github.com/sntsoftgit/pqcaton/tree/v0.33.0).
 The last public release with the screen is **v0.33.0**; the last commit that added screen features to this repository is **145c1a9**
-(not a release). The public core without the screen has not been released yet.
+(not a release). The first release of the public core without the screen is **v0.34.0**.
 
 ## What you receive
 
@@ -75,7 +75,7 @@ the pqcota history (PostgreSQL) take its connection from `PQCOTA_DSN` ([Environm
 | Path | When | At the end |
 |---|---|---|
 | [Try it on the demo](#try-it-on-the-demo) | You have no pqcota yet and want to go round once first | You go once from reconciliation to apply and roll back with the commands, on three nodes and a pqcota history brought up in Docker |
-| [Build this repository](#build-this-repository) | You reconcile and judge the observations of your own nodes | The commands are built into `bin/`: five with the screen from release v0.33.0, four from `main` without the screen |
+| [Build this repository](#build-this-repository) | You reconcile and judge the observations of your own nodes | The four commands are built into `bin/` |
 
 <a id="써보기"></a>
 
@@ -91,7 +91,7 @@ makes the pqcota history too.
 
 ```bash
 mkdir pqcaton-demo && cd pqcaton-demo
-git clone --branch v0.33.0 https://github.com/sntsoftgit/pqcaton
+git clone --branch v0.34.0 https://github.com/sntsoftgit/pqcaton
 for r in pqcota pqcota-common pqcota-inventory pqcota-discovery pqcota-provisioning; do git clone --branch v0.20.0 https://github.com/randyinthedev-hash/$r; done
 cd pqcaton/demo
 ```
@@ -102,16 +102,10 @@ reconciliation and the governance topology are made. What it does is in
 
 ### Build this repository
 
-You do not need to clone and build the pqcota repositories separately. What you clone decides which commands are built.
-
-| You clone | Command | Commands built |
-|---|---|---|
-| Release v0.33.0 | `git clone --branch v0.33.0 https://github.com/sntsoftgit/pqcaton` | Five: the four below and the review screen `pqcaton-ui` ([operator guide of v0.33.0](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.md)) |
-| The public core without the screen (`main`, not released) | `git clone https://github.com/sntsoftgit/pqcaton` | Four: the commands in the table below |
-
-After cloning either, the commands below build pqcaton and show its help.
+You do not need to clone and build the pqcota repositories separately. The commands below clone and build pqcaton and show its help.
 
 ```bash
+git clone --branch v0.34.0 https://github.com/sntsoftgit/pqcaton
 cd pqcaton
 go build -o bin/ ./inventory/cmd/...
 ./bin/pqcaton-report -h
@@ -121,7 +115,8 @@ When the last line shows the help, the build is done. It ends with exit code 2 a
 that uses `set -e` stops at that line). The commands are built into `bin/`, so run them as `./bin/...` (or copy
 them to a folder on your `PATH`).
 
-**The commands you built** (the four in both).
+**The commands you built.** The review screen `pqcaton-ui` is not in this repository from v0.34.0. The screen up to v0.33.0 is in
+the [operator guide of v0.33.0](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.md).
 
 | Command | What it does |
 |---|---|
@@ -179,7 +174,7 @@ is in the [release notes](RELEASE_NOTES.md), for the versions before the English
 [RELEASE_NOTES.ko.md](RELEASE_NOTES.ko.md) (v0.1.0 to v0.5.0: 2030-08-11).
 
 - Evaluation, development and testing are free without a size limit
-- Production is free up to 5 managed nodes
+- Production is free up to 3 managed nodes (a copy already published under the 5-node terms keeps them, [the change](docs/licensing.md#versions-that-moved-from-5-nodes-to-3))
 - Beyond that, a contract: **kty@sntsoft.co.kr**
 
 Details are in the [license guide](docs/licensing.md). The base project pqcota is Apache-2.0, and the attribution notice is in
