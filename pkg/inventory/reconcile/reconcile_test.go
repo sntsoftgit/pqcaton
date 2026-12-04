@@ -29,7 +29,7 @@ func eng(t *testing.T) *Engine {
 }
 
 // rec — 대조 결과만 보는 케이스용. 조직이 어긋나는 쪽은 IC-O1~O5가 따로 본다.
-func rec(t *testing.T, declared []AssetKey, observed []Observed, gaps []string) []Reconciled {
+func rec(t *testing.T, declared []AssetKey, observed []Observed, gaps NodeGaps) []Reconciled {
 	t.Helper()
 	out, err := eng(t).Reconcile(declared, observed, nil, gaps)
 	if err != nil {
@@ -75,21 +75,75 @@ func TestReconcile_needsReview(t *testing.T) {
 	}
 }
 
-// IC-R4: UNOBSERVED + 완전성 갭 → "재수집 후보"(갭이면 미관측일 뿐). 갭 없으면 실존/stale 사람 판정.
+// IC-R4: UNOBSERVED + 같은 노드에서 그 자산을 관측할 계층의 갭 → "재수집 후보"(갭이면 미관측일 뿐).
+// 갭 없으면 실존/stale 사람 판정.
 func TestReconcile_unobservedGap(t *testing.T) {
 	declared := []AssetKey{k("n", "openssl", "libgone")}
 
-	withGap := rec(t, declared, nil, []string{"COLLECTION_LAYER_ARTIFACT"})
+	withGap := rec(t, declared, nil, NodeGaps{"n": {"COLLECTION_LAYER_PROCESS"}})
 	if len(withGap) != 1 || withGap[0].State != Unobserved {
 		t.Fatalf("want 1 UNOBSERVED, got %+v", withGap)
 	}
 	if !withGap[0].RescanCandidate {
-		t.Error("완전성 갭 있는 UNOBSERVED는 재수집 후보여야")
+		t.Error("PROCESS가 빠진 노드의 UNOBSERVED openssl 자산은 재수집 후보여야")
 	}
 
 	noGap := rec(t, declared, nil, nil)
 	if noGap[0].RescanCandidate {
 		t.Error("갭 없으면 재수집 후보 아님(실존/stale 사람 판정)")
+	}
+}
+
+// IC-R30: 무관한 계층만 빠졌다. 상류 v0.20.0 openssl 수집기는 ARTIFACT를 맡는다고 선언하지만 덮지
+// 않으므로 PROCESS를 덮어도 ARTIFACT는 늘 빠진다. 그것만으로 후보가 되면 표시가 영영 남는다.
+func TestReconcile_unrelatedGapNotRescan(t *testing.T) {
+	got := rec(t, []AssetKey{k("web", "openssl", "libssl")}, nil,
+		NodeGaps{"web": {"COLLECTION_LAYER_ARTIFACT"}})
+	if len(got) != 1 || got[0].State != Unobserved {
+		t.Fatalf("want 1 UNOBSERVED, got %+v", got)
+	}
+	if got[0].RescanCandidate {
+		t.Error("ARTIFACT만 빠진 노드의 UNOBSERVED openssl 자산은 재수집 후보가 아니다")
+	}
+	// jca·cng도 자기 계층이 빠졌을 때만이다.
+	for _, c := range []struct {
+		rt, layer string
+		want      bool
+	}{
+		{"jca", "COLLECTION_LAYER_JVM_INTROSPECTION", true},
+		{"jca", "COLLECTION_LAYER_PROCESS", false},
+		{"cng", "COLLECTION_LAYER_CNG_INTROSPECTION", true},
+		{"cng", "COLLECTION_LAYER_ARTIFACT", false},
+	} {
+		got := rec(t, []AssetKey{k("web", c.rt, "x")}, nil, NodeGaps{"web": {c.layer}})
+		if got[0].RescanCandidate != c.want {
+			t.Errorf("%s + %s 갭: RescanCandidate = %v, want %v", c.rt, c.layer, got[0].RescanCandidate, c.want)
+		}
+	}
+}
+
+// IC-R31: 다른 노드에서만 빠졌다. db의 PROCESS 갭이 web의 자산을 후보로 만들지 않는다.
+func TestReconcile_otherNodeGapNotRescan(t *testing.T) {
+	got := rec(t, []AssetKey{k("web", "openssl", "libssl"), k("db", "openssl", "libssl")}, nil,
+		NodeGaps{"db": {"COLLECTION_LAYER_PROCESS"}})
+	want := map[string]bool{"web": false, "db": true}
+	if len(got) != 2 {
+		t.Fatalf("want 2, got %+v", got)
+	}
+	for _, r := range got {
+		if r.RescanCandidate != want[r.Key.NodeID] {
+			t.Errorf("%s: RescanCandidate = %v, want %v", r.Key.NodeID, r.RescanCandidate, want[r.Key.NodeID])
+		}
+	}
+}
+
+// IC-R32: 관측할 계층을 특정할 수 없는 런타임은 같은 노드에 갭이 있어도 후보로 두지 않는다. 사람이
+// 판정한다(2026-12-04 결정).
+func TestReconcile_unknownRuntimeNotRescan(t *testing.T) {
+	got := rec(t, []AssetKey{k("web", "cbom", "x")}, nil,
+		NodeGaps{"web": {"COLLECTION_LAYER_PROCESS", "COLLECTION_LAYER_ARTIFACT", "COLLECTION_LAYER_SOURCE"}})
+	if got[0].RescanCandidate || !got[0].NeedsReview {
+		t.Errorf("계층을 모르는 UNOBSERVED는 후보가 아니고 사람 판정이어야: %+v", got[0])
 	}
 }
 

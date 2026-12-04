@@ -267,7 +267,7 @@ func session(declPath, node, orgName, resultsDir, scopeAssets string) (review.Se
 	}
 
 	recs, err := eng.Reconcile(declared, eng.AssetsFromSnapshot(snap),
-		eng.ExcludedFromSnapshotAs(scan.All, snap.NodeID, policy), reconcile.GapLayers(snap))
+		eng.ExcludedFromSnapshotAs(scan.All, snap.NodeID, policy), reconcile.NodeGaps{snap.NodeID: reconcile.GapLayers(snap)})
 	if err != nil {
 		return sf, nil, err
 	}

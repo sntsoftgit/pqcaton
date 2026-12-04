@@ -11,6 +11,7 @@ package reconcile
 import (
 	"sort"
 
+	commonv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/common/v1"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
 )
 
@@ -152,21 +153,50 @@ type Reconciled struct {
 	RescanCandidate     bool // UNOBSERVED인데 커버리지 갭으로 설명됨 → 재수집 후보(§3.3, §2.6)
 }
 
+// NodeGaps — 노드 → 그 노드의 완전성 맵에서 빠진 계층([GapLayers]). **노드별로 둔다** - 합치면
+// 어느 노드에서든 계층 하나가 빠졌을 때 모든 노드의 UNOBSERVED가 재수집 후보가 된다(#4).
+type NodeGaps map[string][]string
+
+// observingLayer — 런타임 → 그 런타임의 자산을 관측하는 계층. **수집기가 실제로 덮을 수 있는
+// 계층만 적는다.** openssl 수집기는 ARTIFACT도 맡는다고 선언하지만 덮지 않아 늘 빠짐으로
+// 남으므로(상류 v0.20.0), 그것을 넣으면 PROCESS를 덮은 노드의 자산도 늘 후보가 된다.
+// jca의 정적 경로(탐지 방법 ARTIFACT)는 빠짐으로 적히지 않으므로 넣어도 갈리지 않는다.
+var observingLayer = map[string]string{
+	"openssl": commonv1.CollectionLayer_COLLECTION_LAYER_PROCESS.String(),
+	"jca":     commonv1.CollectionLayer_COLLECTION_LAYER_JVM_INTROSPECTION.String(),
+	"cng":     commonv1.CollectionLayer_COLLECTION_LAYER_CNG_INTROSPECTION.String(),
+}
+
+// rescanCandidate — UNOBSERVED 자산을 재수집 후보로 볼까. **같은 노드에서 그 자산을 관측할
+// 계층이 빠졌을 때만** 그렇다. 계층을 특정할 수 없는 런타임(표에 없음, 외부 CBOM 등)은 후보로
+// 두지 않고 사람이 판정한다(2026-12-04 결정).
+func rescanCandidate(k AssetKey, gaps NodeGaps) bool {
+	layer, ok := observingLayer[k.Runtime]
+	if !ok {
+		return false
+	}
+	for _, l := range gaps[k.NodeID] {
+		if l == layer {
+			return true
+		}
+	}
+	return false
+}
+
 // reconcileAssets — 선언 집합 vs 관측 집합을 대조해 3-상태로 분류한다(§3.3①).
 //
 // **조직 검사를 지난 뒤에만 불린다**([Engine.Reconcile]). 여기서 다시 보지 않는 것은
 // 검사가 두 곳에 있으면 한쪽만 고쳐지는 날이 오기 때문이다.
-// gapLayers(관측 완전성 맵의 미커버 계층)가 있으면, UNOBSERVED는 "실제 없음"이 아니라
-// "원리상 못 봄일 수 있음" → RescanCandidate로 표시한다(IC-R4, §2.6 갭≠부재).
+// 같은 노드에서 그 자산을 관측할 계층이 빠졌으면([rescanCandidate]), UNOBSERVED는 "실제 없음"이
+// 아니라 "원리상 못 봄일 수 있음" → RescanCandidate로 표시한다(IC-R4·R30·R31·R32, §2.6 갭≠부재).
 //
 // 관리 축은 근거의 구성에서 파생한다.
 //
 //	관리 근거 ≥ 1            → MANAGED (제외 근거가 함께 있어도. 대표값·신뢰도는 관리 근거에서만)
 //	관측은 있으나 전부 제외   → EXCLUDED_BY_POLICY (대표값 비움 · 신뢰도 미평가 · 큐에 안 감)
 //	관리·제외 근거 모두 없음  → UNOBSERVED + NOT_EVALUATED (신뢰도는 상태 기본값이되 미평가)
-func reconcileAssets(declared []AssetKey, observed []Observed, excluded []Excluded, gapLayers []string) []Reconciled {
+func reconcileAssets(declared []AssetKey, observed []Observed, excluded []Excluded, gaps NodeGaps) []Reconciled {
 	dset := toSet(declared)
-	hasGaps := len(gapLayers) > 0
 	seen := map[AssetKey]bool{}
 	var out []Reconciled
 
@@ -225,7 +255,7 @@ func reconcileAssets(declared []AssetKey, observed []Observed, excluded []Exclud
 		seen[k] = true
 		out = append(out, Reconciled{Key: k, State: Unobserved, Managed: NotEvaluated,
 			Confidence: ConfidenceFor(Unobserved), ConfidenceEvaluated: false,
-			NeedsReview: true, RescanCandidate: hasGaps})
+			NeedsReview: true, RescanCandidate: rescanCandidate(k, gaps)})
 	}
 	return out
 }

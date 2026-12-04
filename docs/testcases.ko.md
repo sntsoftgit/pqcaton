@@ -28,7 +28,7 @@
 | [IC-R1](../pkg/inventory/reconcile/reconcile_test.go) ✅ | 자산이 선언 ∩ 관측 | CONFIRMED |
 | [IC-R2](../pkg/inventory/reconcile/reconcile_test.go) ✅ | 관측 only(선언 안 됨) | **UNDECLARED**, NeedsReview |
 | [IC-R3](../pkg/inventory/reconcile/reconcile_test.go) ✅ | 선언 only(관측 안 됨) | UNOBSERVED, NeedsReview(기계 확정 불가) |
-| [IC-R4](../pkg/inventory/reconcile/edge_test.go) ✅ | UNOBSERVED + 완전성 맵에 해당 계층 **갭** | "재수집 후보"로 표시(갭이면 미관측일 뿐). 갭 아니면 실존/stale 사람 판정(§3.3) |
+| [IC-R4](../pkg/inventory/reconcile/edge_test.go) ✅ | UNOBSERVED + 같은 노드에서 그 자산을 관측할 계층의 **갭**(openssl: PROCESS · jca: JVM_INTROSPECTION · cng: CNG_INTROSPECTION) | "재수집 후보"로 표시(갭이면 미관측일 뿐). 갭 아니면 실존/stale 사람 판정(§3.3) |
 | [IC-R5](../pkg/inventory/reconcile/fingerprint_test.go) ✅ | 같은 관측을 다시 읽기 · 스냅샷 id와 규칙 판만 다른 관측 · 관측 없음 | 지문이 같다. **재수집만으로는 흔들리지 않는다.** 흔들리면 안 바뀐 관측이 매번 델타 큐에 올라오고, 그런 큐는 읽히지 않는다. 관측이 없으면 지문도 없다 |
 | **[IC-R20](../pkg/inventory/reconcile/managed_test.go) ✅** | 관리 근거만 · 제외 근거만 · 둘 다 없음 | **관리 축은 근거의 구성에서 파생한다.** 관리 근거 ≥ 1이면 `MANAGED`. 관측은 있으나 전부 정책이 뺐으면 대조 축은 그대로(보았다)이고 관리 축이 `EXCLUDED_BY_POLICY`이며, 대표 근거는 비고 신뢰도는 미평가이고 사람 판정을 요구하지 않는다. 관측이 없으면 `UNOBSERVED` + `NOT_EVALUATED`이고 신뢰도는 상태 기본값이되 미평가다. 전에는 제외된 finding이 정규화 안에서 사라져 선언 자산이 「보지 못했다」로 읽혔다 |
 | **[IC-R21](../pkg/inventory/reconcile/managed_test.go) ✅** | 같은 자산을 원천 노드 둘이 봤고 한쪽만 정책에 걸림 | **`MANAGED`다.** 관리할 근거가 있는데 관리하지 않으면 실재하는 관리 대상을 놓친다. 대표값·신뢰도는 **관리 근거에서만**, 제외 근거는 따로 보존해 「관리 n · 제외 m」으로 알린다. 제외 근거의 순서는 입력이 아니라 원천 노드·finding 순이다 |
@@ -40,6 +40,10 @@
 | **[IC-R27](../pkg/inventory/report/jca_test.go) ✅** | JCA 결과가 있고 PQC 서비스 목록이 없는 노드 · 목록이 있는(비어 있어도) 노드 · JCA 결과가 없는 노드 | **첫째만** 「v0.10.6 JCA 수집 결과임을 확인할 수 없음」으로 알린다 | JCA를 관측하지 않은 것과 옛 수집기일 수 있는 것을 같은 경고로 섞으면 어느 쪽인지 알 수 없다. 판은 단정하지 않는다 |
 | **[IC-R28](../pkg/inventory/review/scope_policy_test.go) ✅** | 세션의 정책 지문과 확정할 때의 정책 지문: 지문 없음 · 다름(정책으로 열고 없이 닫음 · 반대) · 같음 · 둘 다 정책 없음 | 같을 때만 통과한다. 지문이 없으면 `ErrScopePolicyMissing`이고 **빈 정책으로 읽지 않는다.** 다르면 `ErrScopePolicy`다. 정책 없음도 지문이 있다 |
 | **[IC-R29](../pkg/inventory/report/report_test.go) ✅** | `web → db:5432`를 web(여는 쪽)과 db(받는 쪽)가 각자 선언 · 등록하지 않은 주소에서 db가 받는 통신을 db가 선언 · db의 수집기만 두 연결을 기록 | **대조는 선언의 줄마다 어느 노드의 기대인지를 읽고, 통신은 한 건으로 센다.** `web → db`는 한 줄이고 여는 쪽은 UNOBSERVED, 받는 쪽은 CONFIRMED이며 한 줄 상태는 UNOBSERVED다. 등록하지 않은 주소에서 받는 통신은 CONFIRMED다. 선언한 통신도 관측된 통신도 두 건으로 센다(같은 통신의 두 줄을 따로 세지 않는다) |
+| [IC-R30](../pkg/inventory/reconcile/reconcile_test.go) ✅ | ARTIFACT만 빠진 노드의 UNOBSERVED openssl 자산(상류 v0.20.0 openssl 수집기는 ARTIFACT를 맡는다고 선언하지만 덮지 않는다) · 무관한 계층이 빠진 jca · cng 자산 | **재수집 후보가 아니다.** 후보로 두면 다시 관측해도 ARTIFACT가 빠지므로 표시가 영영 남는다 |
+| [IC-R31](../pkg/inventory/reconcile/reconcile_test.go) ✅ | web과 db에 같은 openssl 자산을 선언하고 PROCESS는 db에서만 빠짐 | db의 자산만 후보다. 다른 노드의 갭은 이 노드의 자산을 후보로 만들지 않는다 |
+| [IC-R32](../pkg/inventory/reconcile/reconcile_test.go) ✅ | 관측할 계층을 특정할 수 없는 런타임(openssl · jca · cng가 아님, 예: 외부 CBOM)의 UNOBSERVED 자산, 같은 노드에 갭이 있음 | 후보로 두지 않고 사람이 판정한다 |
+| [IC-R33](../pkg/inventory/report/gaps_test.go) ✅ | 선언 노드 `db`의 `observed_as`가 `db-host`, `db-host`의 결과에서만 PROCESS가 빠짐, `web`과 `db`에 미관측 openssl 자산을 하나씩 선언, `report.BuildWith`로 읽음 | 갭은 `db-host`가 아니라 **선언 노드 ID** `db`에 붙는다. db의 자산만 재수집 후보다. IC-R31은 엔진만 보므로 보고서가 수집기의 이름을 그대로 써도 통과한다 |
 | **[IC-R6](../pkg/inventory/reconcile/fingerprint_test.go) ✅** | **`finding_id`는 같은데 버전·검출 방법·증거 강도·강화 판정·알고리즘·로드한 앱이 달라진 관측** | **지문이 달라진다.** 상류의 id는 `sha256(노드\|이름\|런타임\|fork)`라 자산이 같으면 같아서, id만 보면 이 변화가 통째로 「그대로」로 읽힌다. 대조가 그 지문을 세션까지 들고 간다 |
 
 ### O. 대조의 조직 축 (설계 §1.1) ✅

@@ -41,8 +41,11 @@ type Result struct {
 	SeenBy map[string][]string
 	// Uncovered — 스코프에 있으나 네트워크 계층을 관측하지 못한 노드. **부재가 아니라 미관측**이다.
 	Uncovered map[string]bool
-	// AssetGaps — 완전성 맵의 미커버 계층. UNOBSERVED를 재수집 후보로 가르는 입력이다.
+	// AssetGaps — 완전성 맵의 미커버 계층을 노드 구분 없이 합친 것. 보이는 데만 쓴다([Result.GapLayers]).
 	AssetGaps []string
+	// AssetGapsByNode — 노드 → 그 노드에서 빠진 계층. UNOBSERVED를 재수집 후보로 가르는 입력은
+	// 이것이다. 합친 목록으로 가르면 다른 노드의 갭이 이 노드의 자산을 후보로 만든다.
+	AssetGapsByNode reconcile.NodeGaps
 
 	Assets []reconcile.Reconciled
 	Edges  []reconcile.ReconciledEdge
@@ -165,7 +168,14 @@ func BuildWith(dir string, d decl.Declaration, policy *scope.AssetPolicy) (*Resu
 			excludedAssets = append(excludedAssets, eng.ExcludedFromSnapshotAs(all, node, policy)...)
 		}
 		observedEdges = append(observedEdges, snap.Edges...)
-		out.AssetGaps = append(out.AssetGaps, reconcile.GapLayers(snap)...)
+		gaps := reconcile.GapLayers(snap)
+		out.AssetGaps = append(out.AssetGaps, gaps...)
+		if len(gaps) > 0 {
+			if out.AssetGapsByNode == nil {
+				out.AssetGapsByNode = reconcile.NodeGaps{}
+			}
+			out.AssetGapsByNode[node] = append(out.AssetGapsByNode[node], gaps...)
+		}
 	}
 
 	declaredAssets := make([]reconcile.AssetKey, 0, len(d.Assets))
@@ -173,7 +183,7 @@ func BuildWith(dir string, d decl.Declaration, policy *scope.AssetPolicy) (*Resu
 		declaredAssets = append(declaredAssets, reconcile.AssetKey{
 			Org: org.ID(orgName), NodeID: a.Node, Runtime: a.Runtime, Component: a.Component})
 	}
-	if out.Assets, err = eng.Reconcile(declaredAssets, observedAssets, excludedAssets, out.AssetGaps); err != nil {
+	if out.Assets, err = eng.Reconcile(declaredAssets, observedAssets, excludedAssets, out.AssetGapsByNode); err != nil {
 		return nil, err
 	}
 	// 선언과 정책이 어긋난 자산. 대조는 CONFIRMED로 맞게 읽었고(보았다), 관리 축이 그것을 정책이

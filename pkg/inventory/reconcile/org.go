@@ -101,7 +101,10 @@ func (e *Engine) AssetsFromResults(results []*discoveryv1.CollectionResult) ([]A
 // excluded는 정책이 뺀 관측이다([ExcludedFromSnapshotAs]). **인자로 받는 것은 잊지 못하게
 // 하려는 것이다** - 선택 인자로 두면 로컬 스캔 같은 경로 하나가 빠뜨리고, 그 경로에서만
 // 제외가 미관측으로 읽힌다. 없으면 nil을 넘긴다.
-func (e *Engine) Reconcile(declared []AssetKey, observed []Observed, excluded []Excluded, gapLayers []string) ([]Reconciled, error) {
+//
+// gaps는 노드별로 빠진 계층이다. 합친 목록을 받지 않는 것은, 받으면 다른 노드의 갭이 이 노드의
+// UNOBSERVED를 재수집 후보로 만들기 때문이다.
+func (e *Engine) Reconcile(declared []AssetKey, observed []Observed, excluded []Excluded, gaps NodeGaps) ([]Reconciled, error) {
 	for _, k := range declared {
 		if err := e.want(k.Org, "declared", k.NodeID); err != nil {
 			return nil, err
@@ -117,7 +120,7 @@ func (e *Engine) Reconcile(declared []AssetKey, observed []Observed, excluded []
 			return nil, err
 		}
 	}
-	return reconcileAssets(declared, observed, excluded, gapLayers), nil
+	return reconcileAssets(declared, observed, excluded, gaps), nil
 }
 
 // ReconcileEdges — 통신 엣지의 3-상태 대조(IC-E1). 자산과 같은 규칙으로 중단한다.
