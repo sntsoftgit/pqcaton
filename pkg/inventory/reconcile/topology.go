@@ -18,7 +18,9 @@ import (
 //   - 색  = 양자내성 posture: 🟢 green(PQC) / 🔴 red(고전) / ⚪ gray(불명·미관측)
 //   - 선형 = reconciliation 상태: 실선=CONFIRMED, 굵은선=UNDECLARED(UNDECLARED 경고), 점선=UNOBSERVED
 //   - 미관측 엣지는 "연결 없음"이 아니라 점선으로 그린다(미관측≠부재).
-//   - off-scope 상대(스코프 미등재)는 점선 박스 + "판정요청" 표기(§1.4).
+//   - off-scope 상대(스코프 미등재)는 점선 박스 + "off-scope peer" 표기(§1.4). 할 일(판정 요청)을 적지 않는다 -
+//     통신 엣지는 판정 큐에 들어가지 않으므로 받아 줄 판정이 없다(#3). 「unregistered」는 판정 조직의 끝점 등록을
+//     뜻하는 말로 이미 쓰여 피한다.
 //   - 역할을 확인하지 못한 기록은 화살표 없는 점선(dotted)이다. 방향을 모르는 것을 화살표로 그리지 않는다(IC-E6).
 //   - uncovered(collector 미설치) 노드는 회색 처리 — 그 노드의 엣지는 반쪽만 보임(인벤토리 설계 §6.2).
 func RenderTopologyDOT(edges []ReconciledEdge, uncovered map[string]bool, unconfirmed []UnconfirmedEdge) string {
@@ -66,7 +68,7 @@ func RenderTopologyDOT(edges []ReconciledEdge, uncovered map[string]bool, unconf
 		switch {
 		case offScope[n]:
 			attrs = `, fillcolor="#eeeeee", style="rounded,filled,dashed"`
-			b.WriteString(fmt.Sprintf("  %q [label=%q%s];\n", n, n+"\n(not enrolled → needs decision)", attrs))
+			b.WriteString(fmt.Sprintf("  %q [label=%q%s];\n", n, n+"\n(off-scope peer)", attrs))
 		case uncovered[n]:
 			attrs = `, fillcolor="#dddddd"` // collector 미설치 → 회색(반쪽만 관측)
 			b.WriteString(fmt.Sprintf("  %q [label=%q%s];\n", n, n+"\n(no collector installed)", attrs))

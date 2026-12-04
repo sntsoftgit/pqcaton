@@ -28,7 +28,7 @@ func TestRenderTopologyDOT(t *testing.T) {
 		{"미관측 점선", "style=dashed"},
 		{"UNOBSERVED 라벨", "UNOBSERVED"},
 		{"UNDECLARED 굵은선", "penwidth=3"},
-		{"off-scope 판정요청", "needs decision"},
+		{"off-scope 상대", "(off-scope peer)"},
 		{"uncovered 회색노드", "no collector installed"},
 		{"범례 캡션(등급)", "colour = grade"},
 	}

@@ -33,7 +33,7 @@ type ReconciledEdge struct {
 	Group           string                     // 협상된 KEX 그룹(표시용)
 	NeedsReview     bool                       // UNDECLARED·UNOBSERVED·off-scope는 사람 판정 필수
 	RescanCandidate bool                       // UNOBSERVED인데 네트워크 계층 갭으로 설명됨(§2.6)
-	OffScopeDst     bool                       // dst가 스코프 마스터 미등재 → "등재 판정 요청"(§1.4/§5, IC-E3)
+	OffScopeDst     bool                       // dst가 스코프 마스터 미등재 → "off-scope peer"(§1.4, IC-E3)
 	// OffScopeSrc — 연결을 연 쪽(src)이 스코프 마스터 미등재. 받은 쪽 기록에서만 생긴다(IC-E5).
 	OffScopeSrc bool
 	// SeenByClient · SeenByServer — 이 엣지를 관측한 쪽. 연결을 연 노드의 기록과 받은 노드의 기록은 한 엣지로 합친다.

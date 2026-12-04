@@ -80,7 +80,7 @@ func TestReconcileEdges_posture(t *testing.T) {
 	}
 }
 
-// IC-E3: 스코프 밖 관측 상대 → off-scope 표기(등재 판정 요청).
+// IC-E3: 스코프 밖 관측 상대 → off-scope 표기("off-scope peer").
 func TestReconcileEdges_offScope(t *testing.T) {
 	scope := map[string]bool{"web-01": true}
 	// dst_node_id를 잇지 못함(원시 주소만) → off-scope.
@@ -88,7 +88,7 @@ func TestReconcileEdges_offScope(t *testing.T) {
 		oe("web-01", "", "203.0.113.5:443", 443, discoveryv1.NetworkProtocol_NETWORK_PROTOCOL_TLS, "X25519"),
 	}, scope, nil)[0]
 	if !unresolved.OffScopeDst {
-		t.Error("잇지 못한 상대는 off-scope여야(등재 판정 요청)")
+		t.Error("잇지 못한 상대는 off-scope여야")
 	}
 	if !unresolved.NeedsReview {
 		t.Error("off-scope 상대는 리뷰 필요")
@@ -261,7 +261,7 @@ func TestReconcileEdges_unconfirmedRole(t *testing.T) {
 		}
 	}
 	dot := RenderTopologyDOT(edges, nil, got)
-	for _, sub := range []string{`"web" -> "db" [label="SSH role not confirmed", color="#999999", style=dotted, dir=none];`, "role not confirmed (not reconciled)", "needs decision"} {
+	for _, sub := range []string{`"web" -> "db" [label="SSH role not confirmed", color="#999999", style=dotted, dir=none];`, "role not confirmed (not reconciled)", "(off-scope peer)"} {
 		if !strings.Contains(dot, sub) {
 			t.Errorf("the topology lacks %q:\n%s", sub, dot)
 		}

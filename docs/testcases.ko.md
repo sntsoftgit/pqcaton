@@ -286,7 +286,7 @@
 |---|---|---|
 | [IC-E1](../pkg/inventory/reconcile/edge_test.go) ✅ | 관측 엣지(TLS/SSH 협상) vs 선언 엣지 | 엣지 3-상태(CONFIRMED/UNDECLARED/UNOBSERVED) + 등급 부착 |
 | [IC-E2](../pkg/inventory/reconcile/topology_test.go) ✅ | 토폴로지 렌더 | 색=등급(🟢PQC/🔴취약/⚪불명), 미관측=점선(≠부재, [인벤토리 설계 §6.2](https://github.com/randyinthedev-hash/pqcota/blob/v0.9.1/inventory/design.md) 정직성) |
-| [IC-E3](../pkg/inventory/reconcile/edge_test.go) ✅ | 스코프 밖 관측 상대 | off-scope 표기 "등재 판정 요청"(§1.4/§5) |
+| [IC-E3](../pkg/inventory/reconcile/edge_test.go) ✅ | 스코프 밖 관측 상대 | 토폴로지와 엣지 글에 「off-scope peer」로 적는다. **판정을 요구하지 않는다.** 엣지는 판정 큐에 들어가지 않는다(§1.4) |
 | [IC-E4](../pkg/inventory/reconcile/edge_test.go) ✅ | 관측 엣지가 들어오는 순서만 다르다 · 출발지가 같은 엣지가 여럿이다 | 결과의 순서가 같다. 출발지 → 도착지 → 포트 → 프로토콜 순이고 선언만 있는 엣지도 한 줄로 섞인다(보고서와 토폴로지 SVG의 엣지 번호가 실행마다 달라지지 않는다) |
 | [IC-E5](../pkg/inventory/reconcile/edge_test.go) ✅ | 같은 연결을 연 노드의 기록과 받은 노드의 기록(상류 v0.18.0부터, `role = SERVER`) · 받은 노드만 본 연결 · 등재되지 않은 상대에서 받은 연결 · v0.18.0 전의 연 쪽 기록에 SERVER가 적힌 것(`dst_addr`에 포트가 있다) | **받은 쪽 기록은 「연 쪽 → 받은 쪽」으로 뒤집어 연 쪽 기록과 한 엣지로 합친다.** 양쪽에서 본 연결은 한 줄이고 협상 그룹은 가진 기록에서 채운다. 받은 노드만 본 연결도 선언과 맞으면 CONFIRMED이고, 등재되지 않은 상대는 보내는 쪽이 off-scope다. 포트가 붙은 옛 기록은 뒤집지 않는다. 뒤집지 않으면 거꾸로 된 미선언 엣지가 생긴다 |
 | [IC-E6](../pkg/inventory/reconcile/edge_test.go) ✅ | 역할을 확인하지 못한 기록(`role` 없음 · 포트 0) 둘과 그 중복, 역할 없이 포트가 있는 옛 연 쪽 기록 | **방향을 모르는 기록은 3-상태 대조에 넣지 않고 (관측 노드 · 상대 · 프로토콜)마다 한 줄로 따로 모은다.** 포트가 있는 옛 기록은 연 쪽 기록으로 대조한다. 토폴로지는 화살표 없는 점선으로 그리고, 그런 기록이 없으면 범례에 적지 않는다 |

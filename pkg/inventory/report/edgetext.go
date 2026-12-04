@@ -42,10 +42,10 @@ func WriteEdges(w io.Writer, recs []reconcile.ReconciledEdge, uncovered map[stri
 		}
 		flags := ""
 		if e.OffScopeDst {
-			flags += " [off-scope → needs enrollment decision]"
+			flags += " [off-scope peer]"
 		}
 		if e.OffScopeSrc {
-			flags += " [off-scope source → needs enrollment decision]"
+			flags += " [off-scope source peer]"
 		}
 		if e.SeenByServer && !e.SeenByClient {
 			flags += " [seen by the accepting node only]"

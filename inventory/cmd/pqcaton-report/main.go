@@ -155,7 +155,7 @@ func printUnconfirmed(us []reconcile.UnconfirmedEdge) {
 	for _, u := range us {
 		flag := ""
 		if u.OffScopePeer {
-			flag = " [off-scope → needs enrollment decision]"
+			flag = " [off-scope peer]"
 		}
 		fmt.Printf("  ↔ %-10s — %-18s %-6s%s\n", u.Node, u.Peer, u.Proto, flag)
 	}
