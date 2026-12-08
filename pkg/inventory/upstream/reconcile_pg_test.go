@@ -9,9 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/ingest"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
@@ -41,12 +46,43 @@ func ingestPg(t *testing.T, st *history.PgStore, results, policyPath, prefix str
 	}
 }
 
-// IC-S26 — **노드의 최신은 마지막에 적재한 상태다(Postgres).** 실제 pqcota Postgres 이력에 정책 A로 적재하면 최신이 A이고 A의
-// 대조가 통과한다. 정책 B로 적재하면 최신이 B이고, A는 이력에 있어도 최신이 아니므로 ErrMissing · ErrRevert다. A로 다시
-// 적재하면 스냅샷 본체는 새로 만들지 않지만(노드의 스냅샷 수가 그대로이고 최신이 처음의 A다) 최신 관측이 A를 가리켜 A의 대조가
-// 통과하고, 이제 B가 ErrRevert다. pqcaton의 최신 스냅샷 검사와 ErrRevert 판정은 그대로다. 다른 조직의 이력으로 대조하면 A를
-// 적재했어도 찾지 못하고(ErrMissing, 과거 결과가 아니므로 ErrRevert는 아니다) 조직 확인(SameOrg)이 ErrOrg다. 메모리 저장소로는
-// 이 차이가 드러나지 않아 Postgres로 잰다. PQCOTA_TEST_DSN이 있을 때만 돈다.
+// recollect — results 폴더에서 node의 결과를 같은 내용 · 새 수집 시각(unix 초)으로 바꿔 쓴다. 같은 노드를 다시 관측한 것과
+// 같다(내용이 같으면 스냅샷 지문도 같다).
+func recollect(t *testing.T, results, node string, unix int64) {
+	t.Helper()
+	paths, _ := filepath.Glob(filepath.Join(results, "*.json"))
+	for _, p := range paths {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var r discoveryv1.CollectionResult
+		if err := protojson.Unmarshal(b, &r); err != nil {
+			t.Fatal(err)
+		}
+		if r.GetEnvelope().GetTargetNodeId() != node {
+			continue
+		}
+		r.GetEnvelope().CollectedAt = timestamppb.New(time.Unix(unix, 0).UTC())
+		if b, err = protojson.Marshal(&r); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	t.Fatalf("no result for %s in %s", node, results)
+}
+
+// IC-S26 — **노드의 최신은 마지막에 새로 만든 관측이다(Postgres).** 실제 pqcota Postgres 이력에 정책 A로 적재하면 최신이 A이고
+// A의 대조가 통과한다. 정책 B로 적재하면 최신이 B이고, A는 이력에 있어도 최신이 아니므로 ErrMissing · ErrRevert다. **같은 결과를
+// A로 다시 적재하면** pqcota v0.21.0부터 처음 A의 관측을 돌려주고(재사용) 최신은 B에 머문다. 그래서 A는 여전히 ErrRevert이고
+// 문구에 두 노드가 다 적힌다. 한 노드만 새로 수집하고 다른 노드는 옛 결과를 이어 받아 A로 적재하면, 새로 수집한 노드만 A가 되고
+// 이어 받은 노드는 B에 머물러 A가 그 노드만 적은 ErrRevert다. 두 노드를 모두 새로 수집해(collected_at만 다르다) A로 적재하면
+// 스냅샷 본체는 새로 만들지 않고(노드의 스냅샷 수 그대로) 최신이 처음의 A가 되어 A의 대조가 통과하고, 이제 B가 ErrRevert다.
+// 다른 조직의 이력으로 대조하면 A를 적재했어도 찾지 못하고(ErrMissing, 과거 결과가 아니므로 ErrRevert는 아니다) 조직
+// 확인(SameOrg)이 ErrOrg다. PQCOTA_TEST_DSN이 있을 때만 돈다.
 func TestLatestIsTheLastLoadedStateOnPostgres(t *testing.T) {
 	dsn := os.Getenv("PQCOTA_TEST_DSN")
 	if dsn == "" {
@@ -118,22 +154,62 @@ func TestLatestIsTheLastLoadedStateOnPostgres(t *testing.T) {
 	passes("after B", "B", policyB)
 	reverts("after A → B", "A", policyA)
 	before := map[string]int{}
+	latestB := map[string]string{}
 	for _, n := range nodes {
 		before[n] = count(n)
+		latestB[n] = latest(n).ID
+	}
+	revertsOnly := func(when string, policy string, want ...string) {
+		t.Helper()
+		err := reconcile(st, policy)
+		if !errors.Is(err, upstream.ErrMissing) || !errors.Is(err, upstream.ErrRevert) {
+			t.Fatalf("%s: reconciling = %v, want ErrMissing and ErrRevert", when, err)
+		}
+		if got := "(nodes: " + strings.Join(want, ", ") + ")"; !strings.Contains(err.Error(), got) {
+			t.Errorf("%s: %v, want it to name %s", when, err, got)
+		}
 	}
 
+	// 같은 결과를 A로 다시: 처음 A의 관측을 돌려주고 최신은 B에 머문다.
 	time.Sleep(1100 * time.Millisecond)
 	ingestPg(t, st, results, policyA, "a2")
 	for _, n := range nodes {
 		if got := count(n); got != before[n] {
-			t.Errorf("loading A again made a new snapshot of %s (%d → %d); want the earlier one reused", n, before[n], got)
+			t.Errorf("loading the same results under A again made a new snapshot of %s (%d → %d)", n, before[n], got)
 		}
-		if got := latest(n).ID; got != firstA[n] {
-			t.Errorf("after A → B → A the latest of %s is %s, want the first A %s", n, got, firstA[n])
+		if got := latest(n).ID; got != latestB[n] {
+			t.Errorf("after A → B → (same results) A the latest of %s is %s, want B %s still", n, got, latestB[n])
 		}
 	}
-	passes("after A → B → A", "A", policyA)
-	reverts("after A → B → A", "B", policyB)
+	revertsOnly("after A → B → (same results) A", policyA, "db-01", "web-01")
+	passes("after A → B → (same results) A", "B", policyB)
+
+	// web-01만 새로 수집하고 db-01은 옛 결과를 이어 받는다: db-01은 B에 머문다.
+	recollect(t, results, "web-01", 1700000200)
+	time.Sleep(1100 * time.Millisecond)
+	ingestPg(t, st, results, policyA, "a3")
+	if got := latest("web-01").ID; got != firstA["web-01"] {
+		t.Errorf("after collecting web-01 again the latest of web-01 is %s, want the first A %s", got, firstA["web-01"])
+	}
+	if got := latest("db-01").ID; got != latestB["db-01"] {
+		t.Errorf("db-01 was carried over, yet its latest is %s, want B %s still", got, latestB["db-01"])
+	}
+	revertsOnly("after collecting only web-01 again", policyA, "db-01")
+
+	// 두 노드를 모두 새로 수집해 A로: 최신이 처음의 A가 된다.
+	recollect(t, results, "db-01", 1700000200)
+	time.Sleep(1100 * time.Millisecond)
+	ingestPg(t, st, results, policyA, "a4")
+	for _, n := range nodes {
+		if got := count(n); got != before[n] {
+			t.Errorf("collecting %s again made a new snapshot body (%d → %d); want the first A reused", n, before[n], got)
+		}
+		if got := latest(n).ID; got != firstA[n] {
+			t.Errorf("after collecting every node again the latest of %s is %s, want the first A %s", n, got, firstA[n])
+		}
+	}
+	passes("after collecting every node again", "A", policyA)
+	reverts("after collecting every node again", "B", policyB)
 
 	// 다른 조직의 이력: A를 적재했어도 그 조직의 이력에는 없다.
 	other, err := history.NewPgStoreIn(ctx, dsn, org+"-other")

@@ -17,6 +17,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -39,10 +41,11 @@ var Timeout = 10 * time.Second
 var ErrUnreachable = errors.New("pqcota history: unreachable")
 
 // ErrRevert — 빠진 스냅샷이 모두 pqcota 이력에 **있지만 최신이 아니다.** 과거에 같은 결과를 적재한 적은 있지만 지금 노드의
-// 최신은 다른 정책의 결과라는 뜻이다. 이전 정책으로 되돌리면서 아직 그 정책으로 다시 적재하지 않은 경우가 이렇다. 대조가
-// 통과하지 않으므로 활성화하지 않는다. 그 정책으로 다시 적재하면 마지막에 적재한 상태가 노드의 최신이 되어 통과한다
-// (pqcota v0.13.1부터, IC-S26). ErrMissing을 함께 감싼다.
-var ErrRevert = errors.New("the snapshots exist but are not the latest for their node (re-ingest the results under this policy)")
+// 최신은 다른 정책의 결과라는 뜻이다. 다른 정책으로 적재한 뒤 이전 정책으로 되돌린 경우가 이렇다. 대조가 통과하지 않으므로
+// 활성화하지 않는다. **같은 결과를 그 정책으로 다시 적재해도 풀리지 않는다**: pqcota v0.21.0부터 같은 원천 결과 · 같은 처리
+// 조건의 적재는 처음 관측을 돌려주고 노드의 최신을 옮기지 않는다. 문구에 적힌 노드를 **모두 새로 관측해** 그 결과를 이 정책으로
+// 적재해야 최신이 된다. 이어 받은 옛 결과는 같은 결과다(IC-S26). ErrMissing을 함께 감싼다.
+var ErrRevert = errors.New("the snapshots exist but are not the latest for their node")
 
 // ErrOrg — pqcota 이력의 조직이 판정 조직이나 판정 세션의 조직과 다르다. 조회하기 전에 멈춘다. 다른 조직의 이력으로 정책
 // 회차를 열 수 없다.
@@ -143,9 +146,23 @@ func verify(l Lookup, refs []Ref) ([]Ref, error) {
 	}
 	err := fmt.Errorf("%w: %d of %d (first: node %s, %s)", ErrMissing, len(missing), len(refs), missing[0].Node, missing[0].Digest)
 	if stale == len(missing) {
-		err = fmt.Errorf("%w: %w", ErrRevert, err)
+		err = fmt.Errorf("%w (nodes: %s): %w", ErrRevert, strings.Join(refNodes(missing), ", "), err)
 	}
 	return missing, err
+}
+
+// refNodes — refs의 노드 이름을 중복 없이 정렬해서. 되돌림을 풀려면 이 노드를 모두 새로 관측해야 하므로 문구에 다 싣는다.
+func refNodes(refs []Ref) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range refs {
+		if !seen[r.Node] {
+			seen[r.Node] = true
+			out = append(out, r.Node)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Within — f를 d 안에 끝낸다. 넘으면 ErrUnreachable(timed out)이다. pqcota 이력의 조회 함수는 context를 받지 않아 도중에 끊을

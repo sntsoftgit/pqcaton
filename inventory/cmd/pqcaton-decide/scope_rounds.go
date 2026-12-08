@@ -63,8 +63,14 @@ func reconcileUpstream(sessPath, declPath, resultsDir, policyPath, upstreamOrg, 
 	}
 	res, err := upstream.Reconcile(l, orgName, d, resultsDir, policyPath, time.Now())
 	if err != nil {
+		// 되돌림을 먼저 가른다. ErrRevert는 ErrMissing도 감싸지만, 같은 결과를 다시 적재해서는 풀리지 않는다(pqcota v0.21.0부터
+		// 처음 관측을 돌려주고 최신을 옮기지 않는다). 처음 적재하지 않은 누락은 지금 결과를 적재하면 풀린다.
+		if errors.Is(err, upstream.ErrRevert) {
+			return nil, fmt.Errorf("%w; collect every node named here again and ingest the new results with this policy (pqcota-ingest -scope-assets) before going on: "+
+				"loading the same results again keeps the earlier observation and does not make it the latest, and results carried over from an earlier observation are the same results; nothing was written", err)
+		}
 		if errors.Is(err, upstream.ErrMissing) {
-			return nil, fmt.Errorf("%w; re-ingest pqcota with this policy (pqcota-ingest -scope-assets) before going on; nothing was written", err)
+			return nil, fmt.Errorf("%w; ingest these results with this policy (pqcota-ingest -scope-assets) before going on; nothing was written", err)
 		}
 		return nil, fmt.Errorf("%w; nothing was written", err)
 	}
