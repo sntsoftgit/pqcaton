@@ -40,11 +40,12 @@ var Timeout = 10 * time.Second
 // 있어 싣지 않고 분류만 싣는다.
 var ErrUnreachable = errors.New("pqcota history: unreachable")
 
-// ErrRevert — 빠진 스냅샷이 모두 pqcota 이력에 **있지만 최신이 아니다.** 과거에 같은 결과를 적재한 적은 있지만 지금 노드의
+// ErrRevert — 빠진 스냅샷 가운데 pqcota 이력에 **있지만 최신이 아닌** 것이 있다. 과거에 같은 결과를 적재한 적은 있지만 지금 노드의
 // 최신은 다른 정책의 결과라는 뜻이다. 다른 정책으로 적재한 뒤 이전 정책으로 되돌린 경우가 이렇다. 대조가 통과하지 않으므로
 // 활성화하지 않는다. **같은 결과를 그 정책으로 다시 적재해도 풀리지 않는다**: pqcota v0.21.0부터 같은 원천 결과 · 같은 처리
 // 조건의 적재는 처음 관측을 돌려주고 노드의 최신을 옮기지 않는다. 문구에 적힌 노드를 **모두 새로 관측해** 그 결과를 이 정책으로
-// 적재해야 최신이 된다. 이어 받은 옛 결과는 같은 결과다(IC-S26). ErrMissing을 함께 감싼다.
+// 적재해야 최신이 된다. 이어 받은 옛 결과는 같은 결과다(IC-S26). 이력에 없는 노드와 섞일 수 있으므로 노드와 안내는
+// *MissingError에서 읽는다(IC-S31). ErrMissing을 함께 감싼다.
 var ErrRevert = errors.New("the snapshots exist but are not the latest for their node")
 
 // ErrOrg — pqcota 이력의 조직이 판정 조직이나 판정 세션의 조직과 다르다. 조회하기 전에 멈춘다. 다른 조직의 이력으로 정책
@@ -121,10 +122,54 @@ func Reconcile(l Lookup, org string, d decl.Declaration, resultsDir string, poli
 	return Result{At: now, Org: org, Refs: refs}, nil
 }
 
-// verify — Verify와 같되, 빠진 것이 모두 「있지만 최신이 아님」이면 ErrRevert도 감싼다.
+// MissingError — 대조에서 빠진 스냅샷을 노드로 가른 것. 복구하는 길이 둘이라 노드를 나눠 싣는다.
+//
+//   - Stale: 이 정책의 같은 내용이 이력에 있지만 노드의 최신이 아니다(되돌림). 같은 결과를 다시 적재해도 풀리지 않는다(pqcota
+//     v0.21.0부터 처음 관측을 돌려주고 최신을 옮기지 않는다). 새로 관측해 그 결과를 이 정책으로 적재해야 한다.
+//   - Absent: 이 정책의 그 내용이 이력에 없다. 지금 결과를 이 정책으로 적재하면 풀린다.
+//
+// 한 노드가 둘에 다 걸리면 Stale에만 둔다(새로 관측해 적재하면 둘 다 풀린다). 둘이 섞여도 각각 싣는다. ErrMissing을 감싸고,
+// Stale이 있으면 ErrRevert도 감싼다.
+type MissingError struct {
+	Missing, Total int // 빠진 지문 수 / 대조한 지문 수
+	First          Ref // 빠진 것 가운데 처음
+	Stale, Absent  []string
+}
+
+func (e *MissingError) Error() string {
+	msg := fmt.Sprintf("%s: %d of %d (first: node %s, %s)", ErrMissing.Error(), e.Missing, e.Total, e.First.Node, e.First.Digest)
+	if len(e.Stale) > 0 {
+		msg += "; loaded before under this policy but not the latest (nodes: " + strings.Join(e.Stale, ", ") + ")"
+	}
+	if len(e.Absent) > 0 {
+		msg += "; not loaded under this policy (nodes: " + strings.Join(e.Absent, ", ") + ")"
+	}
+	return msg
+}
+
+func (e *MissingError) Unwrap() []error {
+	if len(e.Stale) > 0 {
+		return []error{ErrMissing, ErrRevert}
+	}
+	return []error{ErrMissing}
+}
+
+// Remedy — 운영자가 할 일. 화면과 명령이 같은 문장을 쓴다. 섞이면 두 안내를 함께 낸다.
+func (e *MissingError) Remedy() string {
+	var todo []string
+	if len(e.Stale) > 0 {
+		todo = append(todo, "collect "+strings.Join(e.Stale, ", ")+" again and ingest the new results with this policy (pqcota-ingest -scope-assets): "+
+			"loading the same results again keeps the earlier observation and does not make it the latest, and results carried over from an earlier observation are the same results")
+	}
+	if len(e.Absent) > 0 {
+		todo = append(todo, "ingest the results of "+strings.Join(e.Absent, ", ")+" with this policy (pqcota-ingest -scope-assets)")
+	}
+	return strings.Join(todo, "; and ")
+}
+
+// verify — Verify와 같다. 빠진 것이 있으면 *MissingError다.
 func verify(l Lookup, refs []Ref) ([]Ref, error) {
-	var missing []Ref
-	stale := 0
+	var missing, stale, absent []Ref
 	for _, ref := range refs {
 		snap, err := l.ByContentHashV1(ref.Node, ref.Ruleset, ref.Digest)
 		if err != nil {
@@ -137,18 +182,26 @@ func verify(l Lookup, refs []Ref) ([]Ref, error) {
 		if snap == nil || latest == nil || history.ContentHashV1(latest) != ref.Digest {
 			missing = append(missing, ref)
 			if snap != nil {
-				stale++
+				stale = append(stale, ref)
+			} else {
+				absent = append(absent, ref)
 			}
 		}
 	}
 	if len(missing) == 0 {
 		return nil, nil
 	}
-	err := fmt.Errorf("%w: %d of %d (first: node %s, %s)", ErrMissing, len(missing), len(refs), missing[0].Node, missing[0].Digest)
-	if stale == len(missing) {
-		err = fmt.Errorf("%w (nodes: %s): %w", ErrRevert, strings.Join(refNodes(missing), ", "), err)
+	e := &MissingError{Missing: len(missing), Total: len(refs), First: missing[0], Stale: refNodes(stale)}
+	isStale := map[string]bool{}
+	for _, n := range e.Stale {
+		isStale[n] = true
 	}
-	return missing, err
+	for _, n := range refNodes(absent) {
+		if !isStale[n] {
+			e.Absent = append(e.Absent, n)
+		}
+	}
+	return missing, e
 }
 
 // refNodes — refs의 노드 이름을 중복 없이 정렬해서. 되돌림을 풀려면 이 노드를 모두 새로 관측해야 하므로 문구에 다 싣는다.

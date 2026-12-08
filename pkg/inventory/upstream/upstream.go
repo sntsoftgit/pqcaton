@@ -69,8 +69,8 @@ func Refs(r *report.Result) []Ref {
 	return out
 }
 
-// Verify — refs가 모두 상류 이력에 있는가. 없으면 ErrNothingToVerify, 빠진 것이 있으면 그것들과 ErrMissing이다(모두 「있지만
-// 최신이 아님」이면 ErrRevert도 감싼다). 조회 오류는 그대로 돌려준다. 제한 시간과 오류 분류는 [Reconcile]이 한다.
+// Verify — refs가 모두 상류 이력에 있는가. 없으면 ErrNothingToVerify, 빠진 것이 있으면 그것들과 *MissingError다(ErrMissing을
+// 감싸고, 「있지만 최신이 아님」이 하나라도 있으면 ErrRevert도 감싼다). 조회 오류는 그대로 돌려준다. 제한 시간과 오류 분류는 [Reconcile]이 한다.
 func Verify(l Lookup, refs []Ref) ([]Ref, error) {
 	if len(refs) == 0 {
 		return nil, ErrNothingToVerify

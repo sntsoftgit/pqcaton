@@ -165,7 +165,11 @@ func TestLatestIsTheLastLoadedStateOnPostgres(t *testing.T) {
 		if !errors.Is(err, upstream.ErrMissing) || !errors.Is(err, upstream.ErrRevert) {
 			t.Fatalf("%s: reconciling = %v, want ErrMissing and ErrRevert", when, err)
 		}
-		if got := "(nodes: " + strings.Join(want, ", ") + ")"; !strings.Contains(err.Error(), got) {
+		var me *upstream.MissingError
+		if !errors.As(err, &me) || strings.Join(me.Stale, ",") != strings.Join(want, ",") || len(me.Absent) != 0 {
+			t.Errorf("%s: %v, want only %v as loaded before but not the latest", when, err, want)
+		}
+		if got := "not the latest (nodes: " + strings.Join(want, ", ") + ")"; !strings.Contains(err.Error(), got) {
 			t.Errorf("%s: %v, want it to name %s", when, err, got)
 		}
 	}

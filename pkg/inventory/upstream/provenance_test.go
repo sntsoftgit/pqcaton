@@ -28,7 +28,8 @@ type ledgerStore interface {
 	history.ObservationLedger
 }
 
-// provenanceResults — 식별을 견줄 결과 묶음. web-01은 같은 내용을 서명 없이 · 서명해 두 번 보낸다(원천 결과 하나여야 한다).
+// provenanceResults — 식별을 견줄 결과 묶음. web-01은 같은 내용을 서명 필드만 다르게 두 번 보낸다(서명 필드에는 실제 서명이
+// 아니라 시험 문자열을 넣는다. 서명 필드가 식별 계산에서 빠지는지만 본다).
 // db-01은 수집 시각과 라이브러리가 다른 결과 둘이다.
 func provenanceResults() []*discoveryv1.CollectionResult {
 	web := result("web-01")
@@ -58,7 +59,7 @@ func checkLedgerIDs(t *testing.T, st ledgerStore) {
 		want[n][upstream.SourceOf(r)] = true
 	}
 	if len(want["web-01"]) != 1 {
-		t.Fatalf("SourceOf gave the signed and unsigned copies of one result %d identities, want 1", len(want["web-01"]))
+		t.Fatalf("SourceOf gave two copies differing only in the signature field %d identities, want 1", len(want["web-01"]))
 	}
 	for n, ids := range want {
 		obs, err := st.Observations(n)
@@ -94,8 +95,8 @@ func checkLedgerIDs(t *testing.T, st ledgerStore) {
 }
 
 // IC-S30 — **pqcaton이 계산한 원천 결과 식별은 상류가 적재해 원장에 둔 식별과 같다.** 규칙 이름이 상류 상수와 같고, 상류
-// 적재(ingest.IngestWith) 뒤 노드마다 관측에 이어진 원천 결과의 (규칙, 해시)가 SourceOf로 계산한 집합과 같다. 같은 내용을 서명
-// 없이 · 서명해 보낸 두 사본은 하나다. 메모리 저장소로 늘 재고, Postgres는 아래 시험이 잰다.
+// 적재(ingest.IngestWith) 뒤 노드마다 관측에 이어진 원천 결과의 (규칙, 해시)가 SourceOf로 계산한 집합과 같다. 서명 필드만
+// 다른 두 사본(시험 문자열)은 하나다: 서명 필드가 식별 계산에서 빠짐을 확인한다. 메모리 저장소로 늘 재고, Postgres는 아래 시험이 잰다.
 func TestSourceOfMatchesTheLedger(t *testing.T) {
 	if history.ResultHashRule != upstream.SourceHashRule {
 		t.Fatalf("upstream names its rule %q, SourceOf follows %q", history.ResultHashRule, upstream.SourceHashRule)
