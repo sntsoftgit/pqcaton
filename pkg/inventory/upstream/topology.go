@@ -3,7 +3,7 @@
 
 package upstream
 
-// pqcota 이력의 관측 토폴로지. **그림은 상류가 그린다**(inventory.LoadTopology · inventory.RenderTopology, 상류 v0.20.0의
+// pqcota 이력의 관측 토폴로지. **그림은 상류가 그린다**(inventory.LoadTopology · inventory.RenderTopology, 상류 v0.21.0의
 // `pqcota-inventory -topology`와 같은 함수다). 여기서는 같은 입력에서 요약 표를 만든다: 노드마다 앱 · 같은 앱 키로 관측된
 // 라이브러리 · 저장된 연결 기록. `dot`이 없는 기계에서도 읽을 수 있어야 하기 때문이다.
 //
