@@ -1,0 +1,374 @@
+// SPDX-FileCopyrightText: 2026 S&T Soft Co., Ltd.
+// SPDX-License-Identifier: BUSL-1.1
+
+package merge
+
+import (
+	"cmp"
+	"slices"
+)
+
+// 머지 계산(설계안 4.4 · 5.2 · 5.3). 입력은 흡수한 기록(Rows)과 현재 처리 조건 하나뿐이다. 상류 관측을 직접 읽는
+// 부분(출처 없는 옛 관측의 항목, 정리 표시, 조회 일관성, 머지 버전)은 다음 단계(5.6)에서 이 위에 얹는다.
+//
+// 지키는 것:
+//   - 항목을 빼는 것은 제거 기록뿐이다. 최근 결과에 없어도 항목은 남고 상태만 바뀐다(4.4).
+//   - 최근 결과는 기준 단위마다 collected_at으로 고른다. 적재 순서는 쓰지 않는다(5.2).
+//   - 어느 수집기도 지금 계약으로는 「미검출」을 정하지 못한다(4.6). 최근 결과에 없으면 「확인 못 함」이다.
+
+// ItemState — 항목 하나의 상태.
+type ItemState string
+
+const (
+	// StateDetected — 그 단위의 최근 결과에서 검출했다.
+	StateDetected ItemState = "detected-in-latest"
+	// StateNotConfirmed — 「확인 못 함」. 최근 결과가 있지만 거기서 이 항목을 확인하지 못했다. 미검출이 아니다.
+	StateNotConfirmed ItemState = "not-confirmed"
+	// StateUnverifiable — 「확인 불가」. 근거의 단위에 고를 수 있는 최근 결과가 없다(시각이 적히지 않은 결과뿐).
+	StateUnverifiable ItemState = "unverifiable"
+)
+
+// 상태의 이유.
+const (
+	WhyNotInLatest     = "not-in-latest-result"      // 최근 결과를 현재 조건으로 처리했고 거기에 이 항목이 없다
+	WhyLatestConflict  = "same-time-result-conflict" // 최근 결과가 같은 시각 다른 해시로 둘 이상이다
+	WhyLatestUnprocess = "latest-not-processed"      // 최근 결과를 현재 조건으로 처리한 기록이 없다
+	WhyNoCollectedAt   = "no-collected-at"           // 근거 결과에 시각이 없다
+	WhyLegacy          = "legacy-observation"        // 출처 없이 적재된 옛 관측의 근거다(4.1)
+)
+
+// RunRef — 근거 결과를 낸 실행. 이어 받은 결과면 CarriedFromRun이 실제로 관측한 실행이다.
+type RunRef struct {
+	RunID          string
+	CarriedFromRun string
+}
+
+// ObservedRun — 이 결과를 실제로 관측한 실행. 이어 받았으면 원래 실행이다(새 실행의 확인으로 세지 않는다).
+func (r RunRef) ObservedRun() string {
+	if r.CarriedFromRun != "" {
+		return r.CarriedFromRun
+	}
+	return r.RunID
+}
+
+// Evidence — 항목 하나의 근거 하나(검출 기록 한 행과 그 결과의 시각 · 단위).
+type Evidence struct {
+	Detection     DetectionRecord
+	CollectedAtNs int64 // 0이면 시각 없음
+	UnitKey       string
+	Runs          []RunRef
+	// LegacySeq — 출처 없이 적재된 옛 관측의 근거면 그 스냅샷을 흡수한 관측 번호(여럿이면 가장 이른 것)다. 원천 결과가
+	// 없으므로 Detection.Source는 스냅샷 지문(LegacySource)이고, 시각과 상태는 「확인 불가」다. 0이면 원천 결과의 근거다.
+	LegacySeq int64
+	// Removal — 제거 범위 밖에서 보이게 된 근거의 표시. 제거가 걸리지 않은 항목이면 빈 값이다.
+	Removal RemovalMark
+}
+
+// RemovalMark — 제거가 걸린 항목에서 근거 하나가 어떻게 판정됐는가(5.3).
+type RemovalMark string
+
+const (
+	MarkNone         RemovalMark = ""
+	MarkReappeared   RemovalMark = "reappeared-after-removal"   // 범위의 가장 늦은 시각보다 뒤
+	MarkSameTime     RemovalMark = "same-time-as-removal-scope" // 경계와 같은 시각의 다른 결과: 숨기지 않고 확인 필요
+	MarkIncomparable RemovalMark = "time-not-comparable"        // 시각이 없어 견줄 수 없음: 숨기지 않는다
+)
+
+// RemovalEffect — 항목에 걸린 유효한 제거.
+type RemovalEffect struct {
+	Seqs   []int64 // 취소되지 않은 제거의 순번(오름차순)
+	Latest int64   // 그 가운데 마지막 순번
+	// BoundaryNs — 유효한 제거 범위 가운데 가장 늦은 collected_at. 0이면 범위에 시각이 없다.
+	BoundaryNs int64
+}
+
+// Item — 머지의 항목 하나. 키는 관측 쪽 값이다(선언 노드로 잇는 것은 대조 단계의 일).
+type Item struct {
+	Kind    ItemKind
+	ItemKey string
+	NodeID  string
+	// Managed — 관리 근거가 하나라도 있다. false면 정책이 뺀 근거만 있다.
+	Managed bool
+	// Evidence — 보이는 근거 전부. collected_at이 늦은 순.
+	Evidence []Evidence
+	// Current — 근거 식별(finding id)마다 가장 늦은 근거 하나. 묶음 정규화의 「같은 finding id는 늦은 것」에 해당한다.
+	// 통신은 근거 식별이 없으므로 한 개이고 Summary가 합친 값을 든다.
+	Current []Evidence
+	// Summary — 통신의 합친 요약: 횟수는 더하고, 처음 · 마지막 시각은 넓히고, 협상 그룹은 가장 늦은 근거의 것.
+	// 자산은 비운다(Current를 본다).
+	Summary DetectionSummary
+	// FirstNs · LastNs — 근거 결과의 collected_at 가운데 가장 이른 것과 늦은 것. 시각 있는 근거가 없으면 0.
+	FirstNs, LastNs int64
+	State           ItemState
+	Why             []string
+	// Removal — 유효한 제거가 걸려 있으면 그 효력. 보이는 항목이면 범위 밖 근거 때문에 다시 보이는 것이다.
+	Removal *RemovalEffect
+}
+
+// Unit — 기준 단위 하나(노드, 단위 키)와 그 최근 결과.
+type Unit struct {
+	NodeID  string
+	UnitKey string
+	Weak    bool // 약한 배포본 키
+	// Latest — 가장 늦은 collected_at의 결과. 둘 이상이면 같은 시각 결과 충돌이다. 시각 있는 결과가 없으면 비어 있다.
+	Latest   []SourceID
+	LatestNs int64
+	Conflict bool
+	// LatestState — 최근 결과(충돌이 아닐 때)가 현재 처리 조건으로 어떤 상태인가.
+	LatestState ProcessingState
+}
+
+// Gap — 배포본을 알 수 없는 JVM 관측 실패. 어느 배포본에도 붙이지 않고 노드 경고로 보인다.
+type Gap struct {
+	NodeID        string
+	Source        SourceID
+	CollectedAtNs int64
+	MissingLayers []string
+}
+
+// ResultStatus — 현재 처리 조건으로 처리하지 못한 결과(5.9 표시 셋 가운데 처리 아닌 둘).
+type ResultStatus struct {
+	Source  SourceID
+	NodeID  string
+	UnitKey string
+	State   ProcessingState
+	Reasons []string
+	// Upstream — 상류를 읽어 머지를 만들 때(Build)만 채운다. State가 NotAbsorbed일 때 상류에 현재 조건의 관측이
+	// 있는지(흡수하지 않음) 없는지(현재 조건으로 적재된 관측 없음)를 가른다. Compute만 부르면 빈 값이다.
+	Upstream UpstreamState
+}
+
+// Merged — 머지 계산의 결과.
+type Merged struct {
+	ProcessingKey string
+	Items         []Item // 보이는 항목
+	Removed       []Item // 제거로 빠진 항목(근거 전부와 효력)
+	Units         []Unit
+	Gaps          []Gap
+	Unprocessed   []ResultStatus
+}
+
+type unitID struct{ node, key string }
+
+// Compute — 흡수한 기록과 현재 처리 조건 pk로 머지를 계산한다. 같은 입력이면 같은 결과다(정렬까지).
+// 옛 관측의 스냅샷 기록(LegacyProcessingKey)은 현재 처리 조건과 무관하게 들어가고, 단위를 만들지 않는다.
+func Compute(rows *Rows, pk string) *Merged {
+	m := &Merged{ProcessingKey: pk}
+	results := map[SourceID]ResultRecord{}
+	for _, r := range rows.Results {
+		results[r.Source] = r
+	}
+	processed := map[SourceID]bool{}
+	for _, p := range rows.Processing {
+		if p.ProcessingKey == pk {
+			processed[p.Source] = true
+		}
+	}
+	runs := map[SourceID][]RunRef{}
+	for _, r := range rows.RunSources {
+		runs[r.Source] = append(runs[r.Source], RunRef{RunID: r.RunID, CarriedFromRun: r.CarriedFromRun})
+	}
+	for k := range runs {
+		slices.SortFunc(runs[k], func(a, b RunRef) int { return cmp.Compare(a.RunID, b.RunID) })
+	}
+
+	// 기준 단위와 최근 결과(5.2). 배포본 불명 실패는 단위를 만들지 않고 경고로 간다.
+	units := map[unitID]*Unit{}
+	legacySeq := map[SourceID]int64{}
+	for _, a := range rows.AbsorbedSources {
+		if a.Source.HashRule == LegacyHashRule && (legacySeq[a.Source] == 0 || a.Seq < legacySeq[a.Source]) {
+			legacySeq[a.Source] = a.Seq
+		}
+	}
+	for _, r := range rows.Results {
+		if r.Source.HashRule == LegacyHashRule {
+			continue
+		}
+		if r.IsGap {
+			m.Gaps = append(m.Gaps, Gap{NodeID: r.NodeID, Source: r.Source, CollectedAtNs: r.CollectedAtNs, MissingLayers: r.MissingLayers})
+			continue
+		}
+		id := unitID{r.NodeID, r.UnitKey}
+		u := units[id]
+		if u == nil {
+			u = &Unit{NodeID: r.NodeID, UnitKey: r.UnitKey}
+			units[id] = u
+		}
+		u.Weak = u.Weak || r.UnitWeak
+		switch {
+		case r.CollectedAtNs == 0: // 시각 없는 결과는 고르지 않는다
+		case r.CollectedAtNs > u.LatestNs:
+			u.LatestNs, u.Latest = r.CollectedAtNs, []SourceID{r.Source}
+		case r.CollectedAtNs == u.LatestNs:
+			u.Latest = append(u.Latest, r.Source)
+		}
+	}
+	for _, u := range units {
+		slices.SortFunc(u.Latest, compareSource)
+		u.Conflict = len(u.Latest) > 1
+		if len(u.Latest) == 1 {
+			u.LatestState = stateOf(rows, u.Latest[0], pk, processed)
+		}
+		m.Units = append(m.Units, *u)
+	}
+	slices.SortFunc(m.Units, func(a, b Unit) int {
+		return cmp.Or(cmp.Compare(a.NodeID, b.NodeID), cmp.Compare(a.UnitKey, b.UnitKey))
+	})
+	slices.SortFunc(m.Gaps, func(a, b Gap) int {
+		return cmp.Or(cmp.Compare(a.NodeID, b.NodeID), cmp.Compare(a.CollectedAtNs, b.CollectedAtNs), compareSource(a.Source, b.Source))
+	})
+
+	// 현재 조건으로 처리하지 못한 결과.
+	for _, r := range rows.Results {
+		if r.IsGap || processed[r.Source] || r.Source.HashRule == LegacyHashRule {
+			continue
+		}
+		st, _, why := rows.ProcessingOf(r.Source, pk)
+		m.Unprocessed = append(m.Unprocessed, ResultStatus{Source: r.Source, NodeID: r.NodeID, UnitKey: r.UnitKey, State: st, Reasons: why})
+	}
+	slices.SortFunc(m.Unprocessed, func(a, b ResultStatus) int {
+		return cmp.Or(cmp.Compare(a.NodeID, b.NodeID), cmp.Compare(a.UnitKey, b.UnitKey), compareSource(a.Source, b.Source))
+	})
+
+	// 항목별 근거. 현재 처리 조건의 검출 기록만 쓴다.
+	byItem := map[itemID][]Evidence{}
+	for _, d := range rows.Detections {
+		if d.ProcessingKey != pk && d.ProcessingKey != LegacyProcessingKey {
+			continue
+		}
+		r := results[d.Source]
+		byItem[itemID{d.Kind, d.ItemKey}] = append(byItem[itemID{d.Kind, d.ItemKey}],
+			Evidence{Detection: d, CollectedAtNs: r.CollectedAtNs, UnitKey: r.UnitKey, Runs: runs[d.Source], LegacySeq: legacySeq[d.Source]})
+	}
+	removals := effectiveRemovals(rows.Removals)
+	for id, ev := range byItem {
+		sortEvidence(ev)
+		it := Item{Kind: id.kind, ItemKey: id.key, NodeID: ev[0].Detection.NodeID}
+		visible := ev
+		if eff := removals[itemID{id.kind, id.key}]; eff != nil {
+			it.Removal = &eff.RemovalEffect
+			visible = applyRemoval(ev, eff)
+			if len(visible) == 0 {
+				finish(&it, ev, units, results)
+				m.Removed = append(m.Removed, it)
+				continue
+			}
+		}
+		finish(&it, visible, units, results)
+		m.Items = append(m.Items, it)
+	}
+	byKey := func(a, b Item) int { return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.ItemKey, b.ItemKey)) }
+	slices.SortFunc(m.Items, byKey)
+	slices.SortFunc(m.Removed, byKey)
+	return m
+}
+
+func stateOf(rows *Rows, src SourceID, pk string, processed map[SourceID]bool) ProcessingState {
+	if processed[src] {
+		return Processed
+	}
+	st, _, _ := rows.ProcessingOf(src, pk)
+	return st
+}
+
+// finish — 근거로 항목의 요약 · 시각 · 상태를 채운다.
+func finish(it *Item, ev []Evidence, units map[unitID]*Unit, results map[SourceID]ResultRecord) {
+	it.Evidence = ev
+	seen := map[string]bool{}
+	for i, e := range ev { // ev는 늦은 순이다
+		it.Managed = it.Managed || e.Detection.Managed
+		if t := e.CollectedAtNs; t != 0 {
+			if it.LastNs == 0 || t > it.LastNs {
+				it.LastNs = t
+			}
+			if it.FirstNs == 0 || t < it.FirstNs {
+				it.FirstNs = t
+			}
+		}
+		if !seen[e.Detection.EvidenceID] {
+			seen[e.Detection.EvidenceID] = true
+			it.Current = append(it.Current, e)
+		}
+		if it.Kind == ItemEdge {
+			s := e.Detection.Summary
+			it.Summary.Count += s.Count
+			if s.FirstSeenNs != 0 && (it.Summary.FirstSeenNs == 0 || s.FirstSeenNs < it.Summary.FirstSeenNs) {
+				it.Summary.FirstSeenNs = s.FirstSeenNs
+			}
+			if s.LastSeenNs > it.Summary.LastSeenNs {
+				it.Summary.LastSeenNs = s.LastSeenNs
+			}
+			// 협상 그룹은 가장 늦은 근거의 값을 빈 값까지 그대로 쓴다. 비었다고 옛 근거의 값을 가져오면 최신 결과에서
+			// 확인한 값처럼 보인다.
+			if i == 0 {
+				it.Summary.Group = s.Group
+			}
+		}
+	}
+	it.State, it.Why = itemState(ev, units, results)
+}
+
+// itemState — 근거가 걸친 단위들의 최근 결과로 상태를 정한다. 한 단위에서라도 최근 결과에서 검출했으면 검출이다.
+func itemState(ev []Evidence, units map[unitID]*Unit, results map[SourceID]ResultRecord) (ItemState, []string) {
+	in := map[SourceID]bool{}
+	ids := map[unitID]bool{}
+	for _, e := range ev {
+		in[e.Detection.Source] = true
+		if r, ok := results[e.Detection.Source]; ok {
+			ids[unitID{r.NodeID, r.UnitKey}] = true
+		}
+	}
+	why := map[string]bool{}
+	anyLatest := false
+	legacy, timed := false, false
+	for _, e := range ev {
+		legacy = legacy || e.LegacySeq != 0
+		timed = timed || e.LegacySeq == 0
+	}
+	for id := range ids {
+		u := units[id]
+		if u == nil || len(u.Latest) == 0 {
+			continue
+		}
+		anyLatest = true
+		if u.Conflict {
+			why[WhyLatestConflict] = true
+			continue
+		}
+		switch {
+		case in[u.Latest[0]]:
+			return StateDetected, nil
+		case u.LatestState != Processed:
+			why[WhyLatestUnprocess] = true
+		default:
+			why[WhyNotInLatest] = true
+		}
+	}
+	if !anyLatest {
+		var out []string
+		if legacy {
+			out = append(out, WhyLegacy)
+		}
+		if timed {
+			out = append(out, WhyNoCollectedAt)
+		}
+		return StateUnverifiable, out
+	}
+	out := make([]string, 0, len(why))
+	for w := range why {
+		out = append(out, w)
+	}
+	slices.Sort(out)
+	return StateNotConfirmed, out
+}
+
+func sortEvidence(ev []Evidence) {
+	slices.SortFunc(ev, func(a, b Evidence) int {
+		return cmp.Or(cmp.Compare(b.CollectedAtNs, a.CollectedAtNs), compareSource(a.Detection.Source, b.Detection.Source),
+			cmp.Compare(a.LegacySeq, b.LegacySeq), cmp.Compare(a.Detection.EvidenceID, b.Detection.EvidenceID))
+	})
+}
+
+func compareSource(a, b SourceID) int {
+	return cmp.Or(cmp.Compare(a.HashRule, b.HashRule), cmp.Compare(a.Hash, b.Hash))
+}

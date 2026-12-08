@@ -1,0 +1,389 @@
+// SPDX-FileCopyrightText: 2026 S&T Soft Co., Ltd.
+// SPDX-License-Identifier: BUSL-1.1
+
+package merge
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
+)
+
+// 상류 조회 일관성과 머지 버전(설계안 5.6). 흡수한 기록에 상류의 지금 상태(남은 관측, 정리 기록, 옛 관측의 스냅샷)를
+// 더해 머지 한 벌과 그 버전을 만든다.
+//
+// 상류 조회는 호출마다 따로 읽히므로 한 시점의 묶음이 보장되지 않는다. 그래서 노드마다 관측 목록과 정리 기록을
+// 처음과 끝에 두 번 읽고, 그 사이에 원천 결과 · 스냅샷을 다 읽는다. 둘이 다르거나, 출처가 있어야 하는 관측의
+// 출처 · 원문이 비면 사이에 정리된 것이므로 그 읽기를 버리고 처음부터 다시 한다. 세 번 다 맞지 않으면 머지를
+// 돌려주지 않는다. **빠진 입력으로 정상 머지를 돌려주지 않는다.**
+
+// History — 머지가 읽는 상류 원장. 흡수가 읽는 것에 노드별 정리 기록을 더한다. 상류 메모리 · Postgres 저장소가 다 맞는다.
+type History interface {
+	Ledger
+	RetentionEvents(nodeID string) ([]history.RetentionEvent, error)
+}
+
+var (
+	// ErrHistoryChanged — 조회하는 동안 상류 이력이 바뀌어 세 번 읽어도 맞지 않았다. 머지는 없다. 다시 시도한다.
+	ErrHistoryChanged = errors.New("the upstream history changed while it was being read; try again")
+	// ErrQueryFailed — 상류 조회 자체가 실패했다. 적재 여부도 머지도 정하지 않는다.
+	ErrQueryFailed = errors.New("querying the upstream history failed")
+)
+
+// VersionRule — 머지 버전 계산식의 판. 버전 문자열의 앞머리다.
+const VersionRule = "pqcaton-merge/v1"
+
+// ReadAttempts — 상류를 처음부터 다시 읽는 최대 횟수(첫 읽기 포함).
+const ReadAttempts = 3
+
+// UpstreamState — 현재 조건으로 흡수한 관측이 없는 결과를 상류에서 확인한 결과.
+type UpstreamState string
+
+const (
+	// UpstreamUnabsorbed — 상류에 현재 처리 조건으로 그 결과를 담은 관측이 있는데 아직 흡수하지 않았다.
+	UpstreamUnabsorbed UpstreamState = "observation-not-absorbed"
+	// UpstreamNotLoaded — 상류를 정상 조회해 현재 처리 조건으로 그 결과를 담은 관측이 없음을 확인했다(현재 조건으로
+	// 적재된 관측 없음).
+	UpstreamNotLoaded UpstreamState = "not-loaded-under-current-key"
+)
+
+// NodeView — 노드 하나의 상류 상태.
+type NodeView struct {
+	NodeID       string
+	Observations []history.Observation
+	Unabsorbed   []int64 // 상류에 있으나 흡수하지 않은 관측
+	Legacy       []int64 // 출처 없이 적재된 옛 관측
+	Retention    []history.RetentionEvent
+	// PrunedBeforeAbsorb — 흡수하기 전에 정리된 관측이 있다. 정리 기록이 지운 관측 수의 합이, 흡수했는데 지금 상류에
+	// 없는 관측 수보다 크면 흡수하지 못한 채 지워진 관측이 있다는 뜻이다. 시각을 견주지 않는다(정리한 뒤에 흡수해도,
+	// 두 저장소의 시계가 달라도 맞다).
+	PrunedBeforeAbsorb bool
+}
+
+// View — 머지 한 벌. 같은 입력이면 Version이 같다.
+type View struct {
+	Org           org.ID
+	Nodes         []string // 대상 노드(관측 쪽 이름), 정렬
+	ProcessingKey string
+	Merged        *Merged
+	Upstream      []NodeView
+	// Unavailable — 머지가 쓴 결과 가운데 상류에서 원문을 더 읽을 수 없는 것(보존 정리로 원문 조회 불가). 요약과
+	// 식별자는 기록으로 남아 있고, 원문 재검증은 보장하지 않는다.
+	Unavailable []SourceID
+	Version     string
+	Attempts    int // 상류를 읽은 횟수
+}
+
+// Build — 대상 노드(관측 쪽 이름)의 머지를 만든다. 선언 노드와 그 observed_as를 관측 쪽 이름으로 펴는 것은 호출하는
+// 쪽의 일이다.
+func Build(ctx context.Context, store Store, hist History, nodes []string, pk string) (*View, error) {
+	if l, s := hist.Org(), store.Org(); l != s {
+		return nil, fmt.Errorf("%w (history: %s, merge store: %s)", ErrOrgMismatch, l, s)
+	}
+	nodes = slices.Clone(nodes)
+	slices.Sort(nodes)
+	nodes = slices.Compact(nodes)
+	var up *upstreamRead
+	attempts := 0
+	for attempts < ReadAttempts {
+		attempts++
+		r, err := readUpstream(hist, nodes)
+		if errors.Is(err, errChanged) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrQueryFailed, err)
+		}
+		up = r
+		break
+	}
+	if up == nil {
+		return nil, fmt.Errorf("%w (%d attempts)", ErrHistoryChanged, attempts)
+	}
+	all, err := store.Rows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows := restrict(all, nodes)
+	// 머지는 흡수한 기록만으로 계산한다. 옛 관측의 항목도 흡수 때 보존한 스냅샷 기록에서 온다 - 상류의 스냅샷에서 매번
+	// 만들면 상류가 정리할 때 항목이 사라진다. 상류에서 읽은 것은 표시(흡수 안 됨, 원문 조회 불가, 정리)와 버전에만 쓴다.
+	v := &View{Org: store.Org(), Nodes: nodes, ProcessingKey: pk, Attempts: attempts, Merged: Compute(rows, pk)}
+	v.annotate(up, rows)
+	v.Version = version(v, up, rows)
+	return v, nil
+}
+
+var errChanged = errors.New("changed while reading")
+
+type upstreamRead struct {
+	obs     map[string][]history.Observation
+	events  map[string][]history.RetentionEvent
+	sources map[int64][]SourceID        // 출처 있는 관측의 원천 결과
+	legacy  map[int64]*history.Snapshot // 옛 관측의 스냅샷
+}
+
+func isLegacy(o history.Observation) bool { return o.ObservationKey == "" && o.Sources == 0 }
+
+// readUpstream — 한 번 읽는다. 사이에 바뀐 것이 보이면 errChanged.
+func readUpstream(hist History, nodes []string) (*upstreamRead, error) {
+	r := &upstreamRead{obs: map[string][]history.Observation{}, events: map[string][]history.RetentionEvent{},
+		sources: map[int64][]SourceID{}, legacy: map[int64]*history.Snapshot{}}
+	for _, n := range nodes {
+		obs, err := hist.Observations(n)
+		if err != nil {
+			return nil, err
+		}
+		ev, err := hist.RetentionEvents(n)
+		if err != nil {
+			return nil, err
+		}
+		r.obs[n], r.events[n] = obs, ev
+	}
+	for _, n := range nodes {
+		for _, o := range r.obs[n] {
+			if isLegacy(o) {
+				// 출처가 원래 없다. 비어 오는 것이 정상이므로 다시 시도하지 않는다. 스냅샷이 사라졌으면 정리된 것이다.
+				snap, err := hist.ByID(o.SnapshotID)
+				if err != nil {
+					return nil, err
+				}
+				if snap == nil {
+					return nil, errChanged
+				}
+				r.legacy[o.Seq] = snap
+				continue
+			}
+			refs, err := hist.ObservationSources(o.Seq)
+			if err != nil {
+				return nil, err
+			}
+			if len(refs) == 0 || len(refs) != o.Sources {
+				return nil, errChanged
+			}
+			for _, ref := range refs {
+				full, err := hist.SourceResult(ref.HashRule, ref.Hash)
+				if err != nil {
+					return nil, err
+				}
+				if full == nil {
+					return nil, errChanged
+				}
+				r.sources[o.Seq] = append(r.sources[o.Seq], SourceID{HashRule: ref.HashRule, Hash: ref.Hash})
+			}
+		}
+	}
+	for _, n := range nodes {
+		obs, err := hist.Observations(n)
+		if err != nil {
+			return nil, err
+		}
+		ev, err := hist.RetentionEvents(n)
+		if err != nil {
+			return nil, err
+		}
+		if !reflect.DeepEqual(obs, r.obs[n]) || !reflect.DeepEqual(ev, r.events[n]) {
+			return nil, errChanged
+		}
+	}
+	return r, nil
+}
+
+// restrict — 대상 노드의 기록만 남긴다. 제거 기록은 항목으로 거르므로 그대로 둔다.
+func restrict(all *Rows, nodes []string) *Rows {
+	in := map[string]bool{}
+	for _, n := range nodes {
+		in[n] = true
+	}
+	r := &Rows{Removals: all.Removals}
+	src := map[SourceID]bool{}
+	for _, x := range all.Results {
+		if in[x.NodeID] {
+			r.Results = append(r.Results, x)
+			src[x.Source] = true
+		}
+	}
+	for _, x := range all.Processing {
+		if src[x.Source] {
+			r.Processing = append(r.Processing, x)
+		}
+	}
+	for _, x := range all.Detections {
+		if src[x.Source] {
+			r.Detections = append(r.Detections, x)
+		}
+	}
+	for _, x := range all.RunSources {
+		if src[x.Source] {
+			r.RunSources = append(r.RunSources, x)
+		}
+	}
+	seqs := map[int64]bool{}
+	for _, x := range all.Absorptions {
+		if in[x.NodeID] {
+			r.Absorptions = append(r.Absorptions, x)
+			seqs[x.Seq] = true
+		}
+	}
+	for _, x := range all.AbsorbedSources {
+		if seqs[x.Seq] {
+			r.AbsorbedSources = append(r.AbsorbedSources, x)
+		}
+	}
+	return r
+}
+
+// annotate — 상류 상태를 머지에 붙인다.
+func (v *View) annotate(up *upstreamRead, rows *Rows) {
+	absorbed := map[int64]bool{}
+	for _, a := range rows.Absorptions {
+		absorbed[a.Seq] = true
+	}
+	present := map[SourceID]bool{}
+	current := map[SourceID]bool{} // 상류에 현재 처리 조건으로 그 결과를 담은 관측이 있다
+	for _, n := range v.Nodes {
+		nv := NodeView{NodeID: n, Observations: up.obs[n], Retention: up.events[n]}
+		for _, o := range up.obs[n] {
+			if isLegacy(o) {
+				nv.Legacy = append(nv.Legacy, o.Seq)
+				present[LegacySource(history.ContentHashV1(up.legacy[o.Seq]))] = true
+			}
+			if !absorbed[o.Seq] {
+				nv.Unabsorbed = append(nv.Unabsorbed, o.Seq)
+			}
+			for _, s := range up.sources[o.Seq] {
+				present[s] = true
+				if o.ProcessingKey == v.ProcessingKey {
+					current[s] = true
+				}
+			}
+		}
+		here := map[int64]bool{}
+		for _, o := range up.obs[n] {
+			here[o.Seq] = true
+		}
+		gone := 0 // 흡수했는데 지금 상류에 없는 관측
+		for _, a := range rows.Absorptions {
+			if a.NodeID == n && !here[a.Seq] {
+				gone++
+			}
+		}
+		pruned := 0
+		for _, e := range up.events[n] {
+			pruned += e.Observations
+		}
+		nv.PrunedBeforeAbsorb = pruned > gone
+		v.Upstream = append(v.Upstream, nv)
+	}
+	for i, s := range v.Merged.Unprocessed {
+		if s.State != NotAbsorbed {
+			continue
+		}
+		if current[s.Source] {
+			v.Merged.Unprocessed[i].Upstream = UpstreamUnabsorbed
+		} else {
+			v.Merged.Unprocessed[i].Upstream = UpstreamNotLoaded
+		}
+	}
+	for _, r := range rows.Results {
+		if !present[r.Source] {
+			v.Unavailable = append(v.Unavailable, r.Source)
+		}
+	}
+	slices.SortFunc(v.Unavailable, compareSource)
+}
+
+// version — 정해진 순서의 입력 일곱(설계안 5.6)을 줄로 적어 해시한다.
+//
+//  1. 조직  2. 대상 노드  3. 처리 조건  4. 기준 단위마다 고른 최근 결과  5. 쓴 관측(상류에 남아 있고 흡수한 관측: 출처
+//     있는 관측은 관측 키, 옛 관측은 스냅샷 지문)  6. 반영한 결과 · 처리 · 검출 기록의 식별(옛 관측의 스냅샷 기록 포함)
+//  7. 항목에 걸린 유효한 제거와 반영한 취소
+func version(v *View, up *upstreamRead, rows *Rows) string {
+	var b strings.Builder
+	line := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
+	line("%s", VersionRule)
+	line("org\x1f%s", v.Org)
+	for _, n := range v.Nodes {
+		line("node\x1f%s", n)
+	}
+	line("pk\x1f%s", v.ProcessingKey)
+	for _, u := range v.Merged.Units {
+		for _, s := range u.Latest {
+			line("unit\x1f%s\x1f%s\x1f%s\x1f%d", u.NodeID, u.UnitKey, s, u.LatestNs)
+		}
+		if len(u.Latest) == 0 {
+			line("unit\x1f%s\x1f%s\x1f-", u.NodeID, u.UnitKey)
+		}
+	}
+	absorbed := map[int64]bool{}
+	for _, a := range rows.Absorptions {
+		absorbed[a.Seq] = true
+	}
+	var used []string
+	for _, n := range v.Nodes {
+		for _, o := range up.obs[n] {
+			switch {
+			case !absorbed[o.Seq]: // 흡수하지 않은 관측은 머지에 쓰이지 않는다
+			case isLegacy(o):
+				used = append(used, fmt.Sprintf("obs\x1f%020d\x1flegacy\x1f%s", o.Seq, history.ContentHashV1(up.legacy[o.Seq])))
+			default:
+				used = append(used, fmt.Sprintf("obs\x1f%020d\x1f%s", o.Seq, o.ObservationKey))
+			}
+		}
+	}
+	slices.Sort(used)
+	for _, u := range used {
+		line("%s", u)
+	}
+	var recs []string
+	for _, r := range rows.Results {
+		recs = append(recs, "result\x1f"+r.Source.String())
+	}
+	for _, p := range rows.Processing {
+		if p.ProcessingKey == v.ProcessingKey || p.ProcessingKey == LegacyProcessingKey {
+			recs = append(recs, "processing\x1f"+p.Source.String())
+		}
+	}
+	for _, d := range rows.Detections {
+		if d.ProcessingKey == v.ProcessingKey || d.ProcessingKey == LegacyProcessingKey {
+			recs = append(recs, fmt.Sprintf("detection\x1f%s\x1f%s\x1f%s\x1f%s", d.Source, d.Kind, d.ItemKey, d.EvidenceID))
+		}
+	}
+	slices.Sort(recs)
+	for _, r := range recs {
+		line("%s", r)
+	}
+	items := map[itemID]bool{}
+	for _, it := range slices.Concat(v.Merged.Items, v.Merged.Removed) {
+		items[itemID{it.Kind, it.ItemKey}] = true
+	}
+	removals := map[int64]Removal{}
+	for _, r := range rows.Removals {
+		removals[r.Seq] = r
+	}
+	cancelled := map[int64]bool{}
+	var marks []string
+	for _, r := range rows.Removals {
+		if r.Action == ActionCancel && items[itemID{removals[r.CancelOf].Kind, removals[r.CancelOf].ItemKey}] {
+			cancelled[r.CancelOf] = true
+			marks = append(marks, fmt.Sprintf("cancel\x1f%020d\x1f%020d", r.Seq, r.CancelOf))
+		}
+	}
+	for _, r := range rows.Removals {
+		if r.Action == ActionRemove && !cancelled[r.Seq] && items[itemID{r.Kind, r.ItemKey}] {
+			marks = append(marks, fmt.Sprintf("removal\x1f%020d", r.Seq))
+		}
+	}
+	slices.SortFunc(marks, cmp.Compare)
+	for _, m := range marks {
+		line("%s", m)
+	}
+	return fmt.Sprintf("%s:%x", VersionRule, sha256.Sum256([]byte(b.String())))
+}

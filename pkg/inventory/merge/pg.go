@@ -1,0 +1,575 @@
+// SPDX-FileCopyrightText: 2026 S&T Soft Co., Ltd.
+// SPDX-License-Identifier: BUSL-1.1
+
+package merge
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
+
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
+)
+
+// 표 일곱(설계안 5.9). 모두 추가만 한다 - 쓰기 계정에는 INSERT와 SELECT, 조회 계정에는 SELECT만 준다.
+// UPDATE · DELETE는 어느 계정에도 주지 않는다. 표 사이의 참조는 외래 키로 건다: 처리 행은 결과 행이,
+// 검출 행은 처리 행이 있어야 선다. 실행 출처는 적재 전에도 연결할 수 있어 결과 행을 참조하지 않는다.
+const mergeSchemaSQL = `
+CREATE TABLE IF NOT EXISTS pqcaton_merge_results (
+    org             TEXT NOT NULL,
+    hash_rule       TEXT NOT NULL,
+    result_hash     TEXT NOT NULL,
+    node_id         TEXT NOT NULL,
+    collector       TEXT NOT NULL,
+    unit_key        TEXT NOT NULL,
+    unit_weak       BOOLEAN NOT NULL,
+    is_gap          BOOLEAN NOT NULL,
+    collected_at_ns BIGINT,
+    covered_layers  TEXT[] NOT NULL,
+    missing_layers  TEXT[] NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, hash_rule, result_hash)
+);
+CREATE TABLE IF NOT EXISTS pqcaton_merge_processing (
+    org            TEXT NOT NULL,
+    hash_rule      TEXT NOT NULL,
+    result_hash    TEXT NOT NULL,
+    processing_key TEXT NOT NULL,
+    ruleset        TEXT NOT NULL,
+    detections     INTEGER NOT NULL CHECK (detections >= 0),
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, hash_rule, result_hash, processing_key),
+    FOREIGN KEY (org, hash_rule, result_hash) REFERENCES pqcaton_merge_results (org, hash_rule, result_hash)
+);
+CREATE TABLE IF NOT EXISTS pqcaton_merge_detections (
+    org            TEXT NOT NULL,
+    hash_rule      TEXT NOT NULL,
+    result_hash    TEXT NOT NULL,
+    processing_key TEXT NOT NULL,
+    item_kind      TEXT NOT NULL CHECK (item_kind IN ('asset', 'edge')),
+    item_key       TEXT NOT NULL,
+    evidence_id    TEXT NOT NULL,
+    node_id        TEXT NOT NULL,
+    managed        BOOLEAN NOT NULL,
+    summary        JSONB NOT NULL,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, hash_rule, result_hash, processing_key, item_kind, item_key, evidence_id),
+    FOREIGN KEY (org, hash_rule, result_hash, processing_key)
+        REFERENCES pqcaton_merge_processing (org, hash_rule, result_hash, processing_key)
+);
+CREATE TABLE IF NOT EXISTS pqcaton_merge_absorptions (
+    org             TEXT NOT NULL,
+    seq             BIGINT NOT NULL,
+    node_id         TEXT NOT NULL,
+    observation_key TEXT NOT NULL,
+    processing_key  TEXT NOT NULL,
+    ruleset         TEXT NOT NULL,
+    reproduced      BOOLEAN NOT NULL,
+    reason          TEXT NOT NULL,
+    policy_sha256   TEXT NOT NULL,
+    snapshot_digest TEXT NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, seq),
+    CHECK ((reproduced AND reason = '') OR (NOT reproduced AND reason <> ''))
+);
+CREATE TABLE IF NOT EXISTS pqcaton_merge_absorbed_sources (
+    org         TEXT NOT NULL,
+    seq         BIGINT NOT NULL,
+    hash_rule   TEXT NOT NULL,
+    result_hash TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, seq, hash_rule, result_hash),
+    FOREIGN KEY (org, seq) REFERENCES pqcaton_merge_absorptions (org, seq)
+);
+CREATE TABLE IF NOT EXISTS pqcaton_merge_run_sources (
+    org              TEXT NOT NULL,
+    run_id           TEXT NOT NULL,
+    hash_rule        TEXT NOT NULL,
+    result_hash      TEXT NOT NULL,
+    node_id          TEXT NOT NULL,
+    file_name        TEXT NOT NULL,
+    file_sha256      TEXT NOT NULL,
+    carried_from_run TEXT NOT NULL,
+    run_started_ns   BIGINT NOT NULL,
+    linked_by        TEXT NOT NULL,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, run_id, hash_rule, result_hash)
+);
+CREATE TABLE IF NOT EXISTS pqcaton_merge_removals (
+    seq        BIGSERIAL,
+    org        TEXT NOT NULL,
+    action     TEXT NOT NULL CHECK (action IN ('remove', 'cancel')),
+    item_kind  TEXT NOT NULL CHECK (item_kind IN ('asset', 'edge')),
+    item_key   TEXT NOT NULL,
+    node_id    TEXT NOT NULL,
+    scope      JSONB NOT NULL,
+    latest_ns  BIGINT NOT NULL,
+    cancel_of  BIGINT,
+    operator   TEXT NOT NULL,
+    reason     TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, seq),
+    FOREIGN KEY (org, cancel_of) REFERENCES pqcaton_merge_removals (org, seq),
+    CHECK ((action = 'remove' AND cancel_of IS NULL) OR (action = 'cancel' AND cancel_of IS NOT NULL))
+);
+-- A removal is cancelled at most once; of two cancellations at the same time the later one stops at this index.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pqcaton_merge_cancel_once ON pqcaton_merge_removals (org, cancel_of) WHERE action = 'cancel';
+`
+
+// mergeTables — 표마다 이 판이 읽고 쓰는 열. 스키마 확인은 이것으로 열이 다 있는지 센다.
+var mergeTables = map[string][]string{
+	"pqcaton_merge_results": {"org", "hash_rule", "result_hash", "node_id", "collector", "unit_key", "unit_weak",
+		"is_gap", "collected_at_ns", "covered_layers", "missing_layers", "created_at"},
+	"pqcaton_merge_processing": {"org", "hash_rule", "result_hash", "processing_key", "ruleset", "detections", "created_at"},
+	"pqcaton_merge_detections": {"org", "hash_rule", "result_hash", "processing_key", "item_kind", "item_key", "evidence_id",
+		"node_id", "managed", "summary", "created_at"},
+	"pqcaton_merge_absorptions": {"org", "seq", "node_id", "observation_key", "processing_key", "ruleset", "reproduced",
+		"reason", "policy_sha256", "snapshot_digest", "created_at"},
+	"pqcaton_merge_absorbed_sources": {"org", "seq", "hash_rule", "result_hash", "created_at"},
+	"pqcaton_merge_run_sources": {"org", "run_id", "hash_rule", "result_hash", "node_id", "file_name", "file_sha256",
+		"carried_from_run", "run_started_ns", "linked_by", "created_at"},
+	"pqcaton_merge_removals": {"seq", "org", "action", "item_kind", "item_key", "node_id", "scope", "latest_ns",
+		"cancel_of", "operator", "reason", "created_at"},
+}
+
+// TableNames — 일곱 표의 이름(정해진 순서). 권한 안내와 시험이 쓴다.
+func TableNames() []string {
+	out := make([]string, 0, len(mergeTables))
+	for t := range mergeTables {
+		out = append(out, t)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// rlsSQL — 판정 표와 같은 행 수준 보안을 일곱 표에 건다. FORCE가 없으면 표 소유자가 예외가 된다.
+func rlsSQL() string {
+	s := ""
+	for _, t := range TableNames() {
+		s += fmt.Sprintf(`
+ALTER TABLE %[1]s ENABLE ROW LEVEL SECURITY;
+ALTER TABLE %[1]s FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS pqcaton_org_isolation ON %[1]s;
+CREATE POLICY pqcaton_org_isolation ON %[1]s
+    USING       (org = current_setting('pqcaton.org', true))
+    WITH CHECK  (org = current_setting('pqcaton.org', true));
+`, t)
+	}
+	return s
+}
+
+// PgStore — Postgres 구현. 핸들이 조직에 묶이고, 아래 질의 전부가 org를 조건에 단다.
+type PgStore struct {
+	pool      *pgxpool.Pool
+	org       org.ID
+	rls       bool
+	failpoint func(step string) error
+}
+
+// NewPgStore — 조직을 지정해 연다. 표가 없으면 만들고(DDL 권한이 있을 때), 없는데 만들 수도 없으면 무엇을
+// 소유자로 돌려야 하는지 알리고 멈춘다. RLS가 물지 않는 롤이면 PQCATON_REQUIRE_RLS=1일 때 열지 않는다.
+func NewPgStore(ctx context.Context, dsn string, o org.ID) (*PgStore, error) {
+	if o == "" {
+		return nil, org.ErrEmpty
+	}
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
+		_, err := c.Exec(ctx, "SELECT set_config($1, $2, false)", decision.OrgSetting, string(o))
+		return err
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureSchema(ctx, pool); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	var bypass bool
+	if err := pool.QueryRow(ctx,
+		`SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&bypass); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("checking the role: %w", err)
+	}
+	if bypass && decision.RequireRLS() {
+		pool.Close()
+		return nil, fmt.Errorf("%w — refusing to open because %s=1", decision.ErrRLSInert, decision.RequireEnv)
+	}
+	return &PgStore{pool: pool, org: o, rls: !bypass}, nil
+}
+
+func (p *PgStore) Close()          { p.pool.Close() }
+func (p *PgStore) Org() org.ID     { return p.org }
+func (p *PgStore) RLSActive() bool { return p.rls }
+func (p *PgStore) fail(s string) error {
+	if p.failpoint == nil {
+		return nil
+	}
+	return p.failpoint(s)
+}
+
+// ensureSchema — 판정 저장소와 같다: DDL이 되면 만들고, 안 되면 갖춰져 있는지만 본다.
+func ensureSchema(ctx context.Context, pool *pgxpool.Pool) error {
+	_, ddlErr := pool.Exec(ctx, mergeSchemaSQL)
+	if ddlErr == nil {
+		// 표를 만들 수 있어도 정책은 소유자만 건다. 소유자가 아닌 롤이 이미 갖춰진 표에 붙으면 여기서 막히므로,
+		// 그때도 갖춰졌는지만 보고 넘어간다.
+		if _, ddlErr = pool.Exec(ctx, rlsSQL()); ddlErr == nil {
+			return nil
+		}
+	}
+	missing, err := schemaMissing(ctx, pool)
+	if err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("cannot create the merge tables and they are not in place either (%v): %w\n"+
+			"   run this first as the owner:\n%s%s", missing, ddlErr, mergeSchemaSQL, rlsSQL())
+	}
+	return nil
+}
+
+// schemaMissing — 갖춰지지 않은 표. 표가 없거나, 행 수준 보안이 켜져 있지 않거나(FORCE까지), 이 판이 읽는
+// 열이 다 있지 않으면 든다. 이 연결이 실제로 보는 관계(to_regclass)만 센다.
+func schemaMissing(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
+	var missing []string
+	for _, t := range TableNames() {
+		var enabled, forced bool
+		err := pool.QueryRow(ctx,
+			`SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = to_regclass($1)`, t).Scan(&enabled, &forced)
+		if errors.Is(err, pgx.ErrNoRows) {
+			missing = append(missing, t)
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("checking %s: %w", t, err)
+		}
+		var cols int
+		if err := pool.QueryRow(ctx,
+			`SELECT count(*) FROM pg_attribute WHERE attrelid = to_regclass($1) AND NOT attisdropped AND attname = ANY($2)`,
+			t, mergeTables[t]).Scan(&cols); err != nil {
+			return nil, fmt.Errorf("checking the columns of %s: %w", t, err)
+		}
+		if !enabled || !forced || cols != len(mergeTables[t]) {
+			missing = append(missing, t)
+		}
+	}
+	return missing, nil
+}
+
+func (p *PgStore) Absorb(ctx context.Context, in *AbsorbInput) (bool, error) {
+	if err := in.Validate(); err != nil {
+		return false, err
+	}
+	// **행을 정해진 순서로 쓴다.** 두 흡수가 같은 원천 결과 둘을 반대 순서로 쓰면 서로의 커밋을 기다리다
+	// 교착에 빠진다. 키 순서로 쓰면 뒤쪽은 한 줄로 기다린다.
+	srcs := slices.Clone(in.Sources)
+	slices.SortFunc(srcs, cmpSource)
+	srcs = slices.Compact(srcs)
+	rs := &Rows{Results: slices.Clone(in.Results), Processing: slices.Clone(in.Processing), Detections: slices.Clone(in.Detections)}
+	sortRows(rs)
+
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // 커밋한 뒤에는 아무 일도 하지 않는다
+
+	a := in.Absorption
+	// 흡수 기록을 먼저 넣는다. 행이 돌아오지 않으면 이미 흡수된 것이다. 같은 관측을 동시에 흡수하면 뒤쪽은
+	// 이 유일 키에서 앞쪽의 커밋을 기다렸다가 충돌로 끝난다. 앞쪽이 되돌려지면 뒤쪽이 이어서 쓴다.
+	var got int64
+	err = tx.QueryRow(ctx, `INSERT INTO pqcaton_merge_absorptions
+		(org, seq, node_id, observation_key, processing_key, ruleset, reproduced, reason, policy_sha256, snapshot_digest)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (org, seq) DO NOTHING RETURNING seq`,
+		p.org, a.Seq, a.NodeID, a.ObservationKey, a.ProcessingKey, a.Ruleset, a.Reproduced, a.Reason, a.PolicySHA256,
+		a.SnapshotDigest).Scan(&got)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("absorbing observation %d: %w", a.Seq, err)
+	}
+	for _, r := range rs.Results {
+		var at any
+		if r.CollectedAtNs != 0 {
+			at = r.CollectedAtNs
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO pqcaton_merge_results
+			(org, hash_rule, result_hash, node_id, collector, unit_key, unit_weak, is_gap, collected_at_ns, covered_layers, missing_layers)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING`,
+			p.org, r.Source.HashRule, r.Source.Hash, r.NodeID, r.Collector, r.UnitKey, r.UnitWeak, r.IsGap, at,
+			nonNil(r.CoveredLayers), nonNil(r.MissingLayers)); err != nil {
+			return false, fmt.Errorf("absorbing result %s: %w", r.Source, err)
+		}
+	}
+	if err := p.fail("results"); err != nil {
+		return false, err
+	}
+	for _, s := range srcs {
+		if _, err := tx.Exec(ctx, `INSERT INTO pqcaton_merge_absorbed_sources (org, seq, hash_rule, result_hash)
+			VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, p.org, a.Seq, s.HashRule, s.Hash); err != nil {
+			return false, fmt.Errorf("absorbing the sources of observation %d: %w", a.Seq, err)
+		}
+	}
+	if err := p.fail("sources"); err != nil {
+		return false, err
+	}
+	for _, pr := range rs.Processing {
+		if _, err := tx.Exec(ctx, `INSERT INTO pqcaton_merge_processing (org, hash_rule, result_hash, processing_key, ruleset, detections)
+			VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
+			p.org, pr.Source.HashRule, pr.Source.Hash, pr.ProcessingKey, pr.Ruleset, pr.Detections); err != nil {
+			return false, fmt.Errorf("absorbing the processing of %s: %w", pr.Source, err)
+		}
+	}
+	if err := p.fail("processing"); err != nil {
+		return false, err
+	}
+	for _, d := range rs.Detections {
+		sum, err := json.Marshal(d.Summary)
+		if err != nil {
+			return false, err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO pqcaton_merge_detections
+			(org, hash_rule, result_hash, processing_key, item_kind, item_key, evidence_id, node_id, managed, summary)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`,
+			p.org, d.Source.HashRule, d.Source.Hash, d.ProcessingKey, string(d.Kind), d.ItemKey, d.EvidenceID, d.NodeID, d.Managed,
+			sum); err != nil {
+			return false, fmt.Errorf("absorbing detection %s of %s: %w", d.ItemKey, d.Source, err)
+		}
+	}
+	if err := p.fail("detections"); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("absorbing observation %d: %w", a.Seq, err)
+	}
+	return true, nil
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+func (p *PgStore) LinkRunSources(ctx context.Context, rs []RunSource) (int, error) {
+	for i := range rs {
+		if err := validateRunSource(&rs[i]); err != nil {
+			return 0, err
+		}
+	}
+	rs = slices.Clone(rs)
+	slices.SortFunc(rs, func(a, b RunSource) int { return cmp.Or(cmp.Compare(a.RunID, b.RunID), cmpSource(a.Source, b.Source)) })
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	n := 0
+	for _, r := range rs {
+		tag, err := tx.Exec(ctx, `INSERT INTO pqcaton_merge_run_sources
+			(org, run_id, hash_rule, result_hash, node_id, file_name, file_sha256, carried_from_run, run_started_ns, linked_by)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`,
+			p.org, r.RunID, r.Source.HashRule, r.Source.Hash, r.NodeID, r.FileName, r.FileSHA256, r.CarriedFromRun,
+			r.RunStartedNs, r.LinkedBy)
+		if err != nil {
+			return 0, fmt.Errorf("linking %s to run %s: %w", r.Source, r.RunID, err)
+		}
+		n += int(tag.RowsAffected())
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+func (p *PgStore) AppendRemoval(ctx context.Context, r Removal) (Removal, error) {
+	if err := validateRemoval(&r); err != nil {
+		return Removal{}, err
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return Removal{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var cancelOf any
+	if r.Action == ActionCancel {
+		var action, kind string
+		err := tx.QueryRow(ctx, `SELECT action, item_kind, item_key, node_id FROM pqcaton_merge_removals WHERE org=$1 AND seq=$2`,
+			p.org, r.CancelOf).Scan(&action, &kind, &r.ItemKey, &r.NodeID)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && action != string(ActionRemove) {
+			return Removal{}, ErrCancelTarget
+		}
+		if err != nil {
+			return Removal{}, err
+		}
+		r.Kind, r.Scope, r.LatestNs, cancelOf = ItemKind(kind), nil, 0, r.CancelOf
+	}
+	scope, err := json.Marshal(nonNilRefs(r.Scope))
+	if err != nil {
+		return Removal{}, err
+	}
+	err = tx.QueryRow(ctx, `INSERT INTO pqcaton_merge_removals
+		(org, action, item_kind, item_key, node_id, scope, latest_ns, cancel_of, operator, reason)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING seq, created_at`,
+		p.org, string(r.Action), string(r.Kind), r.ItemKey, r.NodeID, scope, r.LatestNs, cancelOf, r.Operator, r.Reason).
+		Scan(&r.Seq, &r.At)
+	if pe := (*pgconn.PgError)(nil); errors.As(err, &pe) && pe.Code == "23505" {
+		return Removal{}, ErrAlreadyCancelled
+	}
+	if err != nil {
+		return Removal{}, fmt.Errorf("recording the removal: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		if pe := (*pgconn.PgError)(nil); errors.As(err, &pe) && pe.Code == "23505" {
+			return Removal{}, ErrAlreadyCancelled
+		}
+		return Removal{}, err
+	}
+	r.At = r.At.UTC()
+	return r, nil
+}
+
+func nonNilRefs(s []DetectionRef) []DetectionRef {
+	if s == nil {
+		return []DetectionRef{}
+	}
+	return s
+}
+
+// Rows — 반복 읽기 트랜잭션 하나에서 일곱 표를 읽는다. 사이에 다른 흡수가 커밋돼도 한 시점의 묶음이다.
+func (p *PgStore) Rows(ctx context.Context) (*Rows, error) {
+	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	out := &Rows{}
+	if err := scanAll(ctx, tx, `SELECT hash_rule, result_hash, node_id, collector, unit_key, unit_weak, is_gap,
+		coalesce(collected_at_ns, 0), covered_layers, missing_layers FROM pqcaton_merge_results WHERE org=$1`, p.org,
+		func(row pgx.Rows) error {
+			var r ResultRecord
+			if err := row.Scan(&r.Source.HashRule, &r.Source.Hash, &r.NodeID, &r.Collector, &r.UnitKey, &r.UnitWeak, &r.IsGap,
+				&r.CollectedAtNs, &r.CoveredLayers, &r.MissingLayers); err != nil {
+				return err
+			}
+			out.Results = append(out.Results, cloneResult(r))
+			return nil
+		}); err != nil {
+		return nil, err
+	}
+	if err := scanAll(ctx, tx, `SELECT hash_rule, result_hash, processing_key, ruleset, detections
+		FROM pqcaton_merge_processing WHERE org=$1`, p.org, func(row pgx.Rows) error {
+		var r ProcessingRecord
+		if err := row.Scan(&r.Source.HashRule, &r.Source.Hash, &r.ProcessingKey, &r.Ruleset, &r.Detections); err != nil {
+			return err
+		}
+		out.Processing = append(out.Processing, r)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := scanAll(ctx, tx, `SELECT hash_rule, result_hash, processing_key, item_kind, item_key, evidence_id, node_id, managed,
+		summary FROM pqcaton_merge_detections WHERE org=$1`, p.org, func(row pgx.Rows) error {
+		var r DetectionRecord
+		var kind string
+		var sum []byte
+		if err := row.Scan(&r.Source.HashRule, &r.Source.Hash, &r.ProcessingKey, &kind, &r.ItemKey, &r.EvidenceID, &r.NodeID,
+			&r.Managed, &sum); err != nil {
+			return err
+		}
+		r.Kind = ItemKind(kind)
+		if err := json.Unmarshal(sum, &r.Summary); err != nil {
+			return err
+		}
+		out.Detections = append(out.Detections, r)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := scanAll(ctx, tx, `SELECT seq, node_id, observation_key, processing_key, ruleset, reproduced, reason, policy_sha256,
+		snapshot_digest FROM pqcaton_merge_absorptions WHERE org=$1`, p.org, func(row pgx.Rows) error {
+		var a Absorption
+		if err := row.Scan(&a.Seq, &a.NodeID, &a.ObservationKey, &a.ProcessingKey, &a.Ruleset, &a.Reproduced, &a.Reason,
+			&a.PolicySHA256, &a.SnapshotDigest); err != nil {
+			return err
+		}
+		out.Absorptions = append(out.Absorptions, a)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := scanAll(ctx, tx, `SELECT seq, hash_rule, result_hash FROM pqcaton_merge_absorbed_sources WHERE org=$1`, p.org,
+		func(row pgx.Rows) error {
+			var a AbsorbedSource
+			if err := row.Scan(&a.Seq, &a.Source.HashRule, &a.Source.Hash); err != nil {
+				return err
+			}
+			out.AbsorbedSources = append(out.AbsorbedSources, a)
+			return nil
+		}); err != nil {
+		return nil, err
+	}
+	if err := scanAll(ctx, tx, `SELECT run_id, hash_rule, result_hash, node_id, file_name, file_sha256, carried_from_run,
+		run_started_ns, linked_by FROM pqcaton_merge_run_sources WHERE org=$1`, p.org, func(row pgx.Rows) error {
+		var r RunSource
+		if err := row.Scan(&r.RunID, &r.Source.HashRule, &r.Source.Hash, &r.NodeID, &r.FileName, &r.FileSHA256,
+			&r.CarriedFromRun, &r.RunStartedNs, &r.LinkedBy); err != nil {
+			return err
+		}
+		out.RunSources = append(out.RunSources, r)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := scanAll(ctx, tx, `SELECT seq, action, item_kind, item_key, node_id, scope, latest_ns, coalesce(cancel_of, 0),
+		operator, reason, created_at FROM pqcaton_merge_removals WHERE org=$1`, p.org, func(row pgx.Rows) error {
+		var r Removal
+		var action, kind string
+		var scope []byte
+		if err := row.Scan(&r.Seq, &action, &kind, &r.ItemKey, &r.NodeID, &scope, &r.LatestNs, &r.CancelOf, &r.Operator,
+			&r.Reason, &r.At); err != nil {
+			return err
+		}
+		r.Action, r.Kind, r.At = RemovalAction(action), ItemKind(kind), r.At.UTC()
+		if err := json.Unmarshal(scope, &r.Scope); err != nil {
+			return err
+		}
+		if len(r.Scope) == 0 {
+			r.Scope = nil
+		}
+		out.Removals = append(out.Removals, r)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	sortRows(out)
+	return out, nil
+}
+
+func scanAll(ctx context.Context, tx pgx.Tx, sql string, o org.ID, each func(pgx.Rows) error) error {
+	rows, err := tx.Query(ctx, sql, o)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := each(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
