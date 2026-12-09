@@ -74,6 +74,104 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
+## v0.35.0: Judging on the merge of the latest results per node and collector from observations taken apart, with upstream pqcota v0.21.0 (2026-12-09)
+
+**Apache-2.0 conversion: 2030-12-09** (four years from the release date)
+
+**Goal**: nodes observed at different times can be judged in one session. The observations in the pqcota history are absorbed into the
+pqcaton record store into a merge of the latest results per node and collector (for JVM, per deployment key), and reports and review sessions open from that merge. Finalizing and
+showing changes compare the merge the session was opened from and the rule of the judgment ledger. Upstream is v0.21.0, which carries
+pqcota#9 (linking source results).
+
+### What changes for the receiving side
+
+- **pqcota: v0.21.0** ([version table](docs/compatibility.md)). The ruleset (`pqcota-enrich/v4`), contract and fingerprint rules are
+  the same as v0.20.0, so the workspace, sessions and plans are used as they are. Upstream v0.21.0 adds four tables and four columns of
+  the observation table to the database, so run upstream `-init-schema` with the role that owns the tables first, then upgrade pqcaton and the
+  upstream tools. The demo takes the five upstream repositories at v0.21.0.
+
+  On an installation that gave no default privileges (`ALTER DEFAULT PRIVILEGES`), `-init-schema` alone does not give the existing
+  reading and ingesting accounts rights on the new tables. Upgraded like that, pqcaton names the missing privilege and does not start,
+  and an upstream ingest is refused without writing anything. After updating the schema, the upstream table owner grants rights **only on
+  the four tables and the one sequence upstream created** (the account names are upstream's; use your installation's). Do not grant
+  `ON ALL TABLES IN SCHEMA`: if pqcaton's merge tables and judgment ledger are in the same schema, the ingesting account could then
+  change or delete those records, and row-level security does not stop that within the same organization. The judgment ledger
+  `pqcota_judgments` starts with `pqcota_` but is pqcaton's table, so do not pick by prefix.
+
+  ```sql
+  GRANT SELECT ON pqcota_source_results, pqcota_observation_sources, pqcota_load_attempts, pqcota_load_attempt_sources TO pqcota_read;
+  GRANT SELECT, INSERT, UPDATE, DELETE ON pqcota_source_results, pqcota_observation_sources, pqcota_load_attempts, pqcota_load_attempt_sources TO pqcota_write;
+  GRANT USAGE ON SEQUENCE pqcota_load_attempts_id_seq TO pqcota_write;
+  ```
+- **The judgment ledger table has a new column `basis_rule`.** It records the rule each judgment's basis was counted with. Opened with
+  the rights that created the table (DDL rights), the column is added by itself. If you use a connection without DDL rights so that
+  row-level security applies, the table owner runs this statement before upgrading; otherwise the ledger does not open and names the
+  statement for the owner. The review screen on the same ledger needs the same column.
+
+  ```sql
+  ALTER TABLE pqcota_judgments ADD COLUMN IF NOT EXISTS basis_rule TEXT NOT NULL DEFAULT '';
+  ```
+
+  Rows from before the column keep an empty value and are read under the old rule. An unknown rule is neither written nor read.
+- **Judging on the merge.** There are new commands ([running it on the merge](docs/journey.md#running-it-on-the-merge-from-v0350)),
+  and a new connection `PQCATON_DSN` (the pqcaton record store) is needed ([environment variables](docs/environment-variables.md)).
+  - The merge picks the latest result per node and collector. JVM has a result per deployment, so it picks per deployment key. A new
+    OpenSSL observation therefore does not replace an earlier JVM observation.
+  - `pqcaton-decide absorb`: absorbs the observations of the nodes that link to the declaration. Processing conditions are reproduced
+    only with the policy files given. An observation with source results that is not reproduced is kept as a record only and makes no
+    detections. An old observation ingested without a source before upstream v0.21.0 has no source result to reproduce, so the managed
+    assets and communications left in its snapshot are kept as "unverifiable" evidence. The seven tables of the record
+    store (`pqcaton_merge_*`) are created with DDL rights; without them the statements for the owner are named.
+  - `pqcaton-report -merged`: the report built from the merge. It only reads; it does not absorb.
+  - `pqcaton-decide open -merged`, `rereview`, `close -decl` of a merged session, `delta -merged`.
+  - A merged session's plan points each piece of evidence to a pqcota snapshot that holds it with the same content. An item with no
+    evidence, or with no such snapshot, is refused with the new reason `no-snapshot`.
+  - The paths that open from a results folder or a scan of this machine stay as they are. Judgments finalized on those paths go to
+    `delta` without `-merged`, and judgments finalized from a merged session go with `-merged`. On a mismatched input `delta` stops
+    and names the right one.
+- **After a policy is rolled back, the remedy is "observe again".** From upstream v0.21.0, ingesting the same result under the same
+  processing conditions again returns the first observation and does not move the node's latest. So the missing-reconciliation message
+  names every rolled-back node and says to observe them anew and ingest that. When nodes never ingested are mixed in, both remedies are
+  given.
+- **Peers outside the scope are written "off-scope peer"** (issue #3). The topology picture's label and the text report no longer ask
+  for a decision, since communication edges do not go into the review queue.
+- **An UNOBSERVED asset is a recollection candidate only when an observation layer is missing on the same node** (issue #4). Library
+  users have one change to make: the last argument of `reconcile.Engine.Reconcile` went from `[]string` to `reconcile.NodeGaps` (the
+  missing layers per declared node ID), so callers that passed the combined list show up at compile time. `report.Result` gains
+  `AssetGapsByNode`.
+
+### What was built
+
+- `pkg/inventory/merge`: absorbing, computing the merge, the effect of removals and their cancellation, a consistent upstream read and
+  the merge version, with memory and Postgres stores.
+- `pkg/inventory/review`: opening, rereviewing and checking the finalization of a merged session, and checking the evidence snapshots.
+  The basis is computed in one place (`Session.Basis`), and old sessions keep the same basis hash.
+- `pkg/inventory/decision`: the rule of the judgment ledger (`BasisRuleMergeV1`) and the rule check of `delta`.
+- `pkg/inventory/upstream`: `MissingError`, which splits missing nodes into rolled back and not ingested, and the source result
+  identifier `SourceOf`.
+- The release gate: the version table writes the development tree's combination (the `main (unreleased)` row) apart from the latest
+  release. A release with the unreleased row left is refused by `rc compat`.
+- New cases IC-MG1 ~ IC-MG58 · IC-S31 · IC-R30 ~ IC-R33 · IC-RC4. IC-S26 · IC-S30 · IC-R4 · IC-E3 · IC-RC2 were revised.
+
+### What was checked
+
+- All tests and the Postgres tests (`make test-pg`, nothing skipped) passed. The merge and upstream lookup tests ran the upstream
+  ledger on a real Postgres too, ten times over under the race detector.
+- **The upgrade privilege steps were run for real.** With the three upstream accounts (schema, ingest, read) without default
+  privileges and pqcaton's tables (the judgment ledger and the seven merge tables) in one database and schema, the order was v0.20.0
+  ingest → v0.21.0 `-init-schema` → the SQL above → v0.21.0 ingest. The ingest made an observation with sources, and the reading
+  account read the four new tables. The upstream accounts had no rights at all on the eight pqcaton tables. Granting
+  `ON ALL TABLES IN SCHEMA` instead was confirmed to give the ingesting account UPDATE and DELETE on all eight.
+- **The command demo ran to the end as the README says.** With the release candidate tree and the five upstream repositories
+  (v0.21.0) side by side, the four commands of the demo guide's "Running it" section (`up.sh`, `demo.sh`, `extend.sh`, `down.sh`) ran in
+  a dedicated Docker daemon (dind) apart from the shared demo. All four exited with 0 (about five minutes), and `extend.sh` went once
+  through observe → reconcile → judge → approve → generate → apply → roll back. Before the tag, the README's
+  `git clone --branch v0.35.0` was replaced by a checkout of the candidate tree. This demo is the evidence for the existing command
+  path; the evidence for the new merge commands is the tests above (IC-MG1 ~ IC-MG58).
+- The results are reported with the release gate (`make release-check`) summary when the release is approved.
+
+---
+
 ## v0.34.0: The first version of the public core without the screen, with free production use on up to 3 managed nodes (2026-12-03)
 
 **Apache-2.0 conversion: 2030-12-03** (four years from the release date)

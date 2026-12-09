@@ -62,6 +62,38 @@ PY
 `close` appends the judgments to `judgments.jsonl` and writes `plan.json` (`IN_REVIEW`). `delta` shows only what changed since then.
 Approving and generating a plan need pqcota (`pqcota-approve`, `pqcota-provision`), which the demo goes through.
 
+### Running it on the merge (from v0.35.0)
+
+To judge nodes observed at different times in one session, absorb the observations in the pqcota history into the pqcaton record store
+and use the **merge** of the latest results per node and collector (for JVM, per deployment key). A new OpenSSL observation does
+not replace an earlier JVM observation. Put the two connections in `PQCOTA_DSN` (pqcota history) and `PQCATON_DSN`
+(pqcaton record store) ([environment variables](environment-variables.md)). Filling in the judgments between `open` and `close` is the same as above.
+
+```bash
+./bin/pqcaton-decide absorb declaration.json scope-assets.csv -org acme
+PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme declaration.json
+./bin/pqcaton-decide open declaration.json -merged -scope-assets scope-assets.csv -org acme > session.json
+./bin/pqcaton-decide rereview session.json -decl declaration.json -scope-assets scope-assets.csv -org acme
+./bin/pqcaton-decide close session.json -decl declaration.json -scope-assets scope-assets.csv -o plan.json -judgments judgments.jsonl -org acme
+./bin/pqcaton-decide delta judgments.jsonl declaration.json -merged -scope-assets scope-assets.csv -org acme
+```
+
+- **`absorb`:** absorbs the observations of the nodes that link to the declaration. Processing conditions are reproduced only with the
+  policy files given here. An observation with source results that is not reproduced is kept as a record only and makes no
+  detections. An old observation ingested without a source (before upstream v0.21.0) keeps the managed assets and communications left
+  in its snapshot as "unverifiable" evidence. Each node's line counts newly absorbed,
+  already absorbed and not reproduced observations, with the reasons.
+- **`pqcaton-report -merged`:** only reads the merge; it does not absorb.
+- **`open -merged`:** the session records the merge version, the declaration digest, the processing conditions and the nodes. It is
+  refused together with `-results` or a label for this machine.
+- **`rereview`:** reconciles the same session again after the merge changed. Only items whose basis is the same keep their
+  conclusion, and any change removes the signature.
+- **`close`:** a merged session needs `-decl`, and is finalized only when the merge, rebuilt, matches the session. Otherwise it says
+  whether to `rereview` or `absorb` first. A plan item with no evidence, or whose evidence no pqcota snapshot holds with the same
+  content, is refused as `no-snapshot`.
+- **`delta -merged`:** judgments finalized from a merged session are compared with `-merged`. The judgment ledger records the rule each
+  judgment's basis was counted with, so a mismatched input stops with the right one named.
+
 ## Where it stands
 
 The engine and the screen both work: reconciliation, the review–finalize state machine and persisted judgments, asset-scope governance,

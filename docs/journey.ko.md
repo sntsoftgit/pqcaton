@@ -399,6 +399,34 @@ PY
 `close`는 판정을 `judgments.jsonl`에 덧붙이고 `plan.json`(`IN_REVIEW`)을 씁니다. `delta`는 그 뒤로 바뀐 것만 보입니다. 계획의
 승인과 생성에는 pqcota(`pqcota-approve` · `pqcota-provision`)가 필요하고, 데모가 그것까지 돕니다.
 
+### 머지로 한 바퀴(v0.35.0부터)
+
+여러 번 나눠 관측한 노드를 한 번에 판정하려면, pqcota 이력에 쌓인 관측을 pqcaton 기록 저장소로 흡수해 노드 · 수집기별 최신 결과
+(JVM은 배포본 키별 최신 결과)를 합친 **머지**를 씁니다. 새 OpenSSL 관측이 이전 JVM 관측을 대신하지 않습니다. 두 저장소의 연결 정보를 `PQCOTA_DSN`(pqcota 이력)과 `PQCATON_DSN`(pqcaton 기록 저장소)에 둡니다
+([환경 변수](environment-variables.ko.md)). `open`과 `close` 사이에 판정을 채우는 일은 위와 같습니다.
+
+```bash
+./bin/pqcaton-decide absorb declaration.json scope-assets.csv -org acme
+PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme declaration.json
+./bin/pqcaton-decide open declaration.json -merged -scope-assets scope-assets.csv -org acme > session.json
+./bin/pqcaton-decide rereview session.json -decl declaration.json -scope-assets scope-assets.csv -org acme
+./bin/pqcaton-decide close session.json -decl declaration.json -scope-assets scope-assets.csv -o plan.json -judgments judgments.jsonl -org acme
+./bin/pqcaton-decide delta judgments.jsonl declaration.json -merged -scope-assets scope-assets.csv -org acme
+```
+
+- **`absorb`:** 선언에 이어지는 노드의 관측을 흡수합니다. 처리 조건은 여기 준 정책 파일로만 재현합니다. 원천 결과가 있는 관측은
+  재현하지 못하면 기록으로만 남고 검출을 만들지 않습니다. 출처 없이 적재된 옛 관측(상류 v0.21.0 전)은 스냅샷에 남은 관리 자산과
+  통신을 「확인 불가」 근거로 보존합니다. 노드마다 새로 흡수한 수 · 이미 흡수된 수 · 재현하지 못한 수와 그 이유를 적습니다.
+- **`pqcaton-report -merged`:** 머지를 읽기만 하고 흡수하지 않습니다.
+- **`open -merged`:** 세션에 머지 버전 · 선언 지문 · 처리 조건 · 대상 노드를 남깁니다. `-results`나 이 기계의 이름표와 함께 주면
+  거절합니다.
+- **`rereview`:** 머지가 바뀐 뒤 같은 세션을 다시 대조합니다. 근거가 같은 항목만 결론을 남기고, 무엇이든 바뀌면 서명을 지웁니다.
+- **`close`:** 머지 세션은 `-decl`이 있어야 하고, 머지를 다시 만들어 세션과 같을 때만 확정합니다. 다르면 `rereview`와 `absorb`
+  가운데 무엇을 먼저 할지 알려 줍니다. 근거가 하나도 없거나, 근거를 같은 내용으로 담은 pqcota 스냅샷이 없는 계획 항목은
+  `no-snapshot`으로 거절합니다.
+- **`delta -merged`:** 머지 세션에서 확정한 판정은 `-merged`로 견줍니다. 판정 원장은 판정마다 근거를 센 계산식을 남기므로, 입력이
+  다르면 올바른 입력을 알리며 멈춥니다.
+
 ## 지금 어디까지 됐나
 
 | 무엇 | 어디에 | 상태 |

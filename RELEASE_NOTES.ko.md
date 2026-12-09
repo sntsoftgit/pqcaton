@@ -81,6 +81,91 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
 
 ---
 
+## v0.35.0: 나눠 한 관측을 노드 · 수집기별 최신 결과로 합친 머지로 판정하고, 상류 pqcota v0.21.0을 함께 씁니다 (2026-12-09)
+
+**Apache-2.0 전환: 2030-12-09** (릴리스일로부터 4년)
+
+**목표**: 노드를 여러 번 나눠 관측해도 한 세션에서 판정할 수 있게 합니다. pqcota 이력에 쌓인 관측을 pqcaton 기록 저장소로 흡수해
+노드 · 수집기별 최신 결과(JVM은 배포본 키별 최신 결과)를 합친 머지를 만들고, 그 머지로 보고서와 판정 세션을 엽니다. 확정과 변화 보기는 세션을 연 머지와 판정 원장의
+계산식을 견줍니다. 상류는 pqcota#9(원천 결과 연결)가 들어간 v0.21.0을 함께 씁니다.
+
+### 받는 쪽이 달라지는 것
+
+- **함께 쓰는 pqcota: v0.21.0**([판별 표](docs/compatibility.ko.md)). 규칙 묶음(`pqcota-enrich/v4`) · 계약 · 지문 규칙이 v0.20.0과
+  같아 작업 폴더와 세션 · 계획을 그대로 씁니다. 상류 v0.21.0은 데이터베이스에 표 넷과 관측 표의 열 넷을 더하므로, 올리기 전에
+  상류의 `-init-schema`를 먼저 표 소유 역할로 돌린 뒤 pqcaton과 상류 도구를 올립니다. 데모는 상류 다섯 리포를 v0.21.0으로 함께 둡니다.
+
+  기본 권한(`ALTER DEFAULT PRIVILEGES`)을 주지 않은 설치는 `-init-schema`만으로 기존 조회 · 적재 계정에 새 표의 권한이 생기지
+  않습니다. 그 상태로 올리면 pqcaton은 권한이 없다고 알리며 시작하지 않고, 상류 적재는 아무것도 쓰지 않고 거절합니다. 스키마를
+  갱신한 뒤 상류 표 소유자가 **상류가 새로 만든 표 넷과 시퀀스 하나에만** 권한을 줍니다(계정 이름은 상류 안내의 이름이니 설치에
+  맞춥니다). `ON ALL TABLES IN SCHEMA`로 주지 마십시오. 같은 스키마에 pqcaton의 머지 표와 판정 원장이 있으면 적재 계정이 그 기록을
+  고치거나 지울 수 있게 되고, 행 수준 보안은 같은 조직 안의 그 동작을 막지 않습니다. 판정 원장 `pqcota_judgments`는 이름이
+  `pqcota_`로 시작하지만 pqcaton의 표이므로 접두어로 고르지 않습니다.
+
+  ```sql
+  GRANT SELECT ON pqcota_source_results, pqcota_observation_sources, pqcota_load_attempts, pqcota_load_attempt_sources TO pqcota_read;
+  GRANT SELECT, INSERT, UPDATE, DELETE ON pqcota_source_results, pqcota_observation_sources, pqcota_load_attempts, pqcota_load_attempt_sources TO pqcota_write;
+  GRANT USAGE ON SEQUENCE pqcota_load_attempts_id_seq TO pqcota_write;
+  ```
+- **판정 원장 표에 열 `basis_rule`이 생겼습니다.** 판정마다 근거를 센 계산식을 남깁니다. 표를 만든 권한(DDL 권한)으로 열면 열을
+  저절로 더합니다. 행 수준 보안을 물리려고 DDL 권한이 없는 연결로 쓰고 있다면, 올리기 전에 표 소유자가 다음 문장을 먼저 돌립니다.
+  그러지 않으면 원장이 소유자가 돌릴 문장을 알리며 열리지 않습니다. 같은 원장을 쓰는 검토 화면도 같은 열이 필요합니다.
+
+  ```sql
+  ALTER TABLE pqcota_judgments ADD COLUMN IF NOT EXISTS basis_rule TEXT NOT NULL DEFAULT '';
+  ```
+
+  열이 생기기 전의 행은 빈 값으로 남고, 옛 계산식으로 읽습니다. 모르는 계산식 판은 쓰지도 읽지도 않습니다.
+- **머지로 판정합니다.** 명령이 늘었습니다([명령으로 한 바퀴](docs/journey.ko.md#머지로-한-바퀴v0350부터)). 새 연결 정보
+  `PQCATON_DSN`(pqcaton 기록 저장소)이 필요합니다([환경 변수](docs/environment-variables.ko.md)).
+  - 머지는 노드 · 수집기별로 최신 결과를 고릅니다. JVM은 배포본마다 결과가 있으므로 배포본 키별로 고릅니다. 그래서 새 OpenSSL
+    관측이 이전 JVM 관측을 대신하지 않습니다.
+  - `pqcaton-decide absorb`: 선언에 이어지는 노드의 관측을 흡수합니다. 처리 조건은 준 정책 파일로만 재현합니다. 원천 결과가 있는
+    관측은 재현하지 못하면 기록으로만 남고 검출을 만들지 않습니다. 상류 v0.21.0 전에 출처 없이 적재된 옛 관측은 재현할 원천 결과가
+    없으므로, 스냅샷에 남은 관리 자산과 통신을 「확인 불가」 근거로 보존합니다. 기록 저장소의 표 일곱(`pqcaton_merge_*`)은 DDL 권한이 있으면 만들고, 없으면 소유자가 돌릴 문장을 알립니다.
+  - `pqcaton-report -merged`: 머지로 만든 보고서입니다. 흡수하지 않고 읽기만 합니다.
+  - `pqcaton-decide open -merged`, `rereview`, 머지 세션의 `close -decl`, `delta -merged`.
+  - 머지 세션의 계획은 근거마다 그 근거를 같은 내용으로 담은 pqcota 스냅샷을 가리킵니다. 근거가 하나도 없거나 그런 스냅샷이 없는
+    항목은 새 거절 사유 `no-snapshot`으로 막습니다.
+  - 결과 폴더와 이 기계 스캔으로 여는 경로는 그대로입니다. 그 경로로 확정한 판정은 `delta`에 `-merged` 없이 주고, 머지 세션에서
+    확정한 판정은 `-merged`로 줍니다. 입력이 다르면 `delta`가 올바른 입력을 알리며 멈춥니다.
+- **정책을 되돌린 뒤의 복구 안내가 「다시 관측」입니다.** 상류 v0.21.0부터 같은 결과를 같은 처리 조건으로 다시 적재하면 처음 관측을
+  돌려주고 노드의 최신을 옮기지 않습니다. 그래서 대조 누락 안내는 되돌린 노드를 모두 적고, 그 노드를 새로 관측해 적재하라고
+  합니다. 처음부터 적재하지 않은 노드가 섞이면 두 안내를 함께 냅니다.
+- **스코프 밖 상대를 「off-scope peer」로 적습니다**(이슈 #3). 토폴로지 그림의 라벨과 글 보고서가 판정을 요구하는 문구를 쓰지
+  않습니다. 통신 엣지는 판정 큐에 들지 않기 때문입니다.
+- **UNOBSERVED 자산의 재수집 후보는 같은 노드에서 관측 계층이 빠졌을 때만 정합니다**(이슈 #4). 이 판을 라이브러리로 쓰면 바꿀 곳이
+  있습니다: `reconcile.Engine.Reconcile`의 마지막 인자가 `[]string`에서 `reconcile.NodeGaps`(선언 노드 ID별 빠진 계층)로 바뀌어,
+  합친 목록을 넘기던 호출처는 컴파일에서 드러납니다. `report.Result`에 `AssetGapsByNode`가 생겼습니다.
+
+### 만든 것
+
+- `pkg/inventory/merge`: 흡수 · 머지 계산 · 제거와 취소의 효력 · 상류 조회 일관성과 머지 버전. 메모리와 Postgres 저장소가 있습니다.
+- `pkg/inventory/review`: 머지 세션 열기 · 재검토 · 확정 검사와 근거 스냅샷 검증. 근거 계산은 `Session.Basis` 하나로 모았고 옛 세션의
+  근거 해시는 같습니다.
+- `pkg/inventory/decision`: 판정 원장의 계산식 판(`BasisRuleMergeV1`)과 `delta`의 계산식 검사.
+- `pkg/inventory/upstream`: 빠진 노드를 되돌림과 미적재로 나눈 `MissingError`, 원천 결과 식별 `SourceOf`.
+- 발행 관문: 판별 표가 개발 트리의 조합(`main(미발행)` 줄)과 마지막 발행판을 따로 적게 했습니다. 미발행 줄이 남은 발행은 `rc compat`이
+  막습니다.
+- 새 케이스 IC-MG1 ~ IC-MG58 · IC-S31 · IC-R30 ~ IC-R33 · IC-RC4. IC-S26 · IC-S30 · IC-R4 · IC-E3 · IC-RC2를 고쳤습니다.
+
+### 확인한 것
+
+- 전체 시험과 Postgres 시험(`make test-pg`, 건너뜀 없음)을 통과했습니다. 머지와 상류 조회 시험은 상류 원장도 실제 Postgres로 돌았고,
+  경쟁 검사로 10회 반복했습니다.
+- **업그레이드 권한 안내를 실제로 돌렸습니다.** 기본 권한이 없는 상류 계정 셋(스키마 · 적재 · 조회)과 pqcaton 표(판정 원장과 머지 표
+  일곱)를 한 DB · 스키마에 두고, v0.20.0 적재 → v0.21.0 `-init-schema` → 위의 SQL → v0.21.0 적재 순서로 돌렸습니다. 적재는
+  출처가 있는 관측을 만들었고 조회 계정은 새 표 넷을 읽었습니다. 상류 계정이 pqcaton 표 여덟에 가진 권한은 하나도 없었습니다.
+  `ON ALL TABLES IN SCHEMA`로 주면 적재 계정이 여덟 표 모두에 UPDATE · DELETE를 얻는 것도 함께 확인했습니다.
+- **명령 데모를 README대로 끝까지 돌렸습니다.** 발행 후보 트리와 상류 다섯 리포(v0.21.0)를 나란히 두고, 데모 안내 「실행」 절의
+  명령 넷(`up.sh` · `demo.sh` · `extend.sh` · `down.sh`)을 공용 데모와 분리한 전용 Docker 데몬(dind) 안에서 돌렸습니다. 넷 모두
+  종료 코드 0이었고(약 5분), `extend.sh`가 관측 → 대조 → 판정 → 승인 → 생성 → 적용 → 되돌림을 한 바퀴 마쳤습니다. 태그 전이라
+  README의 `git clone --branch v0.35.0`은 후보 트리 체크아웃으로 대신했습니다. 이 데모는 기존 명령 경로의 근거이고, 새 머지 명령의
+  근거는 위의 시험(IC-MG1 ~ IC-MG58)입니다.
+- 검증 결과는 발행 관문(`make release-check`) 요약으로 발행 승인 때 보고합니다.
+
+---
+
 ## v0.34.0: 화면을 떼어 낸 공개 코어의 첫 판, 무료 프로덕션 범위는 관리 노드 3대 (2026-12-03)
 
 **Apache-2.0 전환: 2030-12-03** (릴리스일로부터 4년)

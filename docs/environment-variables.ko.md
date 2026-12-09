@@ -12,10 +12,11 @@ pqcaton이 읽는 환경 변수입니다. 운영자 안내서로 가는 링크�
 
 | 변수 | 읽는 쪽 | 뜻 |
 |---|---|---|
-| `PQCOTA_DSN` | `pqcaton-decide baseline` · `activate-scope` | pqcota 이력의 연결 정보입니다. 검토 화면(`pqcaton-ui`)도 이 변수를 읽습니다(화면 리포의 안내). 관측 실행부가 띄우는 관측 프로세스에는 넘기지 않습니다 |
+| `PQCOTA_DSN` | `pqcaton-decide baseline` · `activate-scope` · `absorb`, 머지를 쓰는 `pqcaton-decide`(`open -merged` · `rereview` · 머지 세션의 `close` · `delta -merged`), `pqcaton-report -merged` | pqcota 이력의 연결 정보입니다. 검토 화면(`pqcaton-ui`)도 이 변수를 읽습니다(화면 리포의 안내). 관측 실행부가 띄우는 관측 프로세스에는 넘기지 않습니다 |
 | `PQCOTA_ORG` | `pqcota-ingest`(상류) | pqcota가 적재할 조직입니다. 판정 조직과 같아야 03의 대조가 그 적재를 찾습니다 |
 | `PQCOTA_VERIFY_KEY` | `pqcota-ingest`(상류) | 수집기 결과를 확인할 공개 키입니다. `<수집기 ID>:<공개 키>`를 쉼표로 이은 결합 형식이고, 01이 신뢰하는 `verify.pub`의 값과 같게 줍니다. `-verify-keys`로 먼저 확인한 뒤 같은 값으로 적재합니다([운영자 안내서 6절](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md#6-하루-절차)). pqcaton은 이 변수를 읽지 않고 `verify.pub` 파일을 읽습니다 |
 | `PQCOTA_AUTO_DDL` | 상류 쓰는 명령 | 적재 계정은 `0`으로 둡니다. 표를 소유하지 않은 계정이 이 값 없이 적재하면 스키마 문장을 돌리려다 실패합니다. 스키마는 `pqcota-inventory -init-schema`로 만듭니다([운영자 안내서 2절](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md#pqcota-준비)) |
+| `PQCATON_DSN` | `pqcaton-decide absorb`(쓰기), 머지를 쓰는 `pqcaton-decide`와 `pqcaton-report -merged`(조회 전용) | pqcaton 기록 저장소(머지 표 `pqcaton_merge_*`)의 연결 정보입니다. `absorb`는 DDL 권한이 있으면 표를 만들고, 없으면 표 소유자가 돌릴 문장을 알리고 멈춥니다. 조회 전용으로 여는 명령은 표를 만들지 않습니다 |
 | `PQCATON_SCOPE_ASSETS` | `pqcaton-report` | 자산 스코프 정책 파일입니다. `pqcota-ingest -scope-assets`에 준 것과 같은 파일을 줍니다 |
 | `PQCATON_REQUIRE_RLS` | Postgres의 판정 원장 | `1`이면 행 수준 보안이 걸리지 않는 연결(슈퍼유저나 `BYPASSRLS` 롤)에서는 원장을 열지 않습니다([설계 §2.2](developers.ko.md#22-행-수준-보안-db가-막는-한-겹)) |
 | `PQCATON_RUN` | 관측 실행부(`pkg/inventory/observerun`)가 붙임 | 실행부가 띄우는 관측 프로세스에 붙이는 표지입니다. 실행부는 이 표지로 자기 것임이 증명된 프로세스만 끝냅니다. 손으로 두지 않습니다 |
