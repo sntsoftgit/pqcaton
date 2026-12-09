@@ -104,9 +104,11 @@ test:
 # 없으면 그 시험을 건너뛰지만, 이 대상은 **건너뛰지 않는다**: DSN 이 없으면 실패하고, 시험 하나라도 건너뛰면 실패하며, IC-S26
 # 이 통과하지 않았으면 실패한다. 출력에 DSN 원문이 나오면 실패한다(DSN 은 이 대상이 찍지 않는다). CI 가 Postgres 서비스를 두고 돌린다.
 PG_PKGS = $(sort $(dir $(shell grep -rl --include='*_test.go' PQCOTA_TEST_DSN pkg inventory tools)))
+# -p 1: 패키지마다 같은 데이터베이스에 상류 스키마를 만든다. 빈 DB에서 패키지를 동시에 돌리면 스키마 만들기가 서로 엇갈려
+# deadlock detected로 흔들린다(CI에서 실제로 났다). 패키지는 하나씩 돈다.
 test-pg:
 	@[ -n "$$PQCOTA_TEST_DSN" ] || { echo "✗ test-pg: PQCOTA_TEST_DSN is not set; this target does not skip the Postgres tests"; exit 1; }
-	@out="$$(go test -count=1 -v $(addprefix ./,$(PG_PKGS)) 2>&1)"; rc=$$?; \
+	@out="$$(go test -p 1 -count=1 -v $(addprefix ./,$(PG_PKGS)) 2>&1)"; rc=$$?; \
 	printf '%s\n' "$$out" | grep -E '^(--- (FAIL|SKIP)|FAIL|ok)'; \
 	if [ $$rc -ne 0 ]; then echo "✗ test-pg: the Postgres tests failed"; printf '%s\n' "$$out" | grep -E -A5 -- '--- FAIL' | head -60; \
 	printf '%s\n' "$$out" | grep -E '^\s+[A-Za-z0-9_]+_test\.go:[0-9]+:' | grep -vF -- "$$PQCOTA_TEST_DSN" | head -40; exit 1; fi; \
