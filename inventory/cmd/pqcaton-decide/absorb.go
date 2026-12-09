@@ -17,6 +17,7 @@ import (
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/observerun"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/upstream"
 )
@@ -66,6 +67,12 @@ func missingDSN() error {
 // 못한 관측은 기록으로 보존되지만 처리 조건을 재현한 것으로 세지 않는다. 그 검출은 머지에 들지 않고, 옛 관측만 「확인 불가」
 // 근거로 든다.
 func absorb(w io.Writer, declPath string, policyPaths []string, orgName, upstreamOrg string) error {
+	return absorbWith(w, declPath, policyPaths, orgName, upstreamOrg, "")
+}
+
+// absorbWith — absorb에 결과 폴더를 더한다. resultsDir가 있으면 그 폴더에 관측 실행이 남긴 기록으로 결과마다 실행 출처를
+// 잇는다(이슈 #5 요구 4-h). 기록이 없는 폴더(외부 결과)는 잇지 않고 그렇다고 적는다.
+func absorbWith(w io.Writer, declPath string, policyPaths []string, orgName, upstreamOrg, resultsDir string) error {
 	uorg, err := upstream.OrgFor(upstreamOrg, orgName)
 	if err != nil {
 		return fmt.Errorf("%w; nothing was read or written", err)
@@ -142,6 +149,25 @@ func absorb(w io.Writer, declPath string, policyPaths []string, orgName, upstrea
 		}
 	}
 	fmt.Fprintf(w, "total: %d newly absorbed · %d already absorbed · %d not reproduced\n", total.added, total.already, total.failed())
+	if resultsDir == "" {
+		return nil
+	}
+	rs, skipped, err := observerun.RunSources(resultsDir)
+	if err != nil {
+		return fmt.Errorf("reading the run record: %w (the observations above were written)", err)
+	}
+	for _, s := range skipped {
+		fmt.Fprintf(w, "run source not linked: %s\n", s)
+	}
+	if rs == nil {
+		fmt.Fprintf(w, "run sources: %s has no run record (results gathered outside an observation run); whether they joined a node's latest run cannot be checked\n", resultsDir)
+		return nil
+	}
+	n, err := st.LinkRunSources(ctx, rs)
+	if err != nil {
+		return fmt.Errorf("linking run sources stopped: %s (the observations above were written)", recordStoreError(err))
+	}
+	fmt.Fprintf(w, "run sources: %d newly linked · %d already linked (run %s)\n", n, len(rs)-n, rs[0].RunID)
 	return nil
 }
 

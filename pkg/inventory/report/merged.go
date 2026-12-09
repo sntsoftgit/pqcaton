@@ -230,6 +230,21 @@ func (r *Result) Unabsorbed() map[string][]int64 {
 // 근거의 스냅샷 위치(reconcile.Source.Snapshot)는 그 원천 결과를 현재 처리 조건으로 재현해 흡수한 관측 가운데, 그 근거를 같은
 // finding id · 같은 내용 지문으로 담은 가장 늦은 관측의 스냅샷이다(merge.View.Locations, 설계안 5.11 셋째 단계). 그런 스냅샷이
 // 없거나 읽을 수 없으면 원천 노드만 싣고 지문은 비운다. 확정이 그 근거를 계획에 넣지 못하게 막는다.
+// networkCollector — 통신을 내는 수집기.
+const networkCollector = "network-collector"
+
+// EdgeSideState — 통신의 한쪽에서의 확인 상태(머지 보고서만 채운다).
+type EdgeSideState string
+
+const (
+	SideDetected    EdgeSideState = "detected-in-latest"   // 그쪽 노드의 최근 결과에서 검출
+	SideNotInLatest EdgeSideState = "not-in-latest-result" // 확인 못 함: 그쪽 최근 결과를 처리했지만 거기에 없다
+	SideNoResult    EdgeSideState = "no-side-result"       // 확인 못 함: 그쪽 노드에 현재 조건으로 처리한 최근 network 결과가 없다
+)
+
+// EdgeSideStates — 통신 하나의 두 쪽(연 쪽 · 받은 쪽).
+type EdgeSideStates struct{ Client, Server EdgeSideState }
+
 func FromMerge(v *merge.View, d decl.Declaration) (*Result, error) {
 	orgName := d.OrgOrDefault()
 	if string(v.Org) != orgName {
@@ -453,6 +468,31 @@ func FromMerge(v *merge.View, d decl.Declaration) (*Result, error) {
 		if e.State == reconcile.Unobserved && len(edgeWhy[e.Key]) > 0 {
 			out.Edges[i].Unconfirmed = sorted(edgeWhy[e.Key])
 		}
+	}
+
+	// 통신의 쪽별 확인 상태(이슈 #5 요구 4-j). 쪽마다 그쪽 노드의 최근 결과로 정하고, 하나의 구간으로 합치지 않는다. 그쪽 노드에
+	// 현재 조건으로 처리한 최근 network 결과가 없으면(캡처 실패 · 결과 없음) 「그쪽 결과 없음」이고, 이것도 확인 못 함이다.
+	netChecked := map[string]bool{}
+	for _, u := range m.Units {
+		if u.Collector == networkCollector && !u.Conflict && u.LatestState == merge.Processed && len(u.Latest) == 1 {
+			netChecked[nodeOf(u.NodeID)] = true
+		}
+	}
+	side := func(seen bool, node string) EdgeSideState {
+		switch {
+		case seen:
+			return SideDetected
+		case netChecked[node]:
+			return SideNotInLatest
+		default:
+			return SideNoResult
+		}
+	}
+	for _, e := range out.Edges {
+		if out.EdgeSides == nil {
+			out.EdgeSides = map[reconcile.EdgeKey]EdgeSideStates{}
+		}
+		out.EdgeSides[e.Key] = EdgeSideStates{Client: side(e.SeenByClient, e.Key.Src), Server: side(e.SeenByServer, e.Key.Dst)}
 	}
 
 	out.tally(d, covered, len(declared), len(declaredKeys))

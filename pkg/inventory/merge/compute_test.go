@@ -362,3 +362,92 @@ func TestLatestEmptyResultKeepsTheItemUnconfirmed(t *testing.T) {
 		})
 	}
 }
+
+// IC-MG63 — **실행 출처가 있으면 JVM 배포본을 노드의 최근 실행으로 가리고, 없으면 참여 여부만 「확인 불가」다.** 최근 실행에 없는
+// 배포본은 옛 결과의 검출을 그대로 두되 「확인 못 함」(최근 실행에 없음)이다. 실행 출처가 없는 외부 결과는 검출과 시각을 그대로 두고
+// 최신 실행 참여 여부만 확인 불가로 표시한다. 최신 확인 시각은 마지막 검출 시각과 따로이고, 근거마다 흡수한 관측 번호와 수집기를 든다.
+func TestLatestRunCheckedTimeAndEvidenceObservations(t *testing.T) {
+	var b book
+	jvm := func(h, node, unit string, ns int64) merge.SourceID {
+		s := b.result(h, node, unit, ns)
+		b.rows.Results[len(b.rows.Results)-1].Collector = "jvm-collector"
+		return s
+	}
+	a1 := jvm("a1", "app", "jvm-collector/systemd-unit/pay.service", day(1))
+	b1 := jvm("b1", "app", "jvm-collector/systemd-unit/batch.service", day(1))
+	a2 := jvm("a2", "app", "jvm-collector/systemd-unit/pay.service", day(5))
+	e := jvm("e", "ext", "jvm-collector/systemd-unit/pay.service", day(3))
+	for _, x := range []struct {
+		s   merge.SourceID
+		key string
+	}{{a1, "app/pay"}, {b1, "app/batch"}, {a2, "app/pay"}, {e, "ext/pay"}} {
+		b.detect(x.s, merge.ItemAsset, x.key, "f-"+x.key, merge.DetectionSummary{})
+	}
+	b.rows.RunSources = []merge.RunSource{
+		{RunID: "run-1", Source: a1, NodeID: "app", LinkedBy: "rec"},
+		{RunID: "run-1", Source: b1, NodeID: "app", LinkedBy: "rec"},
+		{RunID: "run-2", Source: a2, NodeID: "app", LinkedBy: "rec"},
+	}
+	o1 := b.result("o1", "web", "openssl-collector", day(1))
+	b.result("o2", "web", "openssl-collector", day(5))
+	b.detect(o1, merge.ItemAsset, "web/libssl", "f-ssl", merge.DetectionSummary{})
+	b.rows.AbsorbedSources = []merge.AbsorbedSource{{Seq: 9, Source: o1}, {Seq: 7, Source: o1}}
+
+	for _, r := range []merge.Rows{b.rows, reversed(b.rows)} {
+		m := merge.Compute(&r, pkNow)
+		if it := item(t, m, "app/pay"); it.State != merge.StateDetected || it.RunUnverifiable || it.LastNs != day(5) {
+			t.Fatalf("deployment in the latest run: %+v", it)
+		}
+		if it := item(t, m, "app/batch"); it.State != merge.StateNotConfirmed || !reflect.DeepEqual(it.Why, []string{merge.WhyNotInLatestRun}) ||
+			it.LastNs != day(1) {
+			t.Fatalf("deployment missing from the latest run: %+v", it)
+		}
+		if it := item(t, m, "ext/pay"); it.State != merge.StateDetected || !it.RunUnverifiable || it.LastNs != day(3) {
+			t.Fatalf("external result without a run: %+v", it)
+		}
+		it := item(t, m, "web/libssl")
+		if it.State != merge.StateNotConfirmed || it.LastNs != day(1) || it.CheckedNs != day(5) {
+			t.Fatalf("checked time apart from the detection time: %+v", it)
+		}
+		if !reflect.DeepEqual(it.Collectors, []string{"openssl-collector"}) || !reflect.DeepEqual(it.Evidence[0].Observations, []int64{7, 9}) {
+			t.Fatalf("collectors %v, observations %v", it.Collectors, it.Evidence[0].Observations)
+		}
+	}
+}
+
+// IC-MG66
+func TestUnitStatesKeepAnExternalCBOMApart(t *testing.T) {
+	var b book
+	run1 := b.result("o1", "web", "openssl-collector", day(1))
+	b.result("o2", "web", "openssl-collector", day(5))
+	cbom := b.result("c1", "web", "cbom-import", day(3))
+	b.detect(run1, merge.ItemAsset, "web/libssl", "f-run", merge.DetectionSummary{})
+	b.detect(cbom, merge.ItemAsset, "web/libssl", "f-cbom", merge.DetectionSummary{})
+	it := item(t, merge.Compute(&b.rows, pkNow), "web/libssl")
+	want := []merge.UnitState{
+		{NodeID: "web", UnitKey: "cbom-import", Collector: "cbom-import", State: merge.StateDetected, LastNs: day(3), CheckedNs: day(3)},
+		{NodeID: "web", UnitKey: "openssl-collector", Collector: "openssl-collector", State: merge.StateNotConfirmed, Why: merge.WhyNotInLatest,
+			LastNs: day(1), CheckedNs: day(5)},
+	}
+	if it.State != merge.StateDetected || !reflect.DeepEqual(it.Units, want) {
+		t.Fatalf("units %+v", it.Units)
+	}
+}
+
+// IC-MG69
+func TestExternalCNGResultsFollowTheSameRules(t *testing.T) {
+	var b book
+	c1 := b.result("c1", "win", "cng-collector", day(1))
+	c2 := b.result("c2", "win", "cng-collector", day(5))
+	b.detect(c1, merge.ItemAsset, "win/cng/ncrypt", "f-n", merge.DetectionSummary{})
+	b.detect(c1, merge.ItemAsset, "win/cng/bcrypt", "f-b", merge.DetectionSummary{})
+	b.detect(c2, merge.ItemAsset, "win/cng/bcrypt", "f-b", merge.DetectionSummary{})
+	m := merge.Compute(&b.rows, pkNow)
+	if it := item(t, m, "win/cng/bcrypt"); it.State != merge.StateDetected || it.RunUnverifiable {
+		t.Fatalf("bcrypt %+v", it)
+	}
+	if it := item(t, m, "win/cng/ncrypt"); it.State != merge.StateNotConfirmed || !reflect.DeepEqual(it.Why, []string{merge.WhyNotInLatest}) ||
+		it.LastNs != day(1) {
+		t.Fatalf("ncrypt %+v", it)
+	}
+}

@@ -559,3 +559,21 @@ func TestMergedReportCarriesRemovals(t *testing.T) {
 		t.Fatalf("취소된 제거가 남았다: %+v", a)
 	}
 }
+
+// IC-MG67
+func TestMergedEdgeSidesAreKeptApart(t *testing.T) {
+	d := webDecl()
+	d.Edges = []decl.Edge{{Src: "web-01", Dst: "db-01", Port: 443, Proto: "TLS"}, {Src: "web-01", Dst: "db-01", Port: 5432, Proto: "TLS"}}
+	r := mergedFrom(t, d,
+		mNet("web-01", 1700000100, "10.0.0.2:443", "10.0.0.2:5432"),
+		mNet("web-01", 1700000900, "10.0.0.2:443"))
+	want := map[uint32]report.EdgeSideStates{
+		443:  {Client: report.SideDetected, Server: report.SideNoResult},
+		5432: {Client: report.SideNotInLatest, Server: report.SideNoResult},
+	}
+	for port, w := range want {
+		if got := r.EdgeSides[edgeOf(t, r, "db-01", port).Key]; got != w {
+			t.Fatalf("port %d sides %+v, want %+v", port, got, w)
+		}
+	}
+}

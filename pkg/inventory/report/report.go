@@ -84,6 +84,8 @@ type Result struct {
 	// Merge — 머지 기반 대조(FromMerge)면 그 머지. 버전 · 처리 조건 · 상류 상태(흡수하지 않은 관측, 원문 조회 불가)를 든다.
 	// 스냅샷 보고서(BuildWith)면 nil이다.
 	Merge *merge.View
+	// EdgeSides — 머지 보고서에서 통신마다 두 쪽의 확인 상태(이슈 #5 요구 4-j). 스냅샷 보고서에서는 비어 있다.
+	EdgeSides map[reconcile.EdgeKey]EdgeSideStates
 	// Past — 머지 기반 대조에서 최근 결과에서 검출하지 못한 미선언 항목(설계안 5.11 결정 2). 대조 상태가 없고 필수 판정에
 	// 들지 않는다.
 	Past []PastItem

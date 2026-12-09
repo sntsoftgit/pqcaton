@@ -118,13 +118,15 @@ const usage = `usage:
         Print the active policy digest, the session's digest and id, and the policy lock (none,
         baseline, unactivated), one per line
 
-  pqcaton-decide absorb <declaration.json> [policy.csv ...] [-org <name>] [-upstream-org <name>]
+  pqcaton-decide absorb <declaration.json> [policy.csv ...] [-results <results-dir>] [-org <name>] [-upstream-org <name>]
         Absorb the observations of every node in the pqcota history (PQCOTA_DSN) that links to the
         declaration (by name, observed_as, or the host names its results carry) into the pqcaton
         record store (PQCATON_DSN), which the merged report reads (pqcaton-report -merged). Only the
         policy files given here are tried to reproduce an observation's processing conditions. Each
         node's line counts newly absorbed, already absorbed and not reproduced observations, with the
-        reasons; an observation that was not reproduced is kept as a record and is not counted as reproduced
+        reasons; an observation that was not reproduced is kept as a record and is not counted as reproduced.
+        With -results, the run record an observation run left in that folder links each result to the run
+        that observed it, so the merge can tell a JVM deployment missing from the node's latest run
 
   pqcaton-decide rereview <session.json> -decl <declaration.json> [-o <new-session.json>] [-scope-assets <csv>]
         [-org <name>] [-upstream-org <name>] [-state-dir <dir>]
@@ -232,7 +234,7 @@ func main() {
 		err = rereview(pos[0], *declPath, *out, *orgName, *upstreamOrg, *scopeAssets, *stateDir)
 	case "absorb":
 		need(1)
-		err = absorb(os.Stdout, pos[0], pos[1:], *orgName, *upstreamOrg)
+		err = absorbWith(os.Stdout, pos[0], pos[1:], *orgName, *upstreamOrg, *results)
 	case "delta":
 		need(2)
 		if *merged {

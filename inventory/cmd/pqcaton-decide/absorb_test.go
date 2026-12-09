@@ -20,6 +20,7 @@ import (
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/ingest"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
@@ -164,5 +165,50 @@ func TestAbsorbCommand(t *testing.T) {
 	}
 	if err := absorb(&out, decl, nil, "local", "elsewhere"); err == nil || !errors.Is(err, upstream.ErrOrg) {
 		t.Fatalf("another upstream organization: %v", err)
+	}
+}
+
+// IC-MG65
+func TestAbsorbLinksRunSourcesFromTheResultsFolder(t *testing.T) {
+	led, st := absorbWorld(t)
+	r := hostResult("node:ab12", "web-01.corp.example", 1700000100)
+	if _, err := ingest.IngestWith([]*discoveryv1.CollectionResult{r}, ingest.IngestOptions{SnapshotPrefix: "a",
+		RulesetVersion: normalize.RulesetVersion, Store: led}); err != nil {
+		t.Fatal(err)
+	}
+	decl := writeFile(t, "declaration.json", `{"scope":["web-01"],"nodes":[{"name":"web-01","ips":[]}]}`)
+
+	external := t.TempDir()
+	var out bytes.Buffer
+	if err := absorbWith(&out, decl, nil, "local", "", external); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "has no run record") {
+		t.Fatalf("a folder without a run record:\n%s", out.String())
+	}
+
+	dir := t.TempDir()
+	raw, err := protojson.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "web.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".pqcaton-run"), []byte(`{"id":"run-9","state":"done","files":["web.json"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"run sources: 1 newly linked · 0 already linked (run run-9)", "run sources: 0 newly linked · 1 already linked"} {
+		out.Reset()
+		if err := absorbWith(&out, decl, nil, "local", "", dir); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("run %d: missing %q in\n%s", i, want, out.String())
+		}
+	}
+	rows, err := st.Rows(context.Background())
+	if err != nil || len(rows.RunSources) != 1 || rows.RunSources[0].RunID != "run-9" || rows.RunSources[0].NodeID != "node:ab12" {
+		t.Fatalf("run sources %+v %v", rows.RunSources, err)
 	}
 }

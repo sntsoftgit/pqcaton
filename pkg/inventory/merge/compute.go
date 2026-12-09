@@ -35,6 +35,9 @@ const (
 	WhyLatestUnprocess = "latest-not-processed"      // 최근 결과를 현재 조건으로 처리한 기록이 없다
 	WhyNoCollectedAt   = "no-collected-at"           // 근거 결과에 시각이 없다
 	WhyLegacy          = "legacy-observation"        // 출처 없이 적재된 옛 관측의 근거다(4.1)
+	// WhyNotInLatestRun — JVM 배포본의 최근 결과가 그 노드의 최근 JVM 실행에서 나오지 않았다(이어 받은 옛 결과이거나 그 실행에서
+	// 빠졌다). 실행 출처가 있는 결과에만 쓴다(이슈 #5 요구 4-h).
+	WhyNotInLatestRun = "not-in-latest-run"
 )
 
 // RunRef — 근거 결과를 낸 실행. 이어 받은 결과면 CarriedFromRun이 실제로 관측한 실행이다.
@@ -57,6 +60,8 @@ type Evidence struct {
 	CollectedAtNs int64 // 0이면 시각 없음
 	UnitKey       string
 	Runs          []RunRef
+	// Observations — 이 근거의 원천 결과를 담은 흡수한 관측의 번호(오름차순). 옛 관측의 근거면 그 관측 하나다.
+	Observations []int64
 	// LegacySeq — 출처 없이 적재된 옛 관측의 근거면 그 스냅샷을 흡수한 관측 번호(여럿이면 가장 이른 것)다. 원천 결과가
 	// 없으므로 Detection.Source는 스냅샷 지문(LegacySource)이고, 시각과 상태는 「확인 불가」다. 0이면 원천 결과의 근거다.
 	LegacySeq int64
@@ -99,6 +104,16 @@ type Item struct {
 	Summary DetectionSummary
 	// FirstNs · LastNs — 근거 결과의 collected_at 가운데 가장 이른 것과 늦은 것. 시각 있는 근거가 없으면 0.
 	FirstNs, LastNs int64
+	// CheckedNs — 최신 확인 시각: 근거가 걸친 단위들 가운데, 최근 결과를 현재 조건으로 처리해 그 범위를 확인한 결과의 가장 늦은
+	// collected_at. LastNs(검출 시각)와 다르다: 최근 결과에 항목이 없으면 CheckedNs가 더 늦다. 확인한 결과가 없으면 0.
+	CheckedNs int64
+	// Collectors — 근거 결과를 낸 수집기(정렬, 중복 없음).
+	Collectors []string
+	// Units — 근거가 걸친 기준 단위마다의 상태(노드 · 단위 키 순). State는 이것을 합친 것이다.
+	Units []UnitState
+	// RunUnverifiable — JVM 항목인데 최근 결과에 실행 출처가 없어(외부에서 가져온 결과 등) 노드의 최근 실행에 참여했는지 확인할
+	// 수 없다. 검출과 시각은 그대로 둔다(이슈 #5 요구 4-h).
+	RunUnverifiable bool
 	State           ItemState
 	Why             []string
 	// Removal — 유효한 제거가 걸려 있으면 그 효력. 보이는 항목이면 범위 밖 근거 때문에 다시 보이는 것이다.
@@ -183,6 +198,15 @@ func Compute(rows *Rows, pk string) *Merged {
 	for _, r := range rows.RunSources {
 		runs[r.Source] = append(runs[r.Source], RunRef{RunID: r.RunID, CarriedFromRun: r.CarriedFromRun})
 	}
+	obsOf := map[SourceID][]int64{}
+	for _, a := range rows.AbsorbedSources {
+		if !slices.Contains(obsOf[a.Source], a.Seq) {
+			obsOf[a.Source] = append(obsOf[a.Source], a.Seq)
+		}
+	}
+	for k := range obsOf {
+		slices.Sort(obsOf[k])
+	}
 	for k := range runs {
 		slices.SortFunc(runs[k], func(a, b RunRef) int { return cmp.Compare(a.RunID, b.RunID) })
 	}
@@ -262,8 +286,10 @@ func Compute(rows *Rows, pk string) *Merged {
 		}
 		r := results[d.Source]
 		byItem[itemID{d.Kind, d.ItemKey}] = append(byItem[itemID{d.Kind, d.ItemKey}],
-			Evidence{Detection: d, CollectedAtNs: r.CollectedAtNs, UnitKey: r.UnitKey, Runs: runs[d.Source], LegacySeq: legacySeq[d.Source]})
+			Evidence{Detection: d, CollectedAtNs: r.CollectedAtNs, UnitKey: r.UnitKey, Runs: runs[d.Source], LegacySeq: legacySeq[d.Source],
+				Observations: obsOf[d.Source]})
 	}
+	rv := latestRuns(rows.Results, runs)
 	removals := effectiveRemovals(rows.Removals)
 	for id, ev := range byItem {
 		sortEvidence(ev)
@@ -273,12 +299,12 @@ func Compute(rows *Rows, pk string) *Merged {
 			it.Removal = &eff.RemovalEffect
 			visible = applyRemoval(ev, eff)
 			if len(visible) == 0 {
-				finish(&it, ev, units, results)
+				finish(&it, ev, units, results, rv)
 				m.Removed = append(m.Removed, it)
 				continue
 			}
 		}
-		finish(&it, visible, units, results)
+		finish(&it, visible, units, results, rv)
 		m.Items = append(m.Items, it)
 	}
 	byKey := func(a, b Item) int { return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.ItemKey, b.ItemKey)) }
@@ -296,7 +322,7 @@ func stateOf(rows *Rows, src SourceID, pk string, processed map[SourceID]bool) P
 }
 
 // finish — 근거로 항목의 요약 · 시각 · 상태를 채운다.
-func finish(it *Item, ev []Evidence, units map[unitID]*Unit, results map[SourceID]ResultRecord) {
+func finish(it *Item, ev []Evidence, units map[unitID]*Unit, results map[SourceID]ResultRecord, rv runView) {
 	it.Evidence = ev
 	seen := map[string]bool{}
 	for i, e := range ev { // ev는 늦은 순이다
@@ -329,61 +355,168 @@ func finish(it *Item, ev []Evidence, units map[unitID]*Unit, results map[SourceI
 			}
 		}
 	}
-	it.State, it.Why = itemState(ev, units, results)
-}
-
-// itemState — 근거가 걸친 단위들의 최근 결과로 상태를 정한다. 한 단위에서라도 최근 결과에서 검출했으면 검출이다.
-func itemState(ev []Evidence, units map[unitID]*Unit, results map[SourceID]ResultRecord) (ItemState, []string) {
-	in := map[SourceID]bool{}
-	ids := map[unitID]bool{}
 	for _, e := range ev {
-		in[e.Detection.Source] = true
-		if r, ok := results[e.Detection.Source]; ok {
-			ids[unitID{r.NodeID, r.UnitKey}] = true
+		if c := results[e.Detection.Source].Collector; c != "" && !slices.Contains(it.Collectors, c) {
+			it.Collectors = append(it.Collectors, c)
 		}
 	}
-	why := map[string]bool{}
-	anyLatest := false
+	slices.Sort(it.Collectors)
+	st := itemState(ev, units, results, rv)
+	it.State, it.Why, it.CheckedNs, it.RunUnverifiable, it.Units = st.state, st.why, st.checkedNs, st.runUnverifiable, st.units
+}
+
+// runView — 노드마다 최근 JVM 실행. 실행 출처가 있는 JVM 결과(배포본 결과와 배포본 불명 실패 모두) 가운데 가장 늦은 결과를 실제로
+// 관측한 실행이다.
+type runView struct {
+	runs   map[SourceID][]RunRef
+	latest map[string]string
+}
+
+func latestRuns(results []ResultRecord, runs map[SourceID][]RunRef) runView {
+	rv := runView{runs: runs, latest: map[string]string{}}
+	at := map[string]int64{}
+	for _, r := range results {
+		if r.Collector != jvmCollector || r.CollectedAtNs == 0 || len(runs[r.Source]) == 0 {
+			continue
+		}
+		run := runs[r.Source][0].ObservedRun()
+		if r.CollectedAtNs > at[r.NodeID] || (r.CollectedAtNs == at[r.NodeID] && run > rv.latest[r.NodeID]) {
+			at[r.NodeID], rv.latest[r.NodeID] = r.CollectedAtNs, run
+		}
+	}
+	return rv
+}
+
+// inLatest — src가 노드의 최근 JVM 실행에서 나왔는가. known이 거짓이면 src에 실행 출처가 없거나 노드에 실행 출처 있는 JVM
+// 결과가 없어 가릴 수 없다.
+func (rv runView) inLatest(node string, src SourceID) (known, in bool) {
+	latest, ok := rv.latest[node]
+	if !ok || len(rv.runs[src]) == 0 {
+		return false, false
+	}
+	for _, r := range rv.runs[src] {
+		if r.ObservedRun() == latest {
+			return true, true
+		}
+	}
+	return true, false
+}
+
+type stateOut struct {
+	state           ItemState
+	why             []string
+	checkedNs       int64
+	runUnverifiable bool
+	units           []UnitState
+}
+
+// UnitState — 항목의 근거가 걸친 기준 단위 하나에서의 상태. 외부 CBOM과 실행 관측처럼 수집기가 다르면 단위도 다르다.
+type UnitState struct {
+	NodeID, UnitKey, Collector string
+	State                      ItemState
+	Why                        string // 검출이면 빈 값
+	// LastNs — 이 단위에서 항목을 담은 결과의 가장 늦은 collected_at. CheckedNs — 이 단위의 최근 결과를 현재 조건으로 처리했으면
+	// 그 결과의 collected_at.
+	LastNs, CheckedNs int64
+	RunUnverifiable   bool
+}
+
+// itemState — 근거가 걸친 단위들의 최근 결과로 상태를 정한다. 한 단위에서라도 최근 결과에서 검출했으면 검출이다. 단위마다의
+// 상태도 따로 남긴다(UnitStates): 외부 CBOM처럼 다른 수집기의 결과는 실행 관측과 다른 단위라, 한쪽의 누락이 다른 쪽의 상태를
+// 지우지 않는다(이슈 #5 요구 4-i).
+func itemState(ev []Evidence, units map[unitID]*Unit, results map[SourceID]ResultRecord, rv runView) stateOut {
+	in := map[SourceID]bool{}
+	lastIn := map[unitID]int64{}
+	var ids []unitID
 	legacy, timed := false, false
 	for _, e := range ev {
 		legacy = legacy || e.LegacySeq != 0
 		timed = timed || e.LegacySeq == 0
-	}
-	for id := range ids {
-		u := units[id]
-		if u == nil || len(u.Latest) == 0 {
+		in[e.Detection.Source] = true
+		if e.LegacySeq != 0 {
 			continue
 		}
-		anyLatest = true
-		if u.Conflict {
-			why[WhyLatestConflict] = true
+		r, ok := results[e.Detection.Source]
+		if !ok {
 			continue
+		}
+		id := unitID{r.NodeID, r.UnitKey}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+		if r.CollectedAtNs > lastIn[id] {
+			lastIn[id] = r.CollectedAtNs
+		}
+	}
+	slices.SortFunc(ids, func(a, b unitID) int { return cmp.Or(cmp.Compare(a.node, b.node), cmp.Compare(a.key, b.key)) })
+
+	var out stateOut
+	why := map[string]bool{}
+	anyLatest, detected := false, false
+	for _, id := range ids {
+		us := UnitState{NodeID: id.node, UnitKey: id.key, LastNs: lastIn[id]}
+		u := units[id]
+		if u != nil {
+			us.Collector = u.Collector
 		}
 		switch {
-		case in[u.Latest[0]]:
-			return StateDetected, nil
-		case u.LatestState != Processed:
-			why[WhyLatestUnprocess] = true
+		case u == nil || len(u.Latest) == 0:
+			us.State, us.Why = StateUnverifiable, WhyNoCollectedAt
+		case u.Conflict:
+			us.State, us.Why = StateNotConfirmed, WhyLatestConflict
 		default:
-			why[WhyNotInLatest] = true
+			if u.LatestState == Processed {
+				us.CheckedNs = u.LatestNs
+			}
+			switch {
+			case in[u.Latest[0]] && u.Collector == jvmCollector:
+				known, inRun := rv.inLatest(u.NodeID, u.Latest[0])
+				if known && !inRun {
+					us.State, us.Why = StateNotConfirmed, WhyNotInLatestRun
+				} else {
+					us.State, us.RunUnverifiable = StateDetected, !known
+				}
+			case in[u.Latest[0]]:
+				us.State = StateDetected
+			case u.LatestState != Processed:
+				us.State, us.Why = StateNotConfirmed, WhyLatestUnprocess
+			default:
+				us.State, us.Why = StateNotConfirmed, WhyNotInLatest
+			}
 		}
+		if us.CheckedNs > out.checkedNs {
+			out.checkedNs = us.CheckedNs
+		}
+		if us.State != StateUnverifiable {
+			anyLatest = true
+		}
+		if us.State == StateDetected {
+			detected = true
+			out.runUnverifiable = out.runUnverifiable || us.RunUnverifiable
+		} else if us.State == StateNotConfirmed {
+			why[us.Why] = true
+		}
+		out.units = append(out.units, us)
 	}
-	if !anyLatest {
-		var out []string
+	switch {
+	case detected:
+		out.state = StateDetected
+	case !anyLatest:
 		if legacy {
-			out = append(out, WhyLegacy)
+			out.why = append(out.why, WhyLegacy)
 		}
 		if timed {
-			out = append(out, WhyNoCollectedAt)
+			out.why = append(out.why, WhyNoCollectedAt)
 		}
-		return StateUnverifiable, out
+		out.state = StateUnverifiable
+	default:
+		for w := range why {
+			out.why = append(out.why, w)
+		}
+		slices.Sort(out.why)
+		out.state = StateNotConfirmed
 	}
-	out := make([]string, 0, len(why))
-	for w := range why {
-		out = append(out, w)
-	}
-	slices.Sort(out)
-	return StateNotConfirmed, out
+	return out
 }
 
 func sortEvidence(ev []Evidence) {

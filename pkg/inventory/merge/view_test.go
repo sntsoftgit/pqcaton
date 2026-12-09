@@ -300,3 +300,38 @@ func TestNotAbsorbedVersusNotLoaded(t *testing.T) {
 		})
 	}
 }
+
+// IC-MG68
+func TestLookupShowsPreservedEvidenceAndRemovalObservations(t *testing.T) {
+	for _, p := range pairs() {
+		t.Run(p.name, func(t *testing.T) {
+			led, s := p.open(t, "mg68")
+			old := opensslResult("web-01", 1700000100, "libssl")
+			ingestUnder(t, led, "a", merge.Policy{}, old)
+			seq := lastSeq(t, led, "web-01")
+			absorbAll(t, s, led)
+			it := item(t, build(t, s, led).Merged, libssl)
+			if _, err := s.AppendRemoval(ctx, merge.RemovalFor(it, "kim", "retired")); err != nil {
+				t.Fatal(err)
+			}
+
+			ingestUnder(t, led, "b", merge.Policy{}, opensslResult("web-01", 1700000900, "libcrypto"))
+			prune(t, led)
+			v := build(t, s, led)
+			got, ok := v.Lookup(merge.ItemAsset, libssl)
+			if !ok || !got.Removed || !reflect.DeepEqual(got.Unavailable, []merge.SourceID{idOf(old)}) {
+				t.Fatalf("removed item after the prune: %+v", got)
+			}
+			if len(got.Removals) != 1 || !reflect.DeepEqual(got.Removals[0].Observations, []int64{seq}) ||
+				!reflect.DeepEqual(got.Removals[0].Unavailable, []merge.SourceID{idOf(old)}) || got.Removals[0].Operator != "kim" {
+				t.Fatalf("removal %+v", got.Removals)
+			}
+			if len(got.Item.Evidence) != 1 || got.Item.Evidence[0].Detection.Source != idOf(old) {
+				t.Fatalf("the evidence is kept after the prune: %+v", got.Item.Evidence)
+			}
+			if _, ok := v.Lookup(merge.ItemAsset, "web-01\x1fopenssl\x1fnone"); ok {
+				t.Fatal("an unknown item was found")
+			}
+		})
+	}
+}

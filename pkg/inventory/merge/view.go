@@ -85,6 +85,89 @@ type View struct {
 	// Locations — 근거마다 그것을 **같은 내용으로** 담은 상류 스냅샷의 위치(설계안 5.11 셋째 단계). 계획의 근거가 상류의
 	// 어느 스냅샷 상태에서 나왔는지를 이것으로 댄다. 그런 스냅샷이 없는 근거는 들지 않는다.
 	Locations map[EvidenceRef]Location
+	// rows — 이 머지를 계산한 기록(대상 노드로 좁힌 것). Lookup이 제거 기록과 흡수한 관측을 찾는 데 쓴다.
+	rows *Rows
+}
+
+// RemovalView — 제거 기록 하나와, 그 범위의 근거를 담은 흡수한 관측 번호 · 상류에서 원문을 더 읽을 수 없는 원천 결과.
+// 대상 관측은 범위의 원천 결과로 정해지므로 관측 번호는 흡수 기록에서 다시 찾는다(이슈 #5 요구 6-b).
+type RemovalView struct {
+	Removal
+	Observations []int64
+	// Unavailable — 범위의 원천 결과 가운데 보존 정리로 원문을 조회할 수 없는 것. 비어 있지 않으면 「보존 정리로 근거 조회
+	// 불가」다. 제거 기록 자체는 지우지 않는다(요구 6-d).
+	Unavailable []SourceID
+}
+
+// ItemLookup — 항목 하나의 보존된 근거와 그 조회 가능 여부(요구 6-d · 7-d). 확정한 판정의 근거를 보일 때도 이것을 쓴다:
+// 근거의 요약과 식별은 pqcaton 기록에 보존돼 있어 상류가 정리해도 남고, 원문을 다시 읽을 수 없는 것은 Unavailable로 갈린다.
+type ItemLookup struct {
+	Item    Item
+	Removed bool // 제거로 머지에서 빠진 항목이다
+	// Unavailable — 근거의 원천 결과 가운데 보존 정리로 원문을 조회할 수 없는 것(「보존 정리로 근거 조회 불가」).
+	Unavailable []SourceID
+	Removals    []RemovalView // 이 항목의 제거 · 제거 취소 기록(순번 순)
+}
+
+// Lookup — 머지에서 항목 하나를 찾는다. 보이는 항목과 제거로 빠진 항목을 모두 찾는다. 없으면 ok가 거짓이다.
+func (v *View) Lookup(kind ItemKind, key string) (out ItemLookup, ok bool) {
+	find := func(items []Item) (Item, bool) {
+		for _, it := range items {
+			if it.Kind == kind && it.ItemKey == key {
+				return it, true
+			}
+		}
+		return Item{}, false
+	}
+	if out.Item, ok = find(v.Merged.Items); !ok {
+		if out.Item, ok = find(v.Merged.Removed); !ok {
+			return ItemLookup{}, false
+		}
+		out.Removed = true
+	}
+	gone := func(s SourceID) bool {
+		_, found := slices.BinarySearchFunc(v.Unavailable, s, compareSource)
+		return found
+	}
+	for _, e := range out.Item.Evidence {
+		if gone(e.Detection.Source) && !slices.Contains(out.Unavailable, e.Detection.Source) {
+			out.Unavailable = append(out.Unavailable, e.Detection.Source)
+		}
+	}
+	slices.SortFunc(out.Unavailable, compareSource)
+	if v.rows == nil {
+		return out, true
+	}
+	for _, r := range v.rows.Removals {
+		if r.Kind != kind || r.ItemKey != key {
+			continue
+		}
+		rv := RemovalView{Removal: r}
+		for _, d := range r.Scope {
+			for _, a := range v.rows.AbsorbedSources {
+				if a.Source == d.Source && !slices.Contains(rv.Observations, a.Seq) {
+					rv.Observations = append(rv.Observations, a.Seq)
+				}
+			}
+			if gone(d.Source) && !slices.Contains(rv.Unavailable, d.Source) {
+				rv.Unavailable = append(rv.Unavailable, d.Source)
+			}
+		}
+		slices.Sort(rv.Observations)
+		slices.SortFunc(rv.Unavailable, compareSource)
+		out.Removals = append(out.Removals, rv)
+	}
+	// 취소 기록은 항목 키를 들지 않을 수 있다: 대상 제거의 순번으로 찾는다.
+	for _, r := range v.rows.Removals {
+		if r.Action != ActionCancel || (r.Kind == kind && r.ItemKey == key) {
+			continue
+		}
+		if slices.ContainsFunc(out.Removals, func(x RemovalView) bool { return x.Seq == r.CancelOf }) {
+			out.Removals = append(out.Removals, RemovalView{Removal: r})
+		}
+	}
+	slices.SortFunc(out.Removals, func(a, b RemovalView) int { return cmp.Compare(a.Seq, b.Seq) })
+	return out, true
 }
 
 // EvidenceRef — 자산 근거 하나의 식별: 원천 결과 · finding id · 내용 지문(reconcile.Fingerprint).
@@ -366,6 +449,7 @@ func restrict(all *Rows, nodes []string) *Rows {
 
 // annotate — 상류 상태를 머지에 붙인다.
 func (v *View) annotate(up *upstreamRead, rows *Rows) {
+	v.rows = rows
 	absorbed := map[int64]bool{}
 	for _, a := range rows.Absorptions {
 		absorbed[a.Seq] = true

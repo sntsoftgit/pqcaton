@@ -1,0 +1,177 @@
+// SPDX-FileCopyrightText: 2026 S&T Soft Co., Ltd.
+// SPDX-License-Identifier: BUSL-1.1
+
+package merge_test
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
+	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
+	"google.golang.org/protobuf/encoding/protojson"
+
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/upstream"
+)
+
+func workNode(t *testing.T, l merge.WorkLedger, pol merge.Policy, rs ...*discoveryv1.CollectionResult) merge.WorkNode {
+	t.Helper()
+	nodes, skipped, err := merge.WorkFolder(l, rs, pol.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nodes) != 1 || len(skipped) != 0 {
+		t.Fatalf("want one node and nothing skipped, got %d nodes, skipped %v", len(nodes), skipped)
+	}
+	return nodes[0]
+}
+
+// IC-MG59
+func TestWorkFolderSetIsLoadedOnlyWhenOneObservationProcessedItAll(t *testing.T) {
+	o := org.ID("wf-a")
+	led := ledgerIn(t, o)
+	pol := policyFile(t, ruleSSL, ruleGnu)
+	a := opensslResult("web-01", 1700000100, "libcrypto")
+	b := netResult("web-01", 1700000200, "10.0.0.2", 5432)
+	c := opensslResult("web-01", 1700000300, "libcrypto", "libssl")
+
+	// 아무것도 적재하지 않았다: 미적재, 결과마다 미저장, 항목은 미적재 근거로.
+	n := workNode(t, led, pol, a, b)
+	if n.Status != merge.LoadNotLoaded || n.Freshness != merge.FreshNoHistory || len(n.Pending) == 0 {
+		t.Fatalf("nothing loaded: %+v", n)
+	}
+	for _, w := range n.Results {
+		if w.Stored {
+			t.Fatalf("result %s reported stored", w.Source)
+		}
+	}
+	if n.Pending[0].ProcessingKey != pkOf(pol) {
+		t.Fatal("pending evidence does not carry the current processing condition")
+	}
+
+	// A와 B를 각각 다른 관측으로 적재했다: 둘 다 저장됐지만 {A, B}를 처리한 관측은 없다.
+	ingestUnder(t, led, "a", pol, a)
+	ingestUnder(t, led, "b", pol, b)
+	n = workNode(t, led, pol, a, b)
+	if n.Status != merge.LoadSourcesOnly || n.ObservationSeq != 0 || len(n.Pending) != 0 {
+		t.Fatalf("A and B in different observations: %+v", n)
+	}
+
+	// {A, B}를 한 관측으로 적재했다: 적재됨. 파일 순서가 달라도, 같은 결과가 두 번 있어도 같은 관측 키다.
+	ingestUnder(t, led, "ab", pol, a, b)
+	want := lastSeq(t, led, "web-01")
+	for _, rs := range [][]*discoveryv1.CollectionResult{{a, b}, {b, a}, {a, b, a}} {
+		n = workNode(t, led, pol, rs...)
+		if n.Status != merge.LoadLoaded || n.ObservationSeq != want {
+			t.Fatalf("set loaded in observation %d: %+v", want, n)
+		}
+	}
+
+	// 정책의 규칙 순서만 바꿔도 처리 조건이 달라 적재된 것이 아니다(상류 동작 그대로).
+	if n = workNode(t, led, policyFile(t, ruleGnu, ruleSSL), a, b); n.Status != merge.LoadSourcesOnly {
+		t.Fatalf("rule order changed: %+v", n)
+	}
+
+	// 저장 안 된 결과 하나가 섞이면 그 결과만 미저장이고, 그 결과의 항목만 미적재 근거다.
+	n = workNode(t, led, pol, a, b, c)
+	if n.Status != merge.LoadSourcesOnly {
+		t.Fatalf("a new result joined: %+v", n)
+	}
+	for _, d := range n.Pending {
+		if d.Source != idOf(c) {
+			t.Fatalf("pending evidence from a stored result: %s", d.Source)
+		}
+	}
+}
+
+// IC-MG60
+func TestWorkFolderOnLegacyHistoryIsUnverifiable(t *testing.T) {
+	// 상류 메모리 원장은 출처 없는 적재를 행으로 남기지 않는다. 옛 관측 행은 Postgres 원장에서만 생긴다.
+	up := pairs()[1].ledger(t, uniqOrg("wf-b"))
+	led, ok := up.(merge.WorkLedger)
+	if !ok {
+		t.Fatal("the Postgres ledger is not a WorkLedger")
+	}
+	pol := policyFile(t)
+	a := opensslResult("web-01", 1700000100, "libcrypto")
+	appendLegacy(t, up, a)
+	n := workNode(t, led, pol, a)
+	if n.Status != merge.LoadUnverifiable || !n.SameContent {
+		t.Fatalf("same content on legacy history: %+v", n)
+	}
+	if n.Freshness != merge.FreshIncomparable {
+		t.Fatalf("legacy history has no collection time: %s", n.Freshness)
+	}
+	n = workNode(t, led, pol, opensslResult("web-01", 1700000100, "libgnutls"))
+	if n.Status != merge.LoadUnverifiable || n.SameContent {
+		t.Fatalf("different content on legacy history: %+v", n)
+	}
+}
+
+// IC-MG61
+func TestWorkFolderFreshness(t *testing.T) {
+	led := ledgerIn(t, "wf-c")
+	pol := policyFile(t)
+	ingestUnder(t, led, "new", pol, opensslResult("web-01", 1700000500, "libcrypto"))
+
+	if n := workNode(t, led, pol, opensslResult("web-01", 1700000100, "libcrypto")); n.Freshness != merge.FreshOlder {
+		t.Fatalf("older work folder: %+v", n)
+	}
+	if n := workNode(t, led, pol, opensslResult("web-01", 1700000900, "libcrypto")); n.Freshness != merge.FreshNotOlder {
+		t.Fatalf("newer work folder: %+v", n)
+	}
+	noTime := opensslResult("web-01", 1700000900, "libcrypto")
+	noTime.Envelope.CollectedAt = nil
+	if n := workNode(t, led, pol, noTime); n.Freshness != merge.FreshIncomparable {
+		t.Fatalf("work folder without a collection time: %+v", n)
+	}
+}
+
+// IC-MG62
+func TestUnloadedBeforeObservingAndMode(t *testing.T) {
+	led := ledgerIn(t, "wf-d")
+	pol := policyFile(t)
+	a := opensslResult("web-01", 1700000100, "libcrypto")
+	b := opensslResult("db-01", 1700000100, "libcrypto")
+	ingestUnder(t, led, "a", pol, a)
+
+	// 디렉터리에서 읽어도 같다.
+	dir := t.TempDir()
+	for i, r := range []*discoveryv1.CollectionResult{a, b} {
+		raw, err := protojson.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, []string{"a.json", "b.json"}[i]), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nodes, skipped, err := merge.WorkFolderDir(led, dir, pol.Policy)
+	if err != nil || len(skipped) != 0 || len(nodes) != 2 {
+		t.Fatalf("reading the folder: %d nodes, skipped %v, %v", len(nodes), skipped, err)
+	}
+	got := merge.Unloaded(nodes, []string{"WEB-01", "DB-01", "app-01"})
+	if len(got) != 1 || got[0].NodeID != "db-01" {
+		t.Fatalf("want only db-01 to warn, got %+v", got)
+	}
+	if got := merge.Unloaded(nodes, []string{"web-01"}); len(got) != 0 {
+		t.Fatalf("a loaded node warned: %+v", got)
+	}
+
+	env := map[string]string{upstream.DSNEnv: "x"}
+	m := merge.ModeFrom(func(k string) string { return env[k] })
+	if m.Enabled || !reflect.DeepEqual(m.Missing, []string{decision.DSNEnv}) {
+		t.Fatalf("record store missing: %+v", m)
+	}
+	env[decision.DSNEnv] = "y"
+	if m := merge.ModeFrom(func(k string) string { return env[k] }); !m.Enabled || len(m.Missing) != 0 {
+		t.Fatalf("both set: %+v", m)
+	}
+	if m := merge.ModeFrom(func(string) string { return "" }); !reflect.DeepEqual(m.Missing, []string{upstream.DSNEnv, decision.DSNEnv}) {
+		t.Fatalf("nothing set: %+v", m)
+	}
+}
