@@ -44,6 +44,8 @@ func main() {
 		err = cmdCommands(os.Args[2:])
 	case "notes":
 		err = cmdNotes(os.Args[2:])
+	case "compat":
+		err = cmdCompat(os.Args[2:])
 	case "license":
 		err = cmdLicense(os.Args[2:])
 	case "body":
@@ -66,6 +68,6 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: releasecheck zip|hashzip|hashmod|commands|notes|license|body|bodycheck|checks|info|escape [flags]")
+	fmt.Fprintln(os.Stderr, "usage: releasecheck zip|hashzip|hashmod|commands|notes|compat|license|body|bodycheck|checks|info|escape [flags]")
 	os.Exit(2)
 }

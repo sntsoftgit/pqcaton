@@ -222,6 +222,50 @@ func cmdNotes(args []string) error {
 	return nil
 }
 
+// compat: 발행할 판의 판별 표 두 판에 미발행 줄이 남아 있지 않은가(IC-RC4).
+func cmdCompat(args []string) error {
+	fs := flag.NewFlagSet("compat", flag.ContinueOnError)
+	repo := fs.String("repo", ".", "repository root")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := checkCompatFiles(*repo); err != nil {
+		return err
+	}
+	fmt.Printf("✓ compat: no unreleased row in %s\n", strings.Join(compatDocs, " and "))
+	return nil
+}
+
+// compatUnreleased — 판별 표의 미발행 줄(두 판). 개발 트리의 조합을 적는 줄이고 발행할 때 판 번호로 바뀐다(IC-RC2).
+// 두 판의 표기(한국어 판 · 영어 판)를 함께 잡도록 괄호 안은 묻지 않는다.
+var compatUnreleased = regexp.MustCompile(`(?m)^\| (main ?\([^)|]*\)) \|`)
+
+// compatDocs — 판별 표 두 판.
+var compatDocs = []string{filepath.Join("docs", "compatibility.md"), filepath.Join("docs", "compatibility.ko.md")}
+
+// checkCompatFiles — 발행할 판의 판별 표에 미발행 줄이 남아 있지 않은가(IC-RC4). 남아 있으면 그 판이 함께 쓰는 pqcota가 표의
+// 판 줄에 없고, 발행판 README가 가리키는 판별 표가 아직 내지 않은 조합을 맨 위에 둔다.
+func checkCompatFiles(repo string) error {
+	for _, f := range compatDocs {
+		b, err := os.ReadFile(filepath.Join(repo, f))
+		if err != nil {
+			return err
+		}
+		if err := checkCompatReleasable(string(b)); err != nil {
+			return fmt.Errorf("%s: %w", f, err)
+		}
+	}
+	return nil
+}
+
+// checkCompatReleasable — 판별 표 한 판의 본문에 미발행 줄이 없어야 한다.
+func checkCompatReleasable(text string) error {
+	if m := compatUnreleased.FindStringSubmatch(text); m != nil {
+		return fmt.Errorf("the %q row is still in the version table: turn it into the row of the version being released", m[1])
+	}
+	return nil
+}
+
 func checkNotesAll(text, version, date string, drafts []string) error {
 	if len(drafts) == 0 {
 		return checkNotes(text, version, date, "")

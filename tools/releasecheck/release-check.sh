@@ -128,6 +128,8 @@ st_tools() {
 
 st_notes() {
 	"$WORK/rc" notes -repo "$REPO" -version "$VERSION" -date "$RELEASE_DATE" -draft-marker "$DRAFT_MARKER" -draft-marker "$DRAFT_MARKER_EN"
+	# 판별 표: 개발 중의 미발행 줄은 발행할 판의 줄로 바뀌어 있어야 한다(IC-RC4).
+	"$WORK/rc" compat -repo "$REPO"
 	# 사용권: v0.34.0부터 Licensed Work가 판을 특정한다. 옛 판 번호 · 「or later」 · 두 파일의 어긋남을 태그 전에 막는다.
 	"$WORK/rc" license -repo "$REPO" -version "$VERSION"
 	# 릴리스 본문: 영어 절 그대로, 링크는 태그 고정, 맨 위에 한국어 노트의 같은 판으로 가는 링크. 발행은 이 파일을 본문으로 쓴다.

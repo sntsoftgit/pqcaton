@@ -15,7 +15,7 @@ upstream history.
 
 ## Version table
 
-The newest version is on top. "Pinned" is the upstream version that version's `go.mod` requires. "Ruleset" is the normalization ruleset
+The newest version is on top. When the top row is `main (unreleased)`, it is the combination of the next version not yet released (the development tree's `go.mod`), and installation and the demo follow the first version row below it. That row becomes a version number at release. "Pinned" is the upstream version that version's `go.mod` requires. "Ruleset" is the normalization ruleset
 of that upstream version (`normalize.RulesetVersion`); **when it differs, the same collection results give different asset IDs and
 snapshot fingerprints**, so versions with different rulesets cannot be mixed. "End-to-end" is the upstream version the demo was run with
 from start to finish (observe → reconcile → judge → approve → generate → apply → roll back). The sources are that version's section of
@@ -35,6 +35,7 @@ from six to four. The mapping:
 
 | pqcaton | Pinned pqcota | Ruleset | End-to-end | Conditions |
 |---|---|---|---|---|
+| main (unreleased) | v0.21.0 | `pqcota-enrich/v4` | at release | The combination going into the next version. Upstream v0.21.0 keeps the ruleset, contract and fingerprint rules of v0.20.0 and adds tables and columns to the database (upstream `-init-schema` needed). Not released yet, so installation follows the v0.34.0 row below |
 | v0.34.0 | v0.20.0 | `pqcota-enrich/v4` | v0.20.0 | The upstream version, ruleset, state format, sessions and plan format are the same as v0.33.0, so the workspace and the history are used as they are. From this version the review screen is not in this repository and is distributed separately (the screen repository's version table). The public core no longer requires `pqcota-provisioning`. The demo keeps the five upstream repositories together at v0.20.0 |
 | v0.33.0 | v0.20.0 | `pqcota-enrich/v4` | v0.20.0 | The conditions are those of v0.32.0. "App connections from the history", opened from 04, reads the history and the registered endpoints of the judgment organization with the read privileges of the screen's account, so nothing more is granted. To see peers as node names, register the endpoints for the judgment organization with upstream `pqcota-hosts` (operator guide, section 6) |
 | v0.32.0 | v0.20.0 | `pqcota-enrich/v4` | v0.20.0 | Keep the five upstream repositories together at v0.20.0. The ruleset, the contract and the database tables and columns are the same as v0.16.0, so the pqcota history and the sessions and plans that v0.31.x built are used as they are (no ruleset change round is needed). Upgrade the upstream tools that load into, prune or record in the same history to v0.20.0 as well. Replace the collectors on the nodes and `collector.jar` with the v0.20.0 release assets. From v0.18.0 `pqcota-netcap` also records accepted connections, and 04 reconciles the two records of one connection as one edge. The signing keys of 03 and `PQCOTA_VERIFY_KEY` are in the collector-bound form as in v0.31.0; the screen does not handle the per-node key file (`PQCOTA_VERIFY_KEY_FILE`). The v0.20.0 release assets are "verified" in 03 |

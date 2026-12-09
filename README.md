@@ -15,7 +15,7 @@ English · [한국어](README.ko.md)
 **The place to decide what to change in a PQC migration.** [pqcota](https://github.com/randyinthedev-hash/pqcota) observes which
 cryptography your systems use; pqcaton **reconciles those observations with what your organization declared, puts what needs a decision
 in a review queue, and finalizes the decisions people make** into a plan pqcota can approve and carry out. This version is used with
-pqcota **v0.21.0** ([version table](docs/compatibility.md)).
+pqcota **v0.20.0** ([version table](docs/compatibility.md)).
 
 > **Source-available, not open source.** It is [BUSL-1.1](LICENSE): free up to 3 production managed nodes, a contract beyond that, and
 > **each release converts to Apache-2.0 four years later** ([license guide](docs/licensing.md)).
@@ -87,12 +87,12 @@ makes the pqcota history too.
 **What you need.** **Linux x86-64** (where the demo was checked end to end; macOS was not checked), Git, **Go** (the version in
 [`go.mod`](go.mod)), **Docker** and python3.
 
-**Getting it.** Put this repository and the five repositories of upstream pqcota **v0.21.0** side by side in one folder:
+**Getting it.** Put this repository and the five repositories of upstream pqcota **v0.20.0** side by side in one folder:
 
 ```bash
 mkdir pqcaton-demo && cd pqcaton-demo
 git clone --branch v0.34.0 https://github.com/sntsoftgit/pqcaton
-for r in pqcota pqcota-common pqcota-inventory pqcota-discovery pqcota-provisioning; do git clone --branch v0.21.0 https://github.com/randyinthedev-hash/$r; done
+for r in pqcota pqcota-common pqcota-inventory pqcota-discovery pqcota-provisioning; do git clone --branch v0.20.0 https://github.com/randyinthedev-hash/$r; done
 cd pqcaton/demo
 ```
 
@@ -158,7 +158,7 @@ rather than `rm`. That removes the cache for all projects, and the next build do
 
 ## Matching versions
 
-This repository is built with pqcota **v0.21.0** (`pqcota-common`, `pqcota-inventory` and `pqcota-discovery` at the
+This repository is built with pqcota **v0.20.0** (`pqcota-common`, `pqcota-inventory` and `pqcota-discovery` at the
 same tag, pinned in `go.mod`) and was checked end to end with it. pqcaton normalizes observations with
 the ruleset built into it (`pqcota-enrich/v4`) and carries those snapshot fingerprints as the evidence of plans, so upstream's
 `pqcota-ingest` and `pqcota-provision` must use the same ruleset. For pqcota v0.10.6 to v0.11.0, whose ruleset is v3, use pqcaton
