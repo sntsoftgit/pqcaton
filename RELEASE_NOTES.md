@@ -74,6 +74,61 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
+## v0.36.0: The rest of issue #5, load state of the work folder, run sources, and per-side and per-unit states, with upstream pqcota v0.21.0 (2026-12-09)
+
+**Apache-2.0 conversion: 2030-12-09** (four years from the release date)
+
+**Goal**: finish [issue #5](https://github.com/sntsoftgit/pqcaton/issues/5). v0.35.0 shipped the merge on absorbed records; the
+consumer functions that compare the work folder with the history, and the states the issue asked for item by item, are added here.
+
+### What changes for the receiving side
+
+- **pqcota: v0.21.0** ([version table](docs/compatibility.md)), the same as v0.35.0. No schema, privilege or ruleset change: the
+  workspace, sessions, plans and the record store are used as they are.
+- **`pqcaton-decide absorb -results <results-dir>`** also links each result in that folder to the observation run that produced it,
+  read from the run record an observation run leaves there. Without the flag, or for a folder without a run record (results gathered
+  outside an observation run), nothing is linked and the merge works as before.
+- **The merge states have one new reason.** A JVM deployment whose latest result is not from the node's latest JVM run is "not
+  confirmed" with `not-in-latest-run`. A JVM result without a run source keeps its detection and times, and only its participation in
+  the latest run is marked unverifiable (`Item.RunUnverifiable`). Results without run sources are never judged by a run they may not
+  have joined.
+- New fields only; nothing was renamed or removed, so library callers keep compiling.
+
+### What was built
+
+- **Load state of the work folder** (`merge.WorkFolder`, `merge.WorkFolderDir`), per source node: whether each result is stored as a
+  source result, whether one observation processed the node's whole result set under the current ruleset and asset policy (upstream
+  `NormalizeSources` → `SourcesKey` → `ObservationKey`, and `normalize.ProcessingKey`), "unverifiable" with a content check on legacy
+  history, whether the results are older than the history or the times cannot be compared, and the items of unstored results as
+  unloaded evidence with the merge's item keys.
+- **Before an observation** `merge.Unloaded` returns the chosen nodes whose work-folder results are not loaded yet, and
+  `merge.ModeFrom` says whether merging is enabled (both `PQCOTA_DSN` and `PQCATON_DSN` set) without opening a connection.
+- **Run sources**: `observerun.RunSources` reads the current-generation run record of a results folder; carried files link to the run
+  that observed them, and a carried file whose digest changed is not linked.
+- **Items**: the checked time apart from the last detection time (`CheckedNs`), the collectors, the absorbed observation numbers of
+  each piece of evidence, and the state per unit (`Item.Units`), so an external CBOM keeps its own state beside the run observations.
+- **Edges**: the merged report carries the state of each end (`Result.EdgeSides`): detected, not in the latest result, or no result
+  on that side.
+- **Lookup** (`View.Lookup`): an item's preserved evidence, removed items included, which source results can no longer be read after
+  an upstream prune, and the target observation numbers of its removals. This is also how the evidence of a finalized judgment is shown.
+- New cases IC-MG59 ~ IC-MG69. `make test-pg` now also prints the messages of failing tests (lines with the DSN are filtered).
+
+### Decisions written down for issue #5
+
+- The pqcaton record store is the preserved source of the merge rather than a cache, so the merge survives an upstream prune.
+- There is no "not detected in the latest result" state: no collector contract says what range a result covered. An item missing from
+  the latest result is "not confirmed".
+- A declared asset that was removed stays in the reconciliation as UNOBSERVED with its removal shown, until it is judged or taken out
+  of the declaration. A removed undeclared item leaves the judgment.
+- The observation run handles Linux nodes only; cng results loaded separately are merged by the same rules as other collectors.
+
+### What was checked
+
+- All tests and the Postgres tests (`make test-pg`, nothing skipped) passed.
+- The results are reported with the release gate (`make release-check`) summary when the release is approved.
+
+---
+
 ## v0.35.0: Judging on the merge of the latest results per node and collector from observations taken apart, with upstream pqcota v0.21.0 (2026-12-09)
 
 **Apache-2.0 conversion: 2030-12-09** (four years from the release date)

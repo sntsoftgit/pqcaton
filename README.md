@@ -91,7 +91,7 @@ makes the pqcota history too.
 
 ```bash
 mkdir pqcaton-demo && cd pqcaton-demo
-git clone --branch v0.35.0 https://github.com/sntsoftgit/pqcaton
+git clone --branch v0.36.0 https://github.com/sntsoftgit/pqcaton
 for r in pqcota pqcota-common pqcota-inventory pqcota-discovery pqcota-provisioning; do git clone --branch v0.21.0 https://github.com/randyinthedev-hash/$r; done
 cd pqcaton/demo
 ```
@@ -105,7 +105,7 @@ reconciliation and the governance topology are made. What it does is in
 You do not need to clone and build the pqcota repositories separately. The commands below clone and build pqcaton and show its help.
 
 ```bash
-git clone --branch v0.35.0 https://github.com/sntsoftgit/pqcaton
+git clone --branch v0.36.0 https://github.com/sntsoftgit/pqcaton
 cd pqcaton
 go build -o bin/ ./inventory/cmd/...
 ./bin/pqcaton-report -h
@@ -119,10 +119,10 @@ them to a folder on your `PATH`).
 the version, fetch from the Go module proxy and install into `go env GOBIN` (or `$(go env GOPATH)/bin` when it is empty).
 
 ```bash
-go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-report@v0.35.0
-go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-decide@v0.35.0
-go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-scope@v0.35.0
-go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-collectors@v0.35.0
+go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-report@v0.36.0
+go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-decide@v0.36.0
+go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-scope@v0.36.0
+go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-collectors@v0.36.0
 ```
 
 **The commands you built.** The review screen `pqcaton-ui` is not in this repository from v0.34.0. The screen up to v0.33.0 is in
