@@ -67,7 +67,7 @@ func TestCloseRefusesASessionWithoutPolicy(t *testing.T) {
 	before := read(t, sess)
 	plan := filepath.Join(dir, "plan.json")
 	for name, out := range map[string]string{"with -o": plan, "to stdout": ""} {
-		got, err := stdout(t, func() error { return closeSession(sess, "", "local", out, "", "") })
+		got, err := stdout(t, func() error { return closeSession(sess, "", "local", out, "", "", "", "") })
 		if !errors.Is(err, review.ErrScopePolicyMissing) || !strings.Contains(err.Error(), "open a new session") {
 			t.Errorf("%s: err = %v, want ErrScopePolicyMissing with the way out", name, err)
 		}
@@ -94,14 +94,14 @@ func TestCloseRefusesAChangedPolicy(t *testing.T) {
 	before := read(t, sess)
 	plan := filepath.Join(dir, "plan.json")
 	for name, given := range map[string]string{"another policy": b, "no -scope-assets": ""} {
-		if _, err := stdout(t, func() error { return closeSession(sess, "", "local", plan, "", given) }); !errors.Is(err, review.ErrScopePolicy) {
+		if _, err := stdout(t, func() error { return closeSession(sess, "", "local", plan, "", given, "", "") }); !errors.Is(err, review.ErrScopePolicy) {
 			t.Errorf("%s: err = %v, want ErrScopePolicy", name, err)
 		}
 	}
 	if read(t, plan) != "<absent>" || read(t, sess) != before || receiptOf(t, sess) != nil {
 		t.Fatal("a refused close wrote something")
 	}
-	if _, err := stdout(t, func() error { return closeSession(sess, "", "local", plan, "", a) }); err != nil {
+	if _, err := stdout(t, func() error { return closeSession(sess, "", "local", plan, "", a, "", "") }); err != nil {
 		t.Fatalf("close with the same policy: %v", err)
 	}
 	rc := receiptOf(t, sess)
@@ -116,7 +116,7 @@ func TestCloseWithoutPolicyRecordsTheEmptyPolicy(t *testing.T) {
 	dir := t.TempDir()
 	sess := sessionUnder(t, dir, invscope.PolicyDigest(nil))
 	plan := filepath.Join(dir, "plan.json")
-	if _, err := stdout(t, func() error { return closeSession(sess, "", "local", plan, "", "") }); err != nil {
+	if _, err := stdout(t, func() error { return closeSession(sess, "", "local", plan, "", "", "", "") }); err != nil {
 		t.Fatalf("close: %v", err)
 	}
 	rc := receiptOf(t, sess)

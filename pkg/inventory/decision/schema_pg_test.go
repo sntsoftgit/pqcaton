@@ -48,7 +48,8 @@ func TestSchemaReadyLooksOnlyAtTheResolvedTable(t *testing.T) {
 	}
 	if _, err := admin.Exec(ctx, base(fresh)+`
 		ALTER TABLE `+fresh+`.pqcota_judgments ADD COLUMN record_kind TEXT NOT NULL DEFAULT '';
-		ALTER TABLE `+fresh+`.pqcota_judgments ADD COLUMN confidence_evaluated BOOLEAN NOT NULL DEFAULT TRUE;`); err != nil {
+		ALTER TABLE `+fresh+`.pqcota_judgments ADD COLUMN confidence_evaluated BOOLEAN NOT NULL DEFAULT TRUE;
+		ALTER TABLE `+fresh+`.pqcota_judgments ADD COLUMN basis_rule TEXT NOT NULL DEFAULT '';`); err != nil {
 		t.Fatal(err)
 	}
 

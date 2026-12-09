@@ -5,6 +5,7 @@ package merge_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -12,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
 )
 
 // 시험 컨테이너 전용 롤. 배포 값이 아니다.
@@ -173,5 +176,95 @@ func TestIncompleteSchemaIsRefusedOnPostgres(t *testing.T) {
 	if !strings.Contains(msg, "run this first as the owner") || !strings.Contains(msg, "pqcaton_merge_results") ||
 		!strings.Contains(msg, "pqcaton_merge_removals") {
 		t.Fatalf("the refusal should say what to run: %s", msg)
+	}
+}
+
+// IC-MG40 — **보고서는 머지 저장소를 조회 전용으로 연다(설계안 5.11 둘째 단계).** 조회 롤로 열어 머지 기반 보고서를 만들어도
+// 행이 늘지 않고 표도 생기지 않는다. 조회 전용 핸들로 흡수하면 거절된다: 조회 롤은 권한으로, DDL · 쓰기 권한이 있는 슈퍼유저도
+// 읽기 전용 트랜잭션으로 막힌다. 표가 갖춰지지 않은 곳에서는 만들지 않고 ErrSchemaNotReady로 멈춘다(DDL 권한이 있어도).
+func TestReadOnlyOpenOnPostgres(t *testing.T) {
+	super := superDSN(t)
+	prepareRoles(t, super)
+	mine := uniqOrg("mg40")
+	w := newWorld(t, mine)
+	mustAbsorb(t, w.absorber(openPg(t, super, mine), w.polB), w.seqP)
+
+	admin, err := pgxpool.New(ctx, super)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(admin.Close)
+	state := func() (rowsN, rels int) {
+		t.Helper()
+		for _, tb := range merge.TableNames() {
+			var n int
+			if err := admin.QueryRow(ctx, `SELECT count(*) FROM `+tb+` WHERE org = $1`, string(mine)).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			rowsN += n
+		}
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM pg_class WHERE relname LIKE 'pqcaton\_merge\_%'`).Scan(&rels); err != nil {
+			t.Fatal(err)
+		}
+		return rowsN, rels
+	}
+	rows0, rels0 := state()
+
+	for _, who := range []struct{ name, dsn string }{
+		{"reader", roleDSN(t, super, readerRole)},
+		{"superuser", super},
+	} {
+		ro, err := merge.OpenPgStoreReadOnly(ctx, who.dsn, mine)
+		if err != nil {
+			t.Fatalf("%s: %v", who.name, err)
+		}
+		d := decl.Declaration{Org: string(mine), Scope: []string{"web-01"}, Nodes: []decl.Node{{Name: "web-01"}}}
+		r, err := report.BuildMerged(ctx, ro, w.led, d, w.polB.Policy)
+		if err != nil {
+			ro.Close()
+			t.Fatalf("%s: building the merged report: %v", who.name, err)
+		}
+		if un := r.Unabsorbed()["web-01"]; len(un) != 1 || un[0] != w.seqQ {
+			t.Fatalf("%s: the report shows the unabsorbed observation and does not absorb it: %v", who.name, un)
+		}
+		if _, err := w.absorber(ro, w.polB).Absorb(ctx, w.seqQ); err == nil {
+			t.Fatalf("%s: a read-only handle should not absorb", who.name)
+		}
+		ro.Close()
+		if n, rels := state(); n != rows0 || rels != rels0 {
+			t.Fatalf("%s: rows %d → %d, merge relations %d → %d; reading must not write", who.name, rows0, n, rels0, rels)
+		}
+	}
+
+	// 표가 갖춰지지 않은 스키마: 슈퍼유저로 열어도 만들지 않는다.
+	schema := strings.ReplaceAll(string(uniqOrg("pqcaton_mg40")), "-", "_")
+	t.Cleanup(func() {
+		if _, err := admin.Exec(context.Background(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`); err != nil {
+			t.Errorf("dropping the test schema %s: %v", schema, err)
+		}
+	})
+	for _, q := range []string{`CREATE SCHEMA ` + schema, `CREATE TABLE ` + schema + `.pqcaton_merge_results (org TEXT NOT NULL)`} {
+		if _, err := admin.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dsn := super
+	if strings.Contains(dsn, "?") {
+		dsn += "&search_path=" + schema
+	} else {
+		dsn += "?search_path=" + schema
+	}
+	if _, err := merge.OpenPgStoreReadOnly(ctx, dsn, mine); !errors.Is(err, merge.ErrSchemaNotReady) {
+		t.Fatalf("an incomplete schema should be refused without creating anything: %v", err)
+	}
+	var tables, cols int
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM pg_tables WHERE schemaname = $1`, schema).Scan(&tables); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema = $1`, schema).Scan(&cols); err != nil {
+		t.Fatal(err)
+	}
+	if tables != 1 || cols != 1 {
+		t.Fatalf("opening for reading changed the schema: %d tables, %d columns", tables, cols)
 	}
 }

@@ -75,6 +75,9 @@ type Session struct {
 	RulesetChange *RulesetChangeRef `json:"ruleset_change,omitempty"`
 	// ScopeChange — 이 세션이 정책 회차(기준선 · 전환)로 열렸으면 그 기록.
 	ScopeChange *ScopeChangeRef `json:"scope_change,omitempty"`
+	// Merge — 머지 기반으로 연 세션이면 그 기록(설계안 5.11). 없으면 결과 폴더 · 이 기계 스캔으로 연 세션이고, 동작은 전과
+	// 같다. 있으면 확정이 머지를 다시 만들어 이 값과 견준다([MergeRef]).
+	Merge *MergeRef `json:"merge,omitempty"`
 }
 
 // RulesetChangeRef — 규칙 전환 회차의 기록. 보고서는 세션 파일과 같은 폴더의 그 이름이다.
@@ -148,6 +151,11 @@ type Item struct {
 	// Rescan — UNOBSERVED인데 커버리지 갭으로 설명된다. **「없다」가 아니라 「못 봤다」**이므로
 	// 재수집이 먼저다(§2.6).
 	Rescan bool `json:"rescan_candidate,omitempty"`
+	// Unconfirmed — 머지 기반 세션에서만: 선언 자산을 지난 결과에서는 검출했지만 최근 결과에서 확인하지 못한 이유.
+	// 상태는 UNOBSERVED 그대로다. 근거 계산식 merge-v1의 입력이다.
+	Unconfirmed []string `json:"unconfirmed,omitempty"`
+	// Removals — 머지 기반 세션에서만: 이 자산의 머지 항목에 걸린 유효한 제거 기록의 순번. 근거 계산식 merge-v1의 입력이다.
+	Removals []int64 `json:"removals,omitempty"`
 
 	// ── 사람이 채우는 자리 ──
 	Conclusion string `json:"conclusion"`
@@ -288,6 +296,7 @@ func ItemOf(r reconcile.Reconciled, mandatory bool) Item {
 		Level: "L2",
 		State: string(r.State), Conf: r.Confidence, ConfEvaluated: r.ConfidenceEvaluated,
 		Mandatory: mandatory, Rescan: r.RescanCandidate,
+		Unconfirmed: r.Unconfirmed, Removals: r.Removals,
 	}
 }
 
@@ -476,6 +485,9 @@ func Decode(raw []byte) (Session, error) {
 	}
 	sf := w.Session
 	sf.Autopass = nil
+	if err := checkMergeRef(sf); err != nil {
+		return Session{}, err
+	}
 	if len(w.Autopass) == 0 || string(w.Autopass) == "null" {
 		return sf, nil
 	}
@@ -574,6 +586,9 @@ func Finalize(sf Session) (*Result, error) {
 		if err := RequireDecisions(it); err != nil {
 			return nil, err
 		}
+		if err := requireSnapshots(sf, it); err != nil {
+			return nil, err
+		}
 		plan = append(plan, decision.PlanItem{
 			NodeID: it.Node, RemediationClass: it.Conclusion,
 			DeployAutomationLevel: it.Level,
@@ -649,7 +664,11 @@ func Pending(sf Session) []decision.Missing {
 	}
 	// 계획 칸은 **고른 것만** 본다. 자동통과에는 결론을 요구하지 않는다.
 	for _, it := range Selected(sf) {
-		if err := RequireDecisions(it); err != nil {
+		err := RequireDecisions(it)
+		if err == nil {
+			err = requireSnapshots(sf, it)
+		}
+		if err != nil {
 			out = append(out, decision.Missing{Code: decision.MissingPlanField, Subject: it.ID, Detail: err.Error(),
 				Reason: planReason(err)})
 		}
@@ -829,9 +848,9 @@ func judgmentsOf(sf Session, decided map[string]string, now int64) []*decision.J
 		out = append(out, &decision.Judgment{
 			ID: fmt.Sprintf("%s@%d", it.ID, now), Subject: it.ID, Conclusion: c,
 			Reviewer: sf.Reviewer, Signature: sf.Signature,
-			BasisHash: BasisOf(it, sf.RulesetVersion), Confidence: it.Conf,
+			BasisHash: sf.Basis(it), Confidence: it.Conf,
 			ConfidenceEvaluated: ConfidenceEvaluated(it, sf.RulesetVersion), DecidedAt: now,
-			SessionID: sf.SessionID, RecordKind: decision.RecordJudgment,
+			SessionID: sf.SessionID, RecordKind: decision.RecordJudgment, BasisRule: sf.BasisRule(),
 		})
 	}
 	// **계획 선택 행은 계획에 고른 항목마다 난다** - 리뷰 항목이든 자동통과든. 「이 자산을 이렇게
@@ -845,9 +864,9 @@ func judgmentsOf(sf Session, decided map[string]string, now int64) []*decision.J
 		out = append(out, &decision.Judgment{
 			ID: fmt.Sprintf("%s@%d#plan", it.ID, now), Subject: it.ID,
 			Reviewer: sf.Reviewer, Signature: sf.Signature,
-			BasisHash: BasisOf(it, sf.RulesetVersion), Confidence: it.Conf,
+			BasisHash: sf.Basis(it), Confidence: it.Conf,
 			ConfidenceEvaluated: ConfidenceEvaluated(it, sf.RulesetVersion), DecidedAt: now,
-			SessionID: sf.SessionID, RecordKind: decision.RecordPlanSelection,
+			SessionID: sf.SessionID, RecordKind: decision.RecordPlanSelection, BasisRule: sf.BasisRule(),
 		})
 	}
 	return out
@@ -874,6 +893,11 @@ func judgmentsOf(sf Session, decided map[string]string, now int64) []*decision.J
 // **관측이 그대로면 몇 번을 다시 돌려도 걸리지 않는다**(§3.6, IC-D2/D3). 그래서 지문은
 // 재수집마다 흔들리는 스냅샷 id를 빼고 만든다(`reconcile.Fingerprint`).
 func BasisOf(it Item, rulesetVersion string) string {
+	return decision.HashBasis(basisParts(it, rulesetVersion)...) // HashBasis가 정렬한다 — 근거의 순서는 근거가 아니다
+}
+
+// basisParts — BasisOf의 입력 줄. 머지 기반 세션의 계산식([BasisRuleMergeV1])이 이 위에 더한다.
+func basisParts(it Item, rulesetVersion string) []string {
 	parts := []string{
 		"ruleset=" + rulesetVersion,
 		"state=" + it.State,
@@ -902,7 +926,7 @@ func BasisOf(it Item, rulesetVersion string) string {
 		}
 		parts = append(parts, p)
 	}
-	return decision.HashBasis(parts...) // HashBasis가 정렬한다 — 근거의 순서는 근거가 아니다
+	return parts
 }
 
 // evidenceOf — 항목의 근거를 계약의 꼴로. 주 근거가 앞이다. 스냅샷 참조는 **내용 지문**이다 — 이

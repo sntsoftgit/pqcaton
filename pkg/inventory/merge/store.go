@@ -197,6 +197,7 @@ func (m *MemStore) Rows(_ context.Context) (*Rows, error) {
 func cloneResult(r ResultRecord) ResultRecord {
 	r.CoveredLayers = emptyNil(slices.Clone(r.CoveredLayers))
 	r.MissingLayers = emptyNil(slices.Clone(r.MissingLayers))
+	r.NodeNames = emptyNil(slices.Clone(r.NodeNames))
 	return r
 }
 

@@ -30,6 +30,7 @@ import (
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/resultio"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/reconcile"
 )
 
@@ -79,6 +80,13 @@ type Result struct {
 	// 노드(선언 이름, 결과를 읽은 순서). 옛 수집기의 결과일 수도, provider를 보지 못한 수집일 수도 있어 **판을 단정하지 않는다.**
 	// JCA 결과가 아예 없는 노드는 들지 않는다(그것은 JCA를 관측하지 않은 것이다).
 	JCAUnconfirmed []string
+
+	// Merge — 머지 기반 대조(FromMerge)면 그 머지. 버전 · 처리 조건 · 상류 상태(흡수하지 않은 관측, 원문 조회 불가)를 든다.
+	// 스냅샷 보고서(BuildWith)면 nil이다.
+	Merge *merge.View
+	// Past — 머지 기반 대조에서 최근 결과에서 검출하지 못한 미선언 항목(설계안 5.11 결정 2). 대조 상태가 없고 필수 판정에
+	// 들지 않는다.
+	Past []PastItem
 
 	// Skipped — 읽지 못한 결과 파일. **알리지 않고 넘기지 않는다** — 빠진 노드를 모르면
 	// 「관측 안 됨」과 「못 읽음」이 뒤섞인다.
@@ -178,11 +186,7 @@ func BuildWith(dir string, d decl.Declaration, policy *scope.AssetPolicy) (*Resu
 		}
 	}
 
-	declaredAssets := make([]reconcile.AssetKey, 0, len(d.Assets))
-	for _, a := range d.Assets {
-		declaredAssets = append(declaredAssets, reconcile.AssetKey{
-			Org: org.ID(orgName), NodeID: a.Node, Runtime: a.Runtime, Component: a.Component})
-	}
+	declaredAssets := declaredAssetKeys(d)
 	if out.Assets, err = eng.Reconcile(declaredAssets, observedAssets, excludedAssets, out.AssetGapsByNode); err != nil {
 		return nil, err
 	}
@@ -198,30 +202,55 @@ func BuildWith(dir string, d decl.Declaration, policy *scope.AssetPolicy) (*Resu
 	// 받은 쪽 기록(상류 v0.18.0부터)에서는 연결을 연 노드가 이어진다.
 	ResolveEdgeDsts(observedEdges, d.Nodes)
 
-	// 선언의 줄마다 어느 노드의 기대인지를 함께 넘긴다. 같은 통신에 여는 쪽 줄과 받는 쪽 줄이 따로 있어도 통신은 한 건이다.
-	declaredEdges := make([]reconcile.DeclaredEdge, 0, len(d.Edges))
-	declaredKeys := map[reconcile.EdgeKey]bool{}
+	declaredEdges, declaredKeys := declaredEdgesOf(d)
+	scope := scopeOf(d)
+	if out.Edges, err = eng.ReconcileEdgesBySide(declaredEdges, observedEdges, scope, nil); err != nil {
+		return nil, err
+	}
+	out.UnconfirmedEdges = reconcile.UnconfirmedEdges(observedEdges, scope)
+
+	out.tally(d, covered, len(declaredAssets), len(declaredKeys))
+	return out, nil
+}
+
+// declaredAssetKeys — 선언의 자산을 대조의 키로.
+func declaredAssetKeys(d decl.Declaration) []reconcile.AssetKey {
+	out := make([]reconcile.AssetKey, 0, len(d.Assets))
+	for _, a := range d.Assets {
+		out = append(out, reconcile.AssetKey{Org: org.ID(d.OrgOrDefault()), NodeID: a.Node, Runtime: a.Runtime, Component: a.Component})
+	}
+	return out
+}
+
+// declaredEdgesOf — 선언의 줄마다 어느 노드의 기대인지를 함께 넘긴다. 같은 통신에 여는 쪽 줄과 받는 쪽 줄이 따로 있어도
+// 통신은 한 건이다(keys).
+func declaredEdgesOf(d decl.Declaration) (edges []reconcile.DeclaredEdge, keys map[reconcile.EdgeKey]bool) {
+	keys = map[reconcile.EdgeKey]bool{}
 	for _, e := range d.Edges {
 		de := reconcile.DeclaredEdge{Key: reconcile.EdgeKey{
-			Org: org.ID(orgName), Src: e.Src, Dst: e.Dst, Port: e.Port, Proto: e.Proto}}
+			Org: org.ID(d.OrgOrDefault()), Src: e.Src, Dst: e.Dst, Port: e.Port, Proto: e.Proto}}
 		switch e.ExpectAt {
 		case decl.ExpectSrc:
 			de.Side = reconcile.DeclAtSrc
 		case decl.ExpectDst:
 			de.Side = reconcile.DeclAtDst
 		}
-		declaredEdges = append(declaredEdges, de)
-		declaredKeys[de.Key] = true
+		edges = append(edges, de)
+		keys[de.Key] = true
 	}
+	return edges, keys
+}
+
+func scopeOf(d decl.Declaration) map[string]bool {
 	scope := map[string]bool{}
 	for _, n := range d.Scope {
 		scope[n] = true
 	}
-	if out.Edges, err = eng.ReconcileEdgesBySide(declaredEdges, observedEdges, scope, nil); err != nil {
-		return nil, err
-	}
-	out.UnconfirmedEdges = reconcile.UnconfirmedEdges(observedEdges, scope)
+	return scope
+}
 
+// tally — 대조가 끝난 뒤 미관측 노드 · 재수집 후보 · 센 것을 채운다. 스냅샷 보고서와 머지 기반 대조가 같이 쓴다.
+func (out *Result) tally(d decl.Declaration, covered map[string]bool, declaredAssets, declaredEdges int) {
 	for _, n := range d.Scope {
 		if !covered[n] {
 			out.Uncovered[n] = true
@@ -242,8 +271,7 @@ func BuildWith(dir string, d decl.Declaration, policy *scope.AssetPolicy) (*Resu
 			out.ObservedEdges++
 		}
 	}
-	out.DeclaredAssets, out.DeclaredEdges = len(declaredAssets), len(declaredKeys)
-	return out, nil
+	out.DeclaredAssets, out.DeclaredEdges = declaredAssets, declaredEdges
 }
 
 // Counts — 3-상태별 자산 수와 자동통과 후보 수.
@@ -377,8 +405,15 @@ func jcaServicesUnconfirmed(res *discoveryv1.CollectionResult) bool {
 func ResolveAssetNode(res *discoveryv1.CollectionResult, nodes []decl.Node) string {
 	id := res.GetEnvelope().GetTargetNodeId()
 	m := res.GetEnvelope().GetMachine()
-	seen := []string{id, m.GetFqdn(), shortHost(m.GetFqdn()), m.GetMachineId(), m.GetSelfAssignedId()}
+	if name, ok := resolveNode([]string{id, m.GetFqdn(), shortHost(m.GetFqdn()), m.GetMachineId(), m.GetSelfAssignedId()}, nodes); ok {
+		return name
+	}
+	return id
+}
 
+// resolveNode — 관측이 부른 이름들(seen, 앞의 것이 먼저)을 선언 노드에 맞댄다. 스냅샷 보고서와 머지 기반 대조가 같은
+// 규칙을 쓴다. 어디에도 안 걸리면 ok가 거짓이다.
+func resolveNode(seen []string, nodes []decl.Node) (string, bool) {
 	// **이름이 관측 이름보다 우선한다.** 그리고 겹친 관측 이름은 먼저 적힌 노드가 가진다 —
 	// 겹친다는 사실 자체는 `decl.Check`가 짚는다(ObservedAsTwice). 여기서 뒤에 적힌
 	// 것으로 뒤집으면 같은 파일이 순서만 바뀌어도 자산이 다른 노드에 붙는다.
@@ -405,10 +440,10 @@ func ResolveAssetNode(res *discoveryv1.CollectionResult, nodes []decl.Node) stri
 			continue
 		}
 		if name, ok := byName[strings.ToLower(s)]; ok {
-			return name
+			return name, true
 		}
 	}
-	return id
+	return "", false
 }
 
 // shortHost — `web-gw.corp.example`의 `web-gw`. 선언에는 짧은 이름을 적고 관측은 fqdn으로

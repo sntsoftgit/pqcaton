@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS pqcaton_merge_results (
     collected_at_ns BIGINT,
     covered_layers  TEXT[] NOT NULL,
     missing_layers  TEXT[] NOT NULL,
+    node_names      TEXT[] NOT NULL,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (org, hash_rule, result_hash)
 );
@@ -127,7 +128,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_pqcaton_merge_cancel_once ON pqcaton_merge
 // mergeTables — 표마다 이 판이 읽고 쓰는 열. 스키마 확인은 이것으로 열이 다 있는지 센다.
 var mergeTables = map[string][]string{
 	"pqcaton_merge_results": {"org", "hash_rule", "result_hash", "node_id", "collector", "unit_key", "unit_weak",
-		"is_gap", "collected_at_ns", "covered_layers", "missing_layers", "created_at"},
+		"is_gap", "collected_at_ns", "covered_layers", "missing_layers", "node_names", "created_at"},
 	"pqcaton_merge_processing": {"org", "hash_rule", "result_hash", "processing_key", "ruleset", "detections", "created_at"},
 	"pqcaton_merge_detections": {"org", "hash_rule", "result_hash", "processing_key", "item_kind", "item_key", "evidence_id",
 		"node_id", "managed", "summary", "created_at"},
@@ -177,6 +178,19 @@ type PgStore struct {
 // NewPgStore — 조직을 지정해 연다. 표가 없으면 만들고(DDL 권한이 있을 때), 없는데 만들 수도 없으면 무엇을
 // 소유자로 돌려야 하는지 알리고 멈춘다. RLS가 물지 않는 롤이면 PQCATON_REQUIRE_RLS=1일 때 열지 않는다.
 func NewPgStore(ctx context.Context, dsn string, o org.ID) (*PgStore, error) {
+	return openPg(ctx, dsn, o, false)
+}
+
+// ErrSchemaNotReady — 조회 전용으로 열었는데 머지 표가 갖춰져 있지 않다. 조회 전용 열기는 표를 만들지 않는다.
+var ErrSchemaNotReady = errors.New("the merge tables are not in place; opening for reading does not create them")
+
+// OpenPgStoreReadOnly — 조회 전용으로 연다(보고서). 표를 만들거나 보완하지 않고(DDL 없음) 갖춰졌는지만 본다. 연결은
+// 읽기 전용 트랜잭션으로 두어, 이 핸들로 흡수 · 제거를 부르면 DB가 거절한다. RLS 확인은 NewPgStore와 같다.
+func OpenPgStoreReadOnly(ctx context.Context, dsn string, o org.ID) (*PgStore, error) {
+	return openPg(ctx, dsn, o, true)
+}
+
+func openPg(ctx context.Context, dsn string, o org.ID, readOnly bool) (*PgStore, error) {
 	if o == "" {
 		return nil, org.ErrEmpty
 	}
@@ -185,14 +199,29 @@ func NewPgStore(ctx context.Context, dsn string, o org.ID) (*PgStore, error) {
 		return nil, err
 	}
 	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
-		_, err := c.Exec(ctx, "SELECT set_config($1, $2, false)", decision.OrgSetting, string(o))
-		return err
+		if _, err := c.Exec(ctx, "SELECT set_config($1, $2, false)", decision.OrgSetting, string(o)); err != nil {
+			return err
+		}
+		if readOnly {
+			_, err := c.Exec(ctx, "SET default_transaction_read_only = on")
+			return err
+		}
+		return nil
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
-	if err := ensureSchema(ctx, pool); err != nil {
+	if readOnly {
+		missing, err := schemaMissing(ctx, pool)
+		if err == nil && len(missing) > 0 {
+			err = fmt.Errorf("%w (%v): absorb first (pqcaton-decide absorb), or have the owner create them", ErrSchemaNotReady, missing)
+		}
+		if err != nil {
+			pool.Close()
+			return nil, err
+		}
+	} else if err := ensureSchema(ctx, pool); err != nil {
 		pool.Close()
 		return nil, err
 	}
@@ -307,10 +336,11 @@ func (p *PgStore) Absorb(ctx context.Context, in *AbsorbInput) (bool, error) {
 			at = r.CollectedAtNs
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO pqcaton_merge_results
-			(org, hash_rule, result_hash, node_id, collector, unit_key, unit_weak, is_gap, collected_at_ns, covered_layers, missing_layers)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING`,
+			(org, hash_rule, result_hash, node_id, collector, unit_key, unit_weak, is_gap, collected_at_ns, covered_layers, missing_layers,
+			 node_names)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING`,
 			p.org, r.Source.HashRule, r.Source.Hash, r.NodeID, r.Collector, r.UnitKey, r.UnitWeak, r.IsGap, at,
-			nonNil(r.CoveredLayers), nonNil(r.MissingLayers)); err != nil {
+			nonNil(r.CoveredLayers), nonNil(r.MissingLayers), nonNil(r.NodeNames)); err != nil {
 			return false, fmt.Errorf("absorbing result %s: %w", r.Source, err)
 		}
 	}
@@ -459,11 +489,11 @@ func (p *PgStore) Rows(ctx context.Context) (*Rows, error) {
 	defer tx.Rollback(ctx) //nolint:errcheck
 	out := &Rows{}
 	if err := scanAll(ctx, tx, `SELECT hash_rule, result_hash, node_id, collector, unit_key, unit_weak, is_gap,
-		coalesce(collected_at_ns, 0), covered_layers, missing_layers FROM pqcaton_merge_results WHERE org=$1`, p.org,
+		coalesce(collected_at_ns, 0), covered_layers, missing_layers, node_names FROM pqcaton_merge_results WHERE org=$1`, p.org,
 		func(row pgx.Rows) error {
 			var r ResultRecord
 			if err := row.Scan(&r.Source.HashRule, &r.Source.Hash, &r.NodeID, &r.Collector, &r.UnitKey, &r.UnitWeak, &r.IsGap,
-				&r.CollectedAtNs, &r.CoveredLayers, &r.MissingLayers); err != nil {
+				&r.CollectedAtNs, &r.CoveredLayers, &r.MissingLayers, &r.NodeNames); err != nil {
 				return err
 			}
 			out.Results = append(out.Results, cloneResult(r))

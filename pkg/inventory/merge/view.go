@@ -15,6 +15,8 @@ import (
 
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
+
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/reconcile"
 )
 
 // 상류 조회 일관성과 머지 버전(설계안 5.6). 흡수한 기록에 상류의 지금 상태(남은 관측, 정리 기록, 옛 관측의 스냅샷)를
@@ -80,6 +82,38 @@ type View struct {
 	Unavailable []SourceID
 	Version     string
 	Attempts    int // 상류를 읽은 횟수
+	// Locations — 근거마다 그것을 **같은 내용으로** 담은 상류 스냅샷의 위치(설계안 5.11 셋째 단계). 계획의 근거가 상류의
+	// 어느 스냅샷 상태에서 나왔는지를 이것으로 댄다. 그런 스냅샷이 없는 근거는 들지 않는다.
+	Locations map[EvidenceRef]Location
+}
+
+// EvidenceRef — 자산 근거 하나의 식별: 원천 결과 · finding id · 내용 지문(reconcile.Fingerprint).
+//
+// 원천 결과만으로 스냅샷을 고르지 않는다. 상류는 한 관측에 묶인 결과들을 한 번에 정규화하고, 같은 finding id가 두 결과에
+// 있으면 최근 것 하나만 남긴다. 그러면 원천 결과가 그 관측에 이어져 있어도 스냅샷에 든 finding은 다른 결과의 내용이라,
+// 계획이 근거와 다른 상태를 가리킨다.
+type EvidenceRef struct {
+	Source      SourceID
+	FindingID   string
+	Fingerprint string
+}
+
+// Location — 근거를 같은 내용으로 담은 상류 스냅샷의 위치.
+type Location struct {
+	Seq            int64  // 그 관측의 순번
+	SourceNodeID   string // 관측의 노드(이력이 스냅샷을 저장한 이름)
+	Digest         string // history.ContentHashV1
+	RulesetVersion string // 그 스냅샷의 규칙 판
+}
+
+// LocationOf — 검출 d를 같은 내용으로 담은 스냅샷 위치. 관리 자산 근거만 위치가 있다(정책이 뺀 근거는 스냅샷에 들지 않고,
+// 통신은 계획의 근거가 아니다).
+func (v *View) LocationOf(d DetectionRecord) (Location, bool) {
+	if d.Kind != ItemAsset || !d.Managed || d.Summary.FindingID == "" || d.Summary.Fingerprint == "" {
+		return Location{}, false
+	}
+	l, ok := v.Locations[EvidenceRef{Source: d.Source, FindingID: d.Summary.FindingID, Fingerprint: d.Summary.Fingerprint}]
+	return l, ok
 }
 
 // Build — 대상 노드(관측 쪽 이름)의 머지를 만든다. 선언 노드와 그 observed_as를 관측 쪽 이름으로 펴는 것은 호출하는
@@ -118,7 +152,97 @@ func Build(ctx context.Context, store Store, hist History, nodes []string, pk st
 	v := &View{Org: store.Org(), Nodes: nodes, ProcessingKey: pk, Attempts: attempts, Merged: Compute(rows, pk)}
 	v.annotate(up, rows)
 	v.Version = version(v, up, rows)
+	if v.Locations, err = locate(hist, up, rows, pk); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrQueryFailed, err)
+	}
 	return v, nil
+}
+
+// locate — 관리 자산 근거마다 그것을 같은 finding id · 같은 내용 지문으로 담은 스냅샷을 찾는다. 후보는 그 근거의 원천 결과를
+// 현재 처리 조건(pk)으로 재현해 흡수했고, 상류에서 일관되게 읽은 목록(up)에 있는 관측이다. 늦은 관측부터 보고 처음 맞는 것을
+// 고른다. 스냅샷을 읽을 수 없거나(보존 정리) 어느 후보에도 같은 내용이 없으면 그 근거는 위치가 없다. 지문을 짐작하지 않는다.
+func locate(hist History, up *upstreamRead, rows *Rows, pk string) (map[EvidenceRef]Location, error) {
+	obs := map[int64]history.Observation{}
+	for _, list := range up.obs {
+		for _, o := range list {
+			obs[o.Seq] = o
+		}
+	}
+	current := map[int64]bool{}
+	for _, a := range rows.Absorptions {
+		if a.Reproduced && a.ProcessingKey == pk {
+			if _, ok := obs[a.Seq]; ok {
+				current[a.Seq] = true
+			}
+		}
+	}
+	candidates := map[SourceID][]int64{}
+	for _, s := range rows.AbsorbedSources {
+		if current[s.Seq] && !slices.Contains(candidates[s.Source], s.Seq) {
+			candidates[s.Source] = append(candidates[s.Source], s.Seq)
+		}
+	}
+	wanted := map[SourceID][]EvidenceRef{}
+	for _, d := range rows.Detections {
+		if d.ProcessingKey != pk || d.Kind != ItemAsset || !d.Managed || d.Summary.FindingID == "" || d.Summary.Fingerprint == "" {
+			continue
+		}
+		ref := EvidenceRef{Source: d.Source, FindingID: d.Summary.FindingID, Fingerprint: d.Summary.Fingerprint}
+		if !slices.Contains(wanted[d.Source], ref) {
+			wanted[d.Source] = append(wanted[d.Source], ref)
+		}
+	}
+	type content struct {
+		readable bool
+		digest   string
+		findings map[string]string // finding id → 내용 지문
+	}
+	snaps := map[string]content{}
+	read := func(id string) (content, error) {
+		if c, ok := snaps[id]; ok {
+			return c, nil
+		}
+		snap, err := hist.ByID(id)
+		if err != nil {
+			return content{}, err
+		}
+		c := content{}
+		if snap != nil {
+			c = content{readable: true, digest: history.ContentHashV1(snap), findings: map[string]string{}}
+			for _, f := range snap.Findings {
+				c.findings[f.GetId()] = reconcile.Fingerprint(f)
+			}
+		}
+		snaps[id] = c
+		return c, nil
+	}
+	out := map[EvidenceRef]Location{}
+	for src, refs := range wanted {
+		seqs := candidates[src]
+		slices.SortFunc(seqs, func(a, b int64) int { return cmp.Compare(b, a) })
+		left := slices.Clone(refs)
+		for _, seq := range seqs {
+			if len(left) == 0 {
+				break
+			}
+			o := obs[seq]
+			c, err := read(o.SnapshotID)
+			if err != nil {
+				return nil, err
+			}
+			if !c.readable {
+				continue
+			}
+			left = slices.DeleteFunc(left, func(r EvidenceRef) bool {
+				if fp, ok := c.findings[r.FindingID]; ok && fp == r.Fingerprint {
+					out[r] = Location{Seq: seq, SourceNodeID: o.NodeID, Digest: c.digest, RulesetVersion: o.RulesetVersion}
+					return true
+				}
+				return false
+			})
+		}
+	}
+	return out, nil
 }
 
 var errChanged = errors.New("changed while reading")

@@ -151,6 +151,13 @@ type Reconciled struct {
 	ConfidenceEvaluated bool
 	NeedsReview         bool // UNDECLARED·UNOBSERVED은 사람 판정 필수(§3.5 MANUAL)
 	RescanCandidate     bool // UNOBSERVED인데 커버리지 갭으로 설명됨 → 재수집 후보(§3.3, §2.6)
+	// Unconfirmed — 머지 기반 대조에서만 쓴다. 선언한 자산을 과거 결과에서는 검출했지만 최근 결과에서 확인하지 못했거나
+	// (확인 못 함) 시각이 없어 견줄 수 없다(확인 불가). 값은 그 이유들이고, 비면 일반 UNOBSERVED다. **대조 상태는
+	// UNOBSERVED 그대로다**: 상류 계약의 대조 상태는 셋뿐이다. 판정 대기열에는 필수로 남는다.
+	Unconfirmed []string
+	// Removals — 머지 기반 대조에서만 쓴다. 이 자산의 머지 항목에 걸린, 취소되지 않은 제거 기록의 순번(오름차순). 판정
+	// 근거에 든다(근거 계산식 pqcaton-basis/merge-v1): 제거가 걸리거나 취소되면 같은 관측이어도 판정을 다시 본다.
+	Removals []int64
 }
 
 // NodeGaps — 노드 → 그 노드의 완전성 맵에서 빠진 계층([GapLayers]). **노드별로 둔다** - 합치면

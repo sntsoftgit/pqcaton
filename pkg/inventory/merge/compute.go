@@ -116,6 +116,10 @@ type Unit struct {
 	Conflict bool
 	// LatestState — 최근 결과(충돌이 아닐 때)가 현재 처리 조건으로 어떤 상태인가.
 	LatestState ProcessingState
+	// Collector · Covered · Missing — 최근 결과의 수집기와 덮은 · 빠진 계층. 충돌이면 최근 결과들을 합친 것이다(정렬,
+	// 중복 없음). 최근 결과가 없으면 빈다. 대조가 노드의 관측 계층을 셀 때 쓴다.
+	Collector        string
+	Covered, Missing []string
 }
 
 // Gap — 배포본을 알 수 없는 JVM 관측 실패. 어느 배포본에도 붙이지 않고 노드 경고로 보인다.
@@ -146,6 +150,9 @@ type Merged struct {
 	Units         []Unit
 	Gaps          []Gap
 	Unprocessed   []ResultStatus
+	// NodeNames — 노드 id → 그 노드의 결과 기록들이 들고 온 다른 이름(합친 것). 순서는 결과 기록의 순서(원천 결과 식별순)와
+	// 기록 안의 순서(fqdn · 짧은 호스트명 · machine-id · 수집기가 붙인 id)다. 다른 이름이 없는 노드는 없다.
+	NodeNames map[string][]string
 }
 
 type unitID struct{ node, key string }
@@ -157,6 +164,14 @@ func Compute(rows *Rows, pk string) *Merged {
 	results := map[SourceID]ResultRecord{}
 	for _, r := range rows.Results {
 		results[r.Source] = r
+		for _, n := range r.NodeNames {
+			if m.NodeNames == nil {
+				m.NodeNames = map[string][]string{}
+			}
+			if !slices.Contains(m.NodeNames[r.NodeID], n) {
+				m.NodeNames[r.NodeID] = append(m.NodeNames[r.NodeID], n)
+			}
+		}
 	}
 	processed := map[SourceID]bool{}
 	for _, p := range rows.Processing {
@@ -209,6 +224,15 @@ func Compute(rows *Rows, pk string) *Merged {
 		if len(u.Latest) == 1 {
 			u.LatestState = stateOf(rows, u.Latest[0], pk, processed)
 		}
+		for _, id := range u.Latest {
+			r := results[id]
+			u.Collector = cmp.Or(u.Collector, r.Collector)
+			u.Covered = append(u.Covered, r.CoveredLayers...)
+			u.Missing = append(u.Missing, r.MissingLayers...)
+		}
+		slices.Sort(u.Covered)
+		slices.Sort(u.Missing)
+		u.Covered, u.Missing = slices.Compact(u.Covered), slices.Compact(u.Missing)
 		m.Units = append(m.Units, *u)
 	}
 	slices.SortFunc(m.Units, func(a, b Unit) int {

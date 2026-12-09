@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// SourceID — 원천 결과 하나의 식별(상류 원장과 같은 값, upstream.SourceOf).
+// SourceID — 원천 결과 하나의 식별(상류 원장과 같은 값, resultid.Of).
 type SourceID struct {
 	HashRule string
 	Hash     string
@@ -59,6 +59,10 @@ type ResultRecord struct {
 	Source    SourceID
 	NodeID    string // 봉투의 대상 노드(원천 노드)
 	Collector string // 봉투의 수집기 ID
+	// NodeNames — 봉투가 들고 온 노드의 다른 이름(fqdn · 짧은 호스트명 · machine-id · 수집기가 붙인 id). 대상 노드 id와
+	// 같은 값과 빈 값은 빼고, 처음 순서를 지킨다. 대조가 선언 노드로 잇는 규칙(이름 · 관측 이름과 대소문자 무시로 맞대기)이
+	// 스냅샷 보고서와 같으려면 이 이름들이 있어야 한다. 옛 관측의 스냅샷 기록에는 없다.
+	NodeNames []string
 	// UnitKey — 기준 단위(5.2). 수집기 하나가 노드마다 단위 하나인 경우는 수집기 ID다. JVM은 배포본마다
 	// 결과가 하나이므로 「수집기 ID / 키 종류 / 배포본 키」다.
 	UnitKey string

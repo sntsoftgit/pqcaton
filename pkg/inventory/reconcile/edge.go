@@ -47,6 +47,9 @@ type ReconciledEdge struct {
 	// SrcRescan · DstRescan — 그쪽 노드의 네트워크 수집이 불완전했고, 그쪽에서 이 통신을 기대했는데 보지 못했다
 	// ([MarkEdgeRescan]). 다른 쪽에서 같은 통신을 봤어도 그쪽은 재수집 후보다.
 	SrcRescan, DstRescan bool
+	// Unconfirmed — 머지 기반 대조에서만 쓴다. 선언한 통신을 과거 결과에서는 관측했지만 최근 결과에서 확인하지 못한
+	// 이유들([Reconciled.Unconfirmed]와 같다). 비면 일반 UNOBSERVED다.
+	Unconfirmed []string
 }
 
 // Observed — 어느 쪽에서든 관측된 통신인가. 쪽별 선언에서는 관측된 통신도 State가 UNOBSERVED일 수 있다(선언한 쪽에서는
@@ -319,6 +322,17 @@ func observedEdgeKey(o org.ID, oe *discoveryv1.ObservedEdge, side edgeSide, scop
 		return key, offPeer, false
 	}
 	return key, false, offPeer
+}
+
+// EdgeKeyOf — 관측 기록 하나가 대조에서 갖는 엣지 키(연 쪽 → 받은 쪽). 역할을 확인하지 못한 기록은 ok가 거짓이다.
+// 머지 기반 대조가 최근 결과에서 확인하지 못한 통신을 선언과 견줄 때 쓴다. 키를 만드는 규칙은 대조와 같은 하나다.
+func EdgeKeyOf(o org.ID, oe *discoveryv1.ObservedEdge, scope map[string]bool) (key EdgeKey, ok bool) {
+	side := sideOf(oe)
+	if side == sideUnconfirmed {
+		return EdgeKey{}, false
+	}
+	key, _, _ = observedEdgeKey(o, oe, side, scope)
+	return key, true
 }
 
 // edgePeer — 기록의 상대. 노드로 이어졌으면 그 ID, 아니면 원시 주소다. 잇지 못했거나 스코프 마스터에 없으면 off-scope다.

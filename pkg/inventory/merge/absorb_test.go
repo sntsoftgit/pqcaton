@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	commonv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/common/v1"
 	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
@@ -443,7 +444,8 @@ func TestNoRetryOfTheSameObservation(t *testing.T) {
 }
 
 // IC-MG10 — **결과 기록은 기준 단위와 시각을 그대로 담는다.** JVM은 배포본 키까지가 단위이고 약한 키를 표시한다. 배포본을 알 수
-// 없는 실패는 어느 배포본에도 붙이지 않는다. 시각은 나노초까지 남는다(Postgres 시각 형식은 마이크로초에서 자른다).
+// 없는 실패는 어느 배포본에도 붙이지 않는다. 시각은 나노초까지 남는다(Postgres 시각 형식은 마이크로초에서 자른다). 봉투의 다른
+// 노드 이름(fqdn · 짧은 호스트명 · machine-id · 수집기가 붙인 id)은 대상 노드 id와 같은 것과 빈 것을 빼고 그 순서로 남는다.
 func TestResultRecordUnitsAndTime(t *testing.T) {
 	for _, k := range storeKinds() {
 		t.Run(k.name, func(t *testing.T) {
@@ -451,6 +453,7 @@ func TestResultRecordUnitsAndTime(t *testing.T) {
 			led := ledgerIn(t, o)
 			fine := opensslResult("app-01", 0, "libssl")
 			fine.Envelope.CollectedAt = timestamppb.New(time.Unix(1700000400, 123456789))
+			fine.Envelope.Machine = &commonv1.MachineIdentity{Fqdn: "app-01.corp.example", MachineId: "mid-9", SelfAssignedId: "app-01"}
 			strong := jvmResult("app-01", 1700000401, "systemd-unit", "pay.service")
 			weak := jvmResult("app-01", 1700000402, "jar-name", "pay.jar")
 			gap := gapResult("app-01", 1700000403)
@@ -461,10 +464,11 @@ func TestResultRecordUnitsAndTime(t *testing.T) {
 			for _, r := range rows(t, s).Results {
 				by[r.Source] = r
 			}
-			if r := by[idOf(fine)]; r.CollectedAtNs != 1700000400123456789 || r.UnitKey != "openssl-collector" {
+			if r := by[idOf(fine)]; r.CollectedAtNs != 1700000400123456789 || r.UnitKey != "openssl-collector" ||
+				!reflect.DeepEqual(r.NodeNames, []string{"app-01.corp.example", "mid-9"}) {
 				t.Fatalf("openssl: %+v", r)
 			}
-			if r := by[idOf(strong)]; r.UnitKey != "jvm-collector/systemd-unit/pay.service" || r.UnitWeak || r.IsGap {
+			if r := by[idOf(strong)]; r.UnitKey != "jvm-collector/systemd-unit/pay.service" || r.UnitWeak || r.IsGap || r.NodeNames != nil {
 				t.Fatalf("jvm: %+v", r)
 			}
 			if r := by[idOf(weak)]; r.UnitKey != "jvm-collector/jar-name/pay.jar" || !r.UnitWeak {

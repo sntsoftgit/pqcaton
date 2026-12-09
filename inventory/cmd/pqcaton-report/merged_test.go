@@ -1,0 +1,227 @@
+// SPDX-FileCopyrightText: 2026 S&T Soft Co., Ltd.
+// SPDX-License-Identifier: BUSL-1.1
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	commonv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/common/v1"
+	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
+	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/ingest"
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/upstream"
+)
+
+type memHistory struct{ *history.MemStore }
+
+func (memHistory) Close() {}
+
+type memMerge struct{ *merge.MemStore }
+
+func (memMerge) Close() {}
+
+// IC-MG43 — **머지 보고서는 명시해 고르고, 흡수하지 않으며, 흡수를 안내한다(설계안 5.11 결정 3 · 둘째 단계).** -merged의 위치
+// 인자는 선언 하나다: 결과 폴더를 함께 주거나 폴더를 주면 거절한다. 연결 설정이 비면 빠진 이름을 모두 알린다. 흡수하지 않은
+// 관측이 있으면 보고서는 그것을 흡수하지 않고, 조직 · 대상 노드 · 정책과 흡수 명령을 안내한다. 안내와 보고서 어디에도 연결
+// 문자열(비밀번호 포함)은 나오지 않는다.
+func TestMergedReport(t *testing.T) {
+	dir := t.TempDir()
+	if err := mergedArgs([]string{dir, "declaration.json"}); !errors.Is(err, errMergedArgs) {
+		t.Fatalf("a results folder with -merged: %v", err)
+	}
+	if err := mergedArgs([]string{dir}); !errors.Is(err, errMergedArgs) {
+		t.Fatalf("a folder as the declaration: %v", err)
+	}
+	if err := mergedArgs([]string{"declaration.json"}); err != nil {
+		t.Fatal(err)
+	}
+
+	d := decl.Declaration{Scope: []string{"web-01"}, Nodes: []decl.Node{{Name: "web-01"}}}
+	t.Setenv(upstream.DSNEnv, "")
+	t.Setenv(decision.DSNEnv, "")
+	if _, err := buildMerged(d, nil, "local", ""); err == nil ||
+		!strings.Contains(err.Error(), upstream.DSNEnv) || !strings.Contains(err.Error(), decision.DSNEnv) {
+		t.Fatalf("both missing settings should be named: %v", err)
+	}
+
+	const secret = "postgres://reader:s3cret-pass@db.internal:5432/pqcaton"
+	t.Setenv(upstream.DSNEnv, secret)
+	t.Setenv(decision.DSNEnv, secret)
+	led, err := history.NewMemStoreIn("local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := merge.NewMemStore(org.ID("local"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oh, os_ := openMergedHistory, openMergedStore
+	t.Cleanup(func() { openMergedHistory, openMergedStore = oh, os_ })
+	openMergedHistory = func(string, string) (mergedHistory, error) { return memHistory{led}, nil }
+	openMergedStore = func(context.Context, string, org.ID) (mergedStore, error) { return memMerge{st}, nil }
+
+	res := &discoveryv1.CollectionResult{
+		Envelope: &commonv1.Envelope{TargetNodeId: "node:ab12", CollectorId: "openssl-collector",
+			CollectedAt: timestamppb.New(time.Unix(1700000100, 0).UTC()), Machine: &commonv1.MachineIdentity{Fqdn: "web-01"},
+			DetectionMethod: commonv1.DetectionMethod_DETECTION_METHOD_RUNTIME_INTROSPECTION},
+		Completeness: &commonv1.Completeness{LayersCovered: []commonv1.CollectionLayer{commonv1.CollectionLayer_COLLECTION_LAYER_PROCESS}},
+	}
+	if _, err := ingest.IngestWith([]*discoveryv1.CollectionResult{res}, ingest.IngestOptions{
+		SnapshotPrefix: "r", RulesetVersion: normalize.RulesetVersion, Store: led}); err != nil {
+		t.Fatal(err)
+	}
+	obs, err := led.Observations("node:ab12")
+	if err != nil || len(obs) != 1 {
+		t.Fatalf("observations %v %v", obs, err)
+	}
+	r, err := buildMerged(d, nil, "local", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := st.Rows(context.Background()); len(rows.Absorptions) != 0 {
+		t.Fatalf("the report must not absorb: %+v", rows.Absorptions)
+	}
+	var out bytes.Buffer
+	printMerged(&out, r, "local", "/etc/pqcaton/asset-scope.csv", "declaration.json")
+	got := out.String()
+	for _, want := range []string{
+		"not absorbed yet",
+		fmt.Sprintf("node node:ab12: observation %d", obs[0].Seq),
+		"organization local, nodes above, policy /etc/pqcaton/asset-scope.csv",
+		"pqcaton-decide absorb declaration.json /etc/pqcaton/asset-scope.csv -org local",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "s3cret") || strings.Contains(got, "db.internal") {
+		t.Fatalf("the connection string leaked:\n%s", got)
+	}
+	if _, err := buildMerged(decl.Declaration{Org: "another"}, nil, "local", ""); !errors.Is(err, report.ErrMergeOrg) {
+		t.Fatalf("a declaration of another organization: %v", err)
+	}
+}
+
+// IC-MG45 — **현재 처리 조건으로 처리하지 못한 결과를 결과마다 상태와 이유로 보인다.** 같은 결과를 쓴다.
+// (가) 정책 P로만 적재하고 그 관측을 P 없이 흡수하면 그 결과는 「복원 불가」(no-matching-policy)이고, 흡수하지 않은 관측이
+// 없어도 「모두 처리했다」고 끝내지 않는다. (나) 정책 없이 한 번, P로 한 번 적재하고 정책 없이 적재한 관측만 흡수해 P로 보면
+// 「현재 조건으로 흡수한 관측 없음, 상류에 있음」이다. (다) (나)를 상류 어디에도 적재되지 않은 정책 Q로 보면 「현재 조건으로
+// 적재된 관측 없음」이다. 흡수 안내는 상류는 조회 권한, 기록 저장소는 쓰기 권한으로 나눠 적는다.
+func TestMergedReportShowsUnprocessedResults(t *testing.T) {
+	dir := t.TempDir()
+	polFile := func(name, rule string) merge.Policy {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("action,runtime,lib,app_key,note\n"+rule), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pol, err := merge.LoadPolicy(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pol
+	}
+	pP := polFile("p.csv", "exclude,openssl,libgnutls*,*,not managed\n")
+	pQ := polFile("q.csv", "exclude,openssl,libnss*,*,not managed\n")
+	d := decl.Declaration{Scope: []string{"web-01"}, Nodes: []decl.Node{{Name: "web-01"}}}
+	res := &discoveryv1.CollectionResult{
+		Envelope: &commonv1.Envelope{TargetNodeId: "web-01", CollectorId: "openssl-collector",
+			CollectedAt:     timestamppb.New(time.Unix(1700000100, 0).UTC()),
+			DetectionMethod: commonv1.DetectionMethod_DETECTION_METHOD_RUNTIME_INTROSPECTION},
+		CbomCyclonedx: []byte(`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"cryptographic-asset",` +
+			`"name":"libssl.so.3","properties":[{"name":"pqcota:crypto_runtime","value":"openssl"}]}]}`),
+		CyclonedxSpecVersion: "1.6",
+		Completeness:         &commonv1.Completeness{LayersCovered: []commonv1.CollectionLayer{commonv1.CollectionLayer_COLLECTION_LAYER_PROCESS}},
+	}
+	t.Setenv(upstream.DSNEnv, "test")
+	t.Setenv(decision.DSNEnv, "test")
+	oh, os_ := openMergedHistory, openMergedStore
+	t.Cleanup(func() { openMergedHistory, openMergedStore = oh, os_ })
+
+	// world — 상류에 같은 결과를 pols 차례로(nil은 정책 없이) 적재하고, 첫 관측만 정책 파일 없이 흡수한다.
+	world := func(pols ...*merge.Policy) {
+		t.Helper()
+		led, err := history.NewMemStoreIn("local")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, p := range pols {
+			opt := ingest.IngestOptions{SnapshotPrefix: fmt.Sprint("u", i), RulesetVersion: normalize.RulesetVersion, Store: led}
+			if p != nil {
+				opt.AssetPolicy = p.Policy
+			}
+			if _, err := ingest.IngestWith([]*discoveryv1.CollectionResult{res}, opt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		obs, err := led.Observations("web-01")
+		if err != nil || len(obs) != len(pols) {
+			t.Fatalf("observations %v %v", obs, err)
+		}
+		st, err := merge.NewMemStore(org.ID("local"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (&merge.Absorber{Store: st, Ledger: led}).Absorb(context.Background(), obs[0].Seq); err != nil {
+			t.Fatal(err)
+		}
+		openMergedHistory = func(string, string) (mergedHistory, error) { return memHistory{led}, nil }
+		openMergedStore = func(context.Context, string, org.ID) (mergedStore, error) { return memMerge{st}, nil }
+	}
+	report := func(pol merge.Policy) string {
+		t.Helper()
+		r, err := buildMerged(d, pol.Policy, "local", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		printMerged(&out, r, "local", pol.Path, "declaration.json")
+		return out.String()
+	}
+
+	world(&pP)
+	got := report(pP)
+	for _, want := range []string{
+		"results not processed under the current conditions: 1",
+		"node web-01 · openssl-collector · result",
+		"cannot be restored: absorbed, but its processing conditions were not reproduced (" + merge.ReasonNoPolicy + ")",
+		"is absorbed, but the results listed above are not processed",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("(a) missing %q in\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "absorbed and processed under the current conditions") {
+		t.Fatalf("(a) must not say everything was processed:\n%s", got)
+	}
+
+	world(nil, &pP)
+	got = report(pP)
+	for _, want := range []string{
+		"no observation absorbed under the current conditions; the pqcota history has one (absorb it)",
+		upstream.DSNEnv + " needs an account that can read the pqcota history, " + decision.DSNEnv + " one that can write the pqcaton record store",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("(b) missing %q in\n%s", want, got)
+		}
+	}
+	if got = report(pQ); !strings.Contains(got, "no observation loaded under the current conditions in the pqcota history") {
+		t.Fatalf("(c) not loaded under the current conditions:\n%s", got)
+	}
+}

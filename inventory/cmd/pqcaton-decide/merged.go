@@ -1,0 +1,285 @@
+// SPDX-FileCopyrightText: 2026 S&T Soft Co., Ltd.
+// SPDX-License-Identifier: BUSL-1.1
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/scope"
+	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
+
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/reconcile"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/rulesetround"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/store"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/upstream"
+)
+
+// openMergedHistory · openMergedStore — 머지 기반 세션이 읽는 두 저장소. 시험이 메모리 구현으로 바꾼다. 세션을 열고 다시
+// 검토하고 확정하는 일은 머지를 **읽기만** 한다: 기록 저장소는 조회 전용으로 열고, 흡수는 absorb 명령의 일이다.
+var (
+	openMergedHistory = func(dsn, orgName string) (absorbHistory, error) {
+		return upstream.OpenPgHistory(dsn, orgName)
+	}
+	openMergedStore = func(ctx context.Context, dsn string, o org.ID) (absorbStore, error) {
+		return merge.OpenPgStoreReadOnly(ctx, dsn, o)
+	}
+)
+
+// errMergedWith — -merged에 결과 폴더나 이 기계의 이름표를 함께 주었다. 어느 관측으로 세션을 세우는지 모호하다.
+var errMergedWith = errors.New("-merged reconciles the merge: give the declaration only " +
+	"(no -results, no label for this machine)")
+
+// mergedReport — 두 저장소를 조회 전용으로 열고 머지 기반 보고서를 만든다. 오류에는 연결 정보를 싣지 않는다.
+func mergedReport(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstreamOrg string) (*report.Result, error) {
+	uorg, err := upstream.OrgFor(upstreamOrg, orgName)
+	if err != nil {
+		return nil, err
+	}
+	if d.OrgOrDefault() != orgName {
+		return nil, fmt.Errorf("%w (declaration: %s, -org: %s)", report.ErrMergeOrg, d.OrgOrDefault(), orgName)
+	}
+	var miss []string
+	if os.Getenv(upstream.DSNEnv) == "" {
+		miss = append(miss, upstream.DSNEnv+" (the pqcota history)")
+	}
+	if os.Getenv(decision.DSNEnv) == "" {
+		miss = append(miss, decision.DSNEnv+" (the pqcaton record store, a read-only account is enough)")
+	}
+	if len(miss) > 0 {
+		return nil, fmt.Errorf("-merged needs %s", strings.Join(miss, " and "))
+	}
+	hist, err := openMergedHistory(os.Getenv(upstream.DSNEnv), uorg)
+	if err != nil {
+		return nil, err
+	}
+	defer hist.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), upstream.Timeout)
+	st, err := openMergedStore(ctx, os.Getenv(decision.DSNEnv), org.ID(orgName))
+	cancel()
+	if err != nil {
+		return nil, fmt.Errorf("opening the pqcaton record store: %s", recordStoreError(err))
+	}
+	defer st.Close()
+	r, err := report.BuildMerged(context.Background(), st, hist, d, policy)
+	if err != nil {
+		return nil, mergedError(err)
+	}
+	return r, nil
+}
+
+// mergedError — 이 리포의 패키지가 만든 문장은 그대로, 드라이버 오류는 연결 정보 없는 분류로.
+func mergedError(err error) error {
+	for _, known := range []error{merge.ErrSchemaNotReady, merge.ErrOrgMismatch, merge.ErrHistoryChanged,
+		report.ErrMergeOrg, decision.ErrRLSInert, org.ErrEmpty} {
+		if errors.Is(err, known) {
+			return err
+		}
+	}
+	if errors.Is(err, merge.ErrQueryFailed) {
+		return fmt.Errorf("%w: %s", merge.ErrQueryFailed, upstream.Classify(err))
+	}
+	return errors.New(upstream.Classify(err))
+}
+
+// mergedInputs — 머지 기반 세션의 입력: 선언 · 정책 · 그것으로 만든 보고서.
+type mergedInputs struct {
+	decl   decl.Declaration
+	policy *scope.AssetPolicy
+	report *report.Result
+}
+
+func loadMerged(declPath, scopeAssets, orgName, upstreamOrg string) (mergedInputs, error) {
+	var in mergedInputs
+	d, err := decl.Load(declPath)
+	if err != nil {
+		return in, err
+	}
+	policy, err := review.LoadAssetPolicy(scopeAssets)
+	if err != nil {
+		return in, err
+	}
+	r, err := mergedReport(d, policy, orgName, upstreamOrg)
+	if err != nil {
+		return in, err
+	}
+	return mergedInputs{decl: d, policy: policy, report: r}, nil
+}
+
+// sessionFromMerge — 머지 기반 세션을 세운다(설계안 5.11 셋째 단계). 대조는 머지 보고서와 같은 계산이다.
+func sessionFromMerge(declPath, orgName, upstreamOrg, scopeAssets string) (*review.Built, mergedInputs, error) {
+	in, err := loadMerged(declPath, scopeAssets, orgName, upstreamOrg)
+	if err != nil {
+		return nil, in, err
+	}
+	b, err := review.FromMerged(in.report, in.decl, orgName, in.policy)
+	if err != nil {
+		return nil, in, err
+	}
+	return b, in, nil
+}
+
+// warnMerged — 머지 세션을 열거나 다시 셀 때 사람이 알아야 하는 것: 흡수하지 않은 관측, 처리하지 못한 결과, 원문 조회 불가.
+func warnMerged(r *report.Result) {
+	if un := r.Unabsorbed(); len(un) > 0 {
+		n := 0
+		for _, seqs := range un {
+			n += len(seqs)
+		}
+		fmt.Fprintf(os.Stderr, "⚠ %d observation(s) in the pqcota history are not absorbed yet; this session cannot be finalized "+
+			"until they are (pqcaton-decide absorb), then rereview\n", n)
+	}
+	if n := len(r.Merge.Merged.Unprocessed); n > 0 {
+		fmt.Fprintf(os.Stderr, "⚠ %d result(s) could not be processed under the current conditions; see pqcaton-report -merged\n", n)
+	}
+	if n := len(r.Merge.Unavailable); n > 0 {
+		fmt.Fprintf(os.Stderr, "⚠ %d result(s) used by the merge can no longer be read from the pqcota history\n", n)
+	}
+}
+
+// openMerged — `open <declaration.json> -merged`. 결과 폴더 · 이 기계 스캔과 함께 쓰면 거절한다.
+func openMerged(pos []string, resultsDir, orgName, upstreamOrg, scopeAssets string, view bool) error {
+	if len(pos) != 1 || resultsDir != "" {
+		return errMergedWith
+	}
+	b, in, err := sessionFromMerge(pos[0], orgName, upstreamOrg, scopeAssets)
+	if err != nil {
+		return err
+	}
+	for _, w := range b.Warnings {
+		fmt.Fprintln(os.Stderr, "⚠", w)
+	}
+	warnMerged(in.report)
+	if view {
+		fmt.Fprint(os.Stderr, "\n", reconcile.RenderView(b.Assets), "\n")
+	}
+	sf := b.Session
+	fmt.Fprintf(os.Stderr, "merge %s · %d node(s) · %d to review (%d mandatory) · %d policies · %d auto-pass candidates\n",
+		sf.Merge.Version, len(sf.Merge.Nodes), len(sf.Items), countMandatory(sf.Items), len(sf.PolicyDecisions), len(sf.Autopass))
+	return write(sf)
+}
+
+// deltaMerged — `delta <judgments.jsonl> <declaration.json> -merged`. 머지 기반 세션에서 확정한 판정을 지금의 머지와 견준다.
+// 근거는 open -merged와 같은 경로로 세운 세션의 계산식(merge-v1)으로 센다. 결과 폴더 · 이 기계의 이름표와 함께 쓰면 거절한다.
+func deltaMerged(pos []string, resultsDir, orgName, upstreamOrg, scopeAssets string) error {
+	if len(pos) != 2 || resultsDir != "" {
+		return errMergedWith
+	}
+	return delta(pos[0], orgName, func() (review.Session, error) {
+		b, in, err := sessionFromMerge(pos[1], orgName, upstreamOrg, scopeAssets)
+		if err != nil {
+			return review.Session{}, err
+		}
+		warnMerged(in.report)
+		return b.Session, nil
+	})
+}
+
+// rereview — `rereview <session.json> -decl <declaration.json> [-o 새 파일]`. 머지를 다시 세어 같은 세션 id로 넘긴다
+// ([review.Rereview]). 쓰기는 상태 디렉토리를 거쳐 한 트랜잭션이고, 덮어쓰는 파일의 옛 바이트는 옆에 .prev로 남는다.
+func rereview(path, declPath, out, orgName, upstreamOrg, scopeAssets, stateDir string) error {
+	if declPath == "" {
+		return errors.New("rereview needs -decl: the merge is reconciled again against the declaration")
+	}
+	if out == "" {
+		out = path
+	}
+	if stateDir == "" {
+		stateDir = store.DefaultDir(path)
+	}
+	prev, err := review.Load(path)
+	if err != nil {
+		return err
+	}
+	if prev.Merge == nil {
+		return fmt.Errorf("%w: %s was not opened from the merge (open -merged)", review.ErrRereview, path)
+	}
+	_, statErr := os.Stat(out)
+	existed := statErr == nil
+	targets := []string{out}
+	st, err := store.OpenCommand(stateDir, targets, store.Options{})
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	// 다시 세는 사이에 세션 · 선언 · 정책 파일이 바뀌면 아무것도 쓰지 않는다.
+	chk, err := rulesetround.Snapshot(rulesetround.Inputs(path, declPath, "", scopeAssets))
+	if err != nil {
+		return err
+	}
+	var rep review.RereviewReport
+	var in mergedInputs
+	id := store.Identity{Kind: "review", Org: orgName, SessionID: prev.SessionID}
+	err = st.SaveChecked(id, targets, chk, store.CommandWait, func() ([]store.Change, error) {
+		prev, err := review.Load(path) // 잠금 안에서 다시 읽는다
+		if err != nil {
+			return nil, err
+		}
+		b, got, err := sessionFromMerge(declPath, orgName, upstreamOrg, scopeAssets)
+		if err != nil {
+			return nil, err
+		}
+		in = got
+		next, r, err := review.Rereview(prev, b.Session)
+		if err != nil {
+			return nil, err
+		}
+		rep = r
+		raw, err := review.Encode(next)
+		if err != nil {
+			return nil, err
+		}
+		return []store.Change{{Path: out, Content: raw, Backup: true}}, nil
+	})
+	if err != nil {
+		return err
+	}
+	warnMerged(in.report)
+	fmt.Fprintf(os.Stderr, "rereviewed %s (merge %s): %d kept · %d moved to previous · %d new · %d gone · policies %d kept, %d moved\n",
+		prev.SessionID, in.report.Merge.Version, rep.Kept, rep.Moved, rep.New, rep.Gone, rep.PoliciesKept, rep.PoliciesMoved)
+	if rep.DeclarationChanged {
+		fmt.Fprintln(os.Stderr, "   the declaration changed: every conclusion went to \"previous\" (reference values); judge each item again")
+	}
+	if rep.SignatureDropped {
+		fmt.Fprintln(os.Stderr, "   the signature was removed; sign again after judging")
+	}
+	if existed {
+		fmt.Fprintf(os.Stderr, "   written to %s (the bytes it replaced are kept as %s.prev)\n", out, out)
+	} else {
+		fmt.Fprintf(os.Stderr, "   written to %s\n", out)
+	}
+	return nil
+}
+
+// checkMergedClose — 머지 기반 세션의 확정 검사. 머지를 조회 전용으로 다시 만들어 세션의 기록과 견준다([review.CheckMerge]).
+// 결과 폴더 세션은 그냥 지나간다. 조회가 실패하면 확정하지 않는다: 지금의 머지를 모르면 세션이 맞는지도 모른다.
+func checkMergedClose(sf review.Session, declPath, orgName, upstreamOrg, scopeAssets string) error {
+	if sf.Merge == nil {
+		return nil
+	}
+	if declPath == "" {
+		return fmt.Errorf("%w: a session opened from the merge needs -decl <declaration.json> to be finalized", review.ErrMergeStale)
+	}
+	in, err := loadMerged(declPath, scopeAssets, orgName, upstreamOrg)
+	if err != nil {
+		return fmt.Errorf("%w: rebuilding the merge failed, so the session cannot be checked: %v", review.ErrMergeStale, err)
+	}
+	now, err := review.MergeRefOf(in.report, in.decl)
+	if err != nil {
+		return err
+	}
+	n := 0
+	for _, seqs := range in.report.Unabsorbed() {
+		n += len(seqs)
+	}
+	return review.CheckMerge(sf, now, n)
+}

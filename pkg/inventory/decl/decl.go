@@ -11,6 +11,8 @@
 package decl
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -347,4 +349,19 @@ func Check(d Declaration) []Problem {
 		}
 	}
 	return out
+}
+
+// DigestV1 — 선언의 내용 지문. 머지 기반 세션이 연 선언과 확정 · 재검토 때의 선언이 같은지 견준다(설계안 5.11).
+//
+// 사람이 읽는 머리말(Comment)은 넣지 않는다. 조직은 기본값을 채운 뒤 넣어, 적지 않은 것과 기본 조직을 적은 것이 같다.
+// 노드 · 자산 · 통신의 순서는 그대로 센다: 순서를 바꾼 선언은 다른 파일이고, 같은 내용인지 재는 일은 사람이 다시 여는 것이 낫다.
+func DigestV1(d Declaration) string {
+	d.Comment = ""
+	d.Org = d.OrgOrDefault()
+	raw, err := json.Marshal(d)
+	if err != nil {
+		panic(fmt.Sprintf("declaration digest: %v", err)) // 문자열과 슬라이스뿐이라 실패하지 않는다
+	}
+	sum := sha256.Sum256(append([]byte("pqcaton-declaration/v1\n"), raw...))
+	return "sha256:" + hex.EncodeToString(sum[:])
 }

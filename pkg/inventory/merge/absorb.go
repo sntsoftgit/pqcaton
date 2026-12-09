@@ -20,7 +20,7 @@ import (
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/reconcile"
-	"github.com/sntsoftgit/pqcaton/pkg/inventory/upstream"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/resultid"
 )
 
 // Ledger — 흡수가 읽는 상류 원장. 옛 관측의 스냅샷 지문을 내려고 ByID도 쓴다. 상류 메모리 · Postgres 저장소가 다 맞는다.
@@ -214,7 +214,7 @@ func (a *Absorber) input(obs *history.Observation) (*AbsorbInput, error) {
 		}
 		id := SourceID{HashRule: ref.HashRule, Hash: ref.Hash}
 		// 원장이 말하는 식별과 원문에서 다시 계산한 식별이 같아야 한다(IC-S30이 고정한 계산).
-		if got := upstream.SourceOf(full.Result); got.HashRule != id.HashRule || got.Hash != id.Hash {
+		if got := resultid.Of(full.Result); got.HashRule != id.HashRule || got.Hash != id.Hash {
 			return nil, fmt.Errorf("source %s of observation %d does not hash to its identity", id, obs.Seq)
 		}
 		rec, err := resultRecord(id, full.Result)
@@ -269,10 +269,28 @@ var weakKinds = map[string]bool{"jar-name": true, "java-home": true, "exe-path":
 
 const jvmCollector = "jvm-collector"
 
+// NodeNames — 결과 봉투가 적은 노드의 다른 이름. fqdn, 짧은 호스트명, machine-id, 수집기가 스스로 붙인 id 차례다. 빈 값,
+// 대상 노드 id와 같은 값, 겹친 값은 뺀다. 흡수가 결과 기록에 남기고, 첫 흡수의 대상을 고를 때도 같은 규칙을 쓴다.
+func NodeNames(res *discoveryv1.CollectionResult) []string {
+	env := res.GetEnvelope()
+	id := env.GetTargetNodeId()
+	m := env.GetMachine()
+	fqdn := strings.TrimSpace(m.GetFqdn())
+	short, _, _ := strings.Cut(fqdn, ".")
+	var out []string
+	for _, n := range []string{fqdn, short, m.GetMachineId(), m.GetSelfAssignedId()} {
+		if n = strings.TrimSpace(n); n != "" && n != id && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // resultRecord — 정책과 무관한 결과 기록. 기준 단위는 수집기이고, JVM은 배포본 키까지 든다(설계안 5.2).
 func resultRecord(id SourceID, res *discoveryv1.CollectionResult) (ResultRecord, error) {
 	env := res.GetEnvelope()
 	r := ResultRecord{Source: id, NodeID: env.GetTargetNodeId(), Collector: env.GetCollectorId(), UnitKey: env.GetCollectorId()}
+	r.NodeNames = NodeNames(res)
 	if t := env.GetCollectedAt(); t != nil {
 		r.CollectedAtNs = t.AsTime().UnixNano()
 	}

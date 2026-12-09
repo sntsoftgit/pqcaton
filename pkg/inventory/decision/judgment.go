@@ -52,6 +52,9 @@ type Judgment struct {
 	// 기능이 아니라 가능성에 그친다. 옛 행은 비어 있고 소급하지 않는다 — 어느 세션에서 난
 	// 판정인지 도구가 알 수 없다.
 	SessionID string
+	// BasisRule — BasisHash를 센 계산식 판([BasisRuleMergeV1] 등). 빈 값은 결과 폴더 · 이 기계 스캔의 옛 계산식이고,
+	// 칸이 없던 옛 행도 그렇게 읽는다(해시는 그대로다). 델타가 다른 계산식의 행과 견주지 않게 한다([CheckDeltaRule]).
+	BasisRule string
 
 	// 파생 플래그(영속화 대상 아님 — 델타/만료 계산 결과):
 	NeedsReReview bool // 근거 변화 또는 만료로 재확인 필요

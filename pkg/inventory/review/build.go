@@ -185,6 +185,11 @@ func Carry(prev, next Session) Session {
 	if prev.ScopePolicyDigestV1 != next.ScopePolicyDigestV1 {
 		return prev
 	}
+	// **머지 기록이 다르면 옮기지 않는다**(설계안 5.11). 머지 세션을 결과 폴더로 다시 세운 세션에 얹으면 머지 기록이 사라져
+	// 확정 검사를 건너뛰고, 머지가 바뀐 뒤에 얹으면 근거가 바뀐 항목의 결론이 그대로 남는다. 넘어가는 길은 재검토([Rereview])다.
+	if !sameMergeRef(prev.Merge, next.Merge) {
+		return prev
+	}
 	was := map[string]Item{}
 	for _, it := range All(prev) {
 		was[it.ID] = it
@@ -270,7 +275,7 @@ func Carry(prev, next Session) Session {
 // 어긋난다. ID 집합이 다르거나 같은 ID의 근거가 다르면 다른 근거다. 자동통과의 근거만 바뀌어도
 // 서명이 무효다 - 그 항목도 계획에 들어갈 수 있다.
 func sameBasis(prev, next Session) bool {
-	if prev.RulesetVersion != next.RulesetVersion {
+	if prev.RulesetVersion != next.RulesetVersion || prev.BasisRule() != next.BasisRule() {
 		return false
 	}
 	a, b := All(prev), All(next)
@@ -279,11 +284,11 @@ func sameBasis(prev, next Session) bool {
 	}
 	was := map[string]string{}
 	for _, it := range a {
-		was[it.ID] = BasisOf(it, prev.RulesetVersion)
+		was[it.ID] = prev.Basis(it)
 	}
 	for _, it := range b {
 		h, ok := was[it.ID]
-		if !ok || h != BasisOf(it, next.RulesetVersion) {
+		if !ok || h != next.Basis(it) {
 			return false
 		}
 	}

@@ -34,7 +34,10 @@ const (
 	PlanInstallsUnconfirmed = "installs-unconfirmed"
 	// PlanPerInstallation — 설치마다 다른 조치를 골랐다. 이 판은 표현하지 못한다.
 	PlanPerInstallation = "per-installation"
-	PlanL3              = "l3:"
+	// PlanNoSnapshot — 머지 기반 세션에서 근거의 상류 스냅샷을 댈 수 없다(현재 처리 조건으로 재현해 흡수한 관측이 없거나 그
+	// 스냅샷을 상류에서 읽을 수 없다). 계획이 「어느 스냅샷 상태에서 나온 조치인가」를 답하지 못한다.
+	PlanNoSnapshot = "no-snapshot"
+	PlanL3         = "l3:"
 )
 
 const (

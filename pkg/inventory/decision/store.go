@@ -52,6 +52,9 @@ func NewMemJudgmentStore(o org.ID) (*MemJudgmentStore, error) {
 func (m *MemJudgmentStore) Org() org.ID { return m.org }
 
 func (m *MemJudgmentStore) Save(j *Judgment) error {
+	if err := CheckBasisRule(j.BasisRule); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cp := *j

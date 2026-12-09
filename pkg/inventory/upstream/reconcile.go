@@ -281,14 +281,24 @@ type Store interface {
 // OpenPg — PQCOTA_DSN으로 pqcota 이력을 **조회용으로** 연다(DDL을 돌리지 않는다). 연결과 스키마 확인이 Timeout 안에 끝나야
 // 한다. 오류에는 연결 정보를 싣지 않는다.
 func OpenPg(dsn, org string) (Store, string, error) {
+	st, err := OpenPgHistory(dsn, org)
+	if err != nil {
+		return nil, "", err
+	}
+	return st, string(st.Org()), nil
+}
+
+// OpenPgHistory — OpenPg와 같되 관측 원장 · 노드 목록 · 정리 기록까지 읽는 핸들로 연다(흡수 · 머지 보고서). 조회용이고
+// DDL을 돌리지 않는다. 오류에는 연결 정보를 싣지 않는다.
+func OpenPgHistory(dsn, org string) (*history.PgStore, error) {
 	if dsn == "" {
-		return nil, "", ErrNoDSN
+		return nil, ErrNoDSN
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
 	st, err := history.OpenPgStoreIn(ctx, dsn, org)
 	if err != nil {
-		return nil, "", fmt.Errorf("%w: %s", ErrUnreachable, Classify(err))
+		return nil, fmt.Errorf("%w: %s", ErrUnreachable, Classify(err))
 	}
-	return st, string(st.Org()), nil
+	return st, nil
 }

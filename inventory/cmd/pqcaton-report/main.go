@@ -8,9 +8,15 @@
 //
 //	results-dir: *.json (pqcota-nodescan / pqcota-netcap 산출) 모음
 //	declaration.json: 고객 선언(assets·edges·scope) — 대조 기준
+//
+// usage: pqcaton-report -merged [-org 이름] [-upstream-org 이름] [-dot 파일] <declaration.json>
+//
+//	결과 폴더 대신 머지(pqcaton 기록 저장소, PQCATON_DSN)와 pqcota 이력(PQCOTA_DSN)으로 만든다(설계안 5.11 결정 3).
+//	흡수하지 않는다 - 흡수는 pqcaton-decide absorb가 한다.
 package main
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"sort"
@@ -23,40 +29,93 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 3 {
+	fs := flag.NewFlagSet("pqcaton-report", flag.ExitOnError)
+	merged := fs.Bool("merged", false, "build the report from the merge (pqcaton record store, PQCATON_DSN) and the pqcota history (PQCOTA_DSN) instead of a results folder")
+	orgName := fs.String("org", decl.DefaultOrg, "-merged: organization of the merge store; must be the declaration's")
+	upstreamOrg := fs.String("upstream-org", "", "-merged: organization in the pqcota history; must be -org")
+	dotFlag := fs.String("dot", "topology.dot", "-merged: where to write the topology DOT")
+	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: pqcaton-report <results-dir> <declaration.json> [topology-out.dot]   (env PQCATON_SCOPE_ASSETS = the scope-assets.csv given to pqcota-ingest)")
+		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged [-org <name>] [-upstream-org <name>] [-dot <file>] <declaration.json>   (env PQCOTA_DSN, PQCATON_DSN, PQCATON_SCOPE_ASSETS)")
+	}
+	if err := fs.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
 	}
-	dir, declPath := os.Args[1], os.Args[2]
-	dotOut := "topology.dot"
-	if len(os.Args) > 3 {
-		dotOut = os.Args[3]
+	args := fs.Args()
+	// 옵션은 위치 인자 앞에 온다. 뒤에 둔 옵션은 위치 인자로 읽혀 결과 폴더 보고서가 엉뚱한 파일을 열게 되므로 거절한다.
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			fmt.Fprintf(os.Stderr, "❌ %s comes after a positional argument; put options first\n", a)
+			os.Exit(2)
+		}
+	}
+	// 머지 옵션은 -merged에서만 뜻이 있다. 스냅샷 보고서에 주면 무시되는 대신 거절한다.
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if !*merged && (set["org"] || set["upstream-org"] || set["dot"]) {
+		fmt.Fprintln(os.Stderr, "❌ -org, -upstream-org and -dot go with -merged; the results-folder report takes positional arguments only")
+		os.Exit(2)
 	}
 
-	d := loadDeclaration(declPath)
-	// **계산은 공용 패키지가 한다.** 화면(`pqcaton-ui`)이 같은 것을 그리므로, 계산이 두
-	// 곳에 있으면 화면과 글이 다른 답을 내는 날이 온다.
 	// 자산 스코프 정책 — 상류 pqcota-ingest에 준 것과 **같은 파일**을 PQCATON_SCOPE_ASSETS로 준다.
 	// 다르면 스냅샷 지문이 중앙 이력과 어긋나 계획의 근거를 되짚지 못한다. 위치 인자를 늘리지 않으려고
-	// 환경변수로 받는다.
+	// 환경변수로 받는다. 머지 보고서에서는 이 정책의 처리 조건이 「현재 조건」이다.
 	policy, err := review.LoadAssetPolicy(os.Getenv("PQCATON_SCOPE_ASSETS"))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "❌", err)
 		os.Exit(2)
 	}
-	r, err := report.BuildWith(dir, d, policy)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "❌", err)
-		os.Exit(1)
-	}
-	for _, sk := range r.Skipped {
-		fmt.Fprintln(os.Stderr, "   skipped (unreadable):", sk)
-	}
 
+	var (
+		r      *report.Result
+		dotOut string
+	)
+	if *merged {
+		if err := mergedArgs(args); err != nil {
+			fmt.Fprintln(os.Stderr, "❌", err)
+			os.Exit(2)
+		}
+		d := loadDeclaration(args[0])
+		if r, err = buildMerged(d, policy, *orgName, *upstreamOrg); err != nil {
+			fmt.Fprintln(os.Stderr, "❌", err)
+			os.Exit(1)
+		}
+		dotOut = *dotFlag
+	} else {
+		if len(args) < 2 {
+			fs.Usage()
+			os.Exit(2)
+		}
+		dir, declPath := args[0], args[1]
+		dotOut = "topology.dot"
+		if len(args) > 2 {
+			dotOut = args[2]
+		}
+		d := loadDeclaration(declPath)
+		// **계산은 공용 패키지가 한다.** 화면(`pqcaton-ui`)이 같은 것을 그리므로, 계산이 두
+		// 곳에 있으면 화면과 글이 다른 답을 내는 날이 온다.
+		if r, err = report.BuildWith(dir, d, policy); err != nil {
+			fmt.Fprintln(os.Stderr, "❌", err)
+			os.Exit(1)
+		}
+		for _, sk := range r.Skipped {
+			fmt.Fprintln(os.Stderr, "   skipped (unreadable):", sk)
+		}
+	}
+	printReport(r, dotOut)
+	if *merged {
+		printMerged(os.Stdout, r, *orgName, os.Getenv("PQCATON_SCOPE_ASSETS"), args[0])
+	}
+}
+
+func printReport(r *report.Result, dotOut string) {
 	// ── 출력 ──
 	fmt.Println("╔══════════════════════════════════════════════════════════╗")
 	fmt.Println("║  pqcota discovery → inventory demo report                ║")
 	fmt.Println("╚══════════════════════════════════════════════════════════╝")
+	if r.Merge != nil {
+		fmt.Printf("source: the merge (version %s), not a results folder\n", r.Merge.Version)
+	}
 	// 관측 수는 정책이 뺀 것도 든다 - 보았으므로. 관리 수를 따로 적어 둘이 다를 때 그 차이가
 	// 「정책이 뺀 것」임을 읽는 사람이 알게 한다.
 	managed := ""

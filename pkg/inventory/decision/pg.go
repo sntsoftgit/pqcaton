@@ -39,6 +39,10 @@ ALTER TABLE pqcota_judgments ADD COLUMN IF NOT EXISTS session_id TEXT NOT NULL D
 -- written; only new unevaluated rows carry an explicit FALSE.
 ALTER TABLE pqcota_judgments ADD COLUMN IF NOT EXISTS record_kind TEXT NOT NULL DEFAULT '';
 ALTER TABLE pqcota_judgments ADD COLUMN IF NOT EXISTS confidence_evaluated BOOLEAN NOT NULL DEFAULT TRUE;
+-- basis_rule names the rule basis_hash was computed with. Rows from before the column existed keep ''
+-- (the results-folder rule) and their hashes are unchanged; a merged session writes its rule, so delta
+-- can refuse to compare hashes computed under different rules.
+ALTER TABLE pqcota_judgments ADD COLUMN IF NOT EXISTS basis_rule TEXT NOT NULL DEFAULT '';
 -- org leads the index — every query is filtered by organization first.
 CREATE INDEX IF NOT EXISTS idx_pqcota_judg_org_subject ON pqcota_judgments(org, subject, seq);
 CREATE INDEX IF NOT EXISTS idx_pqcota_judg_org_session ON pqcota_judgments(org, session_id, seq);
@@ -68,6 +72,10 @@ const OrgSetting = "pqcaton.org"
 // pqcota의 `PQCOTA_REQUIRE_SIGNATURE`와 같은 모양이다 — 알리지 않고 통과하는 경로를 닫아야 하는
 // 배포용이고, 두 리포를 오가는 사람이 같은 것을 같은 자리에서 찾게 한다.
 const RequireEnv = "PQCATON_REQUIRE_RLS"
+
+// DSNEnv — pqcaton 기록 저장소(머지, 이어서 판정)의 연결 정보를 읽는 환경 변수. 상류 이력은 PQCOTA_DSN이다. 같은 DB를
+// 가리켜도 계정과 권한은 작업에 맞게 따로 둔다(보고서는 조회 계정, 흡수는 쓰기 계정). 값은 출력하지 않는다.
+const DSNEnv = "PQCATON_DSN"
 
 // RequireRLS — 필수 모드인가.
 func RequireRLS() bool { return os.Getenv(RequireEnv) == "1" }
@@ -179,10 +187,10 @@ func schemaReady(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
 	if err := pool.QueryRow(ctx,
 		`SELECT count(*) FROM pg_attribute
 		 WHERE attrelid = to_regclass('pqcota_judgments') AND NOT attisdropped
-		   AND attname IN ('record_kind', 'confidence_evaluated')`).Scan(&cols); err != nil {
+		   AND attname IN ('record_kind', 'confidence_evaluated', 'basis_rule')`).Scan(&cols); err != nil {
 		return false, fmt.Errorf("checking the columns: %w", err)
 	}
-	return cols == 2, nil
+	return cols == 3, nil
 }
 
 // RLSActive — 이 연결에서 행 수준 보안이 실제로 무는가.
@@ -208,23 +216,26 @@ func (p *PgJudgmentStore) Close() { p.pool.Close() }
 func (p *PgJudgmentStore) Org() org.ID { return p.org }
 
 func (p *PgJudgmentStore) Save(j *Judgment) error {
+	if err := CheckBasisRule(j.BasisRule); err != nil {
+		return err
+	}
 	_, err := p.pool.Exec(context.Background(),
-		`INSERT INTO pqcota_judgments(org,id,subject,conclusion,reviewer,signature,basis_hash,confidence,decided_at,session_id,record_kind,confidence_evaluated)
-		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+		`INSERT INTO pqcota_judgments(org,id,subject,conclusion,reviewer,signature,basis_hash,confidence,decided_at,session_id,record_kind,confidence_evaluated,basis_rule)
+		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		p.org, j.ID, j.Subject, j.Conclusion, j.Reviewer, j.Signature, j.BasisHash, j.Confidence, j.DecidedAt, j.SessionID,
-		string(j.RecordKind), j.ConfidenceEvaluated)
+		string(j.RecordKind), j.ConfidenceEvaluated, j.BasisRule)
 	return err
 }
 
 func (p *PgJudgmentStore) Get(id string) (*Judgment, error) {
 	row := p.pool.QueryRow(context.Background(),
-		`SELECT id,subject,conclusion,reviewer,signature,basis_hash,confidence,decided_at,session_id,record_kind,confidence_evaluated
+		`SELECT id,subject,conclusion,reviewer,signature,basis_hash,confidence,decided_at,session_id,record_kind,confidence_evaluated,basis_rule
 		 FROM pqcota_judgments WHERE org=$1 AND id=$2 ORDER BY seq DESC LIMIT 1`, p.org, id)
 	return scanJudgment(row)
 }
 
 func (p *PgJudgmentStore) BySubject(subject string) ([]*Judgment, error) {
-	return p.query(`SELECT id,subject,conclusion,reviewer,signature,basis_hash,confidence,decided_at,session_id,record_kind,confidence_evaluated
+	return p.query(`SELECT id,subject,conclusion,reviewer,signature,basis_hash,confidence,decided_at,session_id,record_kind,confidence_evaluated,basis_rule
 		FROM pqcota_judgments WHERE org=$1 AND subject=$2 ORDER BY seq ASC`, p.org, subject)
 }
 
@@ -232,12 +243,12 @@ func (p *PgJudgmentStore) BySessionID(sessionID string) ([]*Judgment, error) {
 	if sessionID == "" {
 		return nil, ErrNoSessionID
 	}
-	return p.query(`SELECT id,subject,conclusion,reviewer,signature,basis_hash,confidence,decided_at,session_id,record_kind,confidence_evaluated
+	return p.query(`SELECT id,subject,conclusion,reviewer,signature,basis_hash,confidence,decided_at,session_id,record_kind,confidence_evaluated,basis_rule
 		FROM pqcota_judgments WHERE org=$1 AND session_id=$2 ORDER BY seq ASC`, p.org, sessionID)
 }
 
 func (p *PgJudgmentStore) All() ([]*Judgment, error) {
-	return p.query(`SELECT id,subject,conclusion,reviewer,signature,basis_hash,confidence,decided_at,session_id,record_kind,confidence_evaluated
+	return p.query(`SELECT id,subject,conclusion,reviewer,signature,basis_hash,confidence,decided_at,session_id,record_kind,confidence_evaluated,basis_rule
 		FROM pqcota_judgments WHERE org=$1 ORDER BY seq ASC`, p.org)
 }
 
@@ -264,8 +275,11 @@ func scanJudgment(r scannable) (*Judgment, error) {
 	var j Judgment
 	var kind string
 	if err := r.Scan(&j.ID, &j.Subject, &j.Conclusion, &j.Reviewer,
-		&j.Signature, &j.BasisHash, &j.Confidence, &j.DecidedAt, &j.SessionID, &kind, &j.ConfidenceEvaluated); err != nil {
+		&j.Signature, &j.BasisHash, &j.Confidence, &j.DecidedAt, &j.SessionID, &kind, &j.ConfidenceEvaluated, &j.BasisRule); err != nil {
 		return nil, err
+	}
+	if err := CheckBasisRule(j.BasisRule); err != nil {
+		return nil, fmt.Errorf("judgment %s: %w", j.ID, err)
 	}
 	j.RecordKind = RecordKind(kind)
 	return &j, nil

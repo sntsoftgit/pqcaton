@@ -70,6 +70,8 @@ type judgmentWire struct {
 	DecidedAt           int64
 	SessionID           string
 	RecordKind          RecordKind `json:",omitempty"`
+	// BasisRule — 빈 값(옛 계산식)이면 쓰지 않는다. 결과 폴더 세션의 줄은 이 칸이 생기기 전과 같은 바이트다.
+	BasisRule string `json:",omitempty"`
 	// 파생 플래그는 저장하지 않는다. 옛 줄에 남아 있어도 읽을 때 버린다.
 	NeedsReReview bool `json:",omitempty"`
 	Stale         bool `json:",omitempty"`
@@ -79,7 +81,7 @@ func toWire(j Judgment) judgmentWire {
 	ev := j.ConfidenceEvaluated
 	return judgmentWire{ID: j.ID, Subject: j.Subject, Conclusion: j.Conclusion, Reviewer: j.Reviewer,
 		Signature: j.Signature, BasisHash: j.BasisHash, Confidence: j.Confidence, ConfidenceEvaluated: &ev,
-		DecidedAt: j.DecidedAt, SessionID: j.SessionID, RecordKind: j.RecordKind}
+		DecidedAt: j.DecidedAt, SessionID: j.SessionID, RecordKind: j.RecordKind, BasisRule: j.BasisRule}
 }
 
 func fromWire(w judgmentWire) Judgment {
@@ -89,7 +91,7 @@ func fromWire(w judgmentWire) Judgment {
 	}
 	return Judgment{ID: w.ID, Subject: w.Subject, Conclusion: w.Conclusion, Reviewer: w.Reviewer,
 		Signature: w.Signature, BasisHash: w.BasisHash, Confidence: w.Confidence, ConfidenceEvaluated: ev,
-		DecidedAt: w.DecidedAt, SessionID: w.SessionID, RecordKind: w.RecordKind}
+		DecidedAt: w.DecidedAt, SessionID: w.SessionID, RecordKind: w.RecordKind, BasisRule: w.BasisRule}
 }
 
 func (f *FileJudgmentStore) Save(j *Judgment) error {
@@ -118,6 +120,9 @@ func (f *FileJudgmentStore) Save(j *Judgment) error {
 func EncodeJudgment(o org.ID, j Judgment) ([]byte, error) {
 	if o == "" {
 		return nil, org.ErrEmpty
+	}
+	if err := CheckBasisRule(j.BasisRule); err != nil {
+		return nil, err
 	}
 	line, err := json.Marshal(record{Org: string(o), J: toWire(j)})
 	if err != nil {
@@ -158,6 +163,9 @@ func (f *FileJudgmentStore) All() ([]*Judgment, error) {
 				ErrOrgMismatch, f.path, n, f.org, r.Org)
 		}
 		j := fromWire(r.J)
+		if err := CheckBasisRule(j.BasisRule); err != nil {
+			return nil, fmt.Errorf("%s:%d: %w", f.path, n, err)
+		}
 		out = append(out, &j)
 	}
 	return out, sc.Err()

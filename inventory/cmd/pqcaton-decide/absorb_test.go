@@ -1,0 +1,168 @@
+// SPDX-FileCopyrightText: 2026 S&T Soft Co., Ltd.
+// SPDX-License-Identifier: BUSL-1.1
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	commonv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/common/v1"
+	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
+	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/ingest"
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/upstream"
+)
+
+type memHistory struct{ *history.MemStore }
+
+func (memHistory) Close() {}
+
+type memMerge struct{ *merge.MemStore }
+
+func (memMerge) Close() {}
+
+// absorbWorld — 메모리 상류 이력과 머지 저장소를 흡수 명령에 끼운다. 연결 설정은 값만 채운다(쓰이지 않는다).
+func absorbWorld(t *testing.T) (*history.MemStore, *merge.MemStore) {
+	t.Helper()
+	led, err := history.NewMemStoreIn("local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := merge.NewMemStore(org.ID("local"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oh, os_, mh, ms := openAbsorbHistory, openAbsorbStore, openMergedHistory, openMergedStore
+	t.Cleanup(func() { openAbsorbHistory, openAbsorbStore, openMergedHistory, openMergedStore = oh, os_, mh, ms })
+	openAbsorbHistory = func(_, orgName string) (absorbHistory, error) {
+		if orgName != "local" {
+			return nil, fmt.Errorf("unexpected organization %s", orgName)
+		}
+		return memHistory{led}, nil
+	}
+	openAbsorbStore = func(_ context.Context, _ string, o org.ID) (absorbStore, error) {
+		if o != "local" {
+			return nil, fmt.Errorf("unexpected organization %s", o)
+		}
+		return memMerge{st}, nil
+	}
+	// 머지 세션(열기 · 재검토 · 확정)은 같은 저장소를 조회 전용으로 연다. 메모리 구현에서는 같은 것을 준다.
+	openMergedHistory, openMergedStore = openAbsorbHistory, openAbsorbStore
+	t.Setenv(upstream.DSNEnv, "test")
+	t.Setenv(decision.DSNEnv, "test")
+	return led, st
+}
+
+// hostResult — 수집기가 자기 id로 보내고 봉투에 호스트명만 실은 openssl 결과.
+func hostResult(node, fqdn string, sec int64) *discoveryv1.CollectionResult {
+	return &discoveryv1.CollectionResult{
+		Envelope: &commonv1.Envelope{TargetNodeId: node, CollectorId: "openssl-collector",
+			CollectedAt: timestamppb.New(time.Unix(sec, 0).UTC()), Machine: &commonv1.MachineIdentity{Fqdn: fqdn},
+			DetectionMethod: commonv1.DetectionMethod_DETECTION_METHOD_RUNTIME_INTROSPECTION},
+		CbomCyclonedx: []byte(`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"cryptographic-asset",` +
+			`"name":"libssl.so.3","properties":[{"name":"pqcota:crypto_runtime","value":"openssl"}]}]}`),
+		CyclonedxSpecVersion: "1.6",
+		Completeness:         &commonv1.Completeness{LayersCovered: []commonv1.CollectionLayer{commonv1.CollectionLayer_COLLECTION_LAYER_PROCESS}},
+	}
+}
+
+func writeFile(t *testing.T, name, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// IC-MG42 — **흡수 명령(설계안 5.11 둘째 단계).** 머지 저장소가 비어 있어도 봉투의 호스트명으로 선언 노드 web-01에 이어지는
+// `node:ab12`를 찾아 흡수한다. 노드마다 새로 흡수한 수 · 이미 흡수된 수 · 재현하지 못한 수와 그 이유를 나눠 적는다. 정책을
+// 주지 않고 흡수한 정책 적재 관측은 재현 실패로 보존되고 그렇게 적힌다. 정책을 주고 다시 돌려도 이미 흡수된 것으로 세고, 재현
+// 실패를 재현으로 바꿔 적지 않으며 다시 처리하지 않는다는 안내를 낸다. 연결 설정이 비면 그 이름을 알리고 아무것도 열지 않는다.
+// 선언에 이어지는 노드가 상류에 없으면 멈춘다.
+func TestAbsorbCommand(t *testing.T) {
+	led, _ := absorbWorld(t)
+	pol := writeFile(t, "asset-scope.csv", "action,runtime,lib,app_key,note\nexclude,openssl,libgnutls*,*,not managed\n")
+	p, err := merge.LoadPolicy(pol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, in := range []struct {
+		pol *merge.Policy
+		sec int64
+	}{{nil, 1700000100}, {&p, 1700000200}} {
+		opt := ingest.IngestOptions{SnapshotPrefix: fmt.Sprint("a", i), RulesetVersion: normalize.RulesetVersion, Store: led}
+		if in.pol != nil {
+			opt.AssetPolicy = in.pol.Policy
+		}
+		if _, err := ingest.IngestWith([]*discoveryv1.CollectionResult{hostResult("node:ab12", "web-01.corp.example", in.sec)}, opt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	obs, err := led.Observations("node:ab12")
+	if err != nil || len(obs) != 2 {
+		t.Fatalf("observations %v %v", obs, err)
+	}
+	decl := writeFile(t, "declaration.json", `{"scope":["web-01"],"nodes":[{"name":"web-01","ips":[]}]}`)
+
+	var out bytes.Buffer
+	if err := absorb(&out, decl, nil, "local", ""); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{
+		"1 node(s) in the pqcota history link to the declaration",
+		"policy files: none given",
+		"node node:ab12: 2 newly absorbed · 0 already absorbed · 1 not reproduced",
+		fmt.Sprintf("not reproduced (%s): observation %d - kept as a record; its detections are not in the merge", merge.ReasonNoPolicy, obs[1].Seq),
+		"total: 2 newly absorbed · 0 already absorbed · 1 not reproduced",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in\n%s", want, got)
+		}
+	}
+
+	out.Reset()
+	if err := absorb(&out, decl, []string{pol}, "local", ""); err != nil {
+		t.Fatal(err)
+	}
+	got = out.String()
+	for _, want := range []string{
+		"policy file: " + pol + " (sha256 " + p.SHA256[:12] + ")",
+		"node node:ab12: 0 newly absorbed · 2 already absorbed · 1 not reproduced",
+		fmt.Sprintf(merge.UnretriedNotice, obs[1].Seq),
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in\n%s", want, got)
+		}
+	}
+
+	t.Setenv(decision.DSNEnv, "")
+	err = absorb(&out, decl, nil, "local", "")
+	if err == nil || !strings.Contains(err.Error(), decision.DSNEnv) || strings.Contains(err.Error(), upstream.DSNEnv+" (") {
+		t.Fatalf("a missing record store setting should be named alone: %v", err)
+	}
+	t.Setenv(decision.DSNEnv, "test")
+
+	other := writeFile(t, "other.json", `{"scope":["mail-01"],"nodes":[{"name":"mail-01","ips":[]}]}`)
+	if err := absorb(&out, other, nil, "local", ""); !errors.Is(err, ErrNoTargets) {
+		t.Fatalf("no linked node: %v", err)
+	}
+	if err := absorb(&out, decl, nil, "local", "elsewhere"); err == nil || !errors.Is(err, upstream.ErrOrg) {
+		t.Fatalf("another upstream organization: %v", err)
+	}
+}
