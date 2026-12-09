@@ -108,7 +108,8 @@ test-pg:
 	@[ -n "$$PQCOTA_TEST_DSN" ] || { echo "✗ test-pg: PQCOTA_TEST_DSN is not set; this target does not skip the Postgres tests"; exit 1; }
 	@out="$$(go test -count=1 -v $(addprefix ./,$(PG_PKGS)) 2>&1)"; rc=$$?; \
 	printf '%s\n' "$$out" | grep -E '^(--- (FAIL|SKIP)|FAIL|ok)'; \
-	if [ $$rc -ne 0 ]; then echo "✗ test-pg: the Postgres tests failed"; printf '%s\n' "$$out" | grep -E -A5 -- '--- FAIL' | head -60; exit 1; fi; \
+	if [ $$rc -ne 0 ]; then echo "✗ test-pg: the Postgres tests failed"; printf '%s\n' "$$out" | grep -E -A5 -- '--- FAIL' | head -60; \
+	printf '%s\n' "$$out" | grep -E '^\s+[A-Za-z0-9_]+_test\.go:[0-9]+:' | grep -vF -- "$$PQCOTA_TEST_DSN" | head -40; exit 1; fi; \
 	if printf '%s\n' "$$out" | grep -q -- '--- SKIP'; then echo "✗ test-pg: a test was skipped; with a DSN nothing may skip"; exit 1; fi; \
 	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestLatestIsTheLastLoadedStateOnPostgres' || { echo "✗ test-pg: IC-S26 did not run"; exit 1; }; \
 	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestStartupCheckOnPostgresRoles' || { echo "✗ test-pg: IC-S28 did not run"; exit 1; }; \
