@@ -74,9 +74,9 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
-## v0.36.0: The rest of issue #5, load state of the work folder, run sources, and per-side and per-unit states, with upstream pqcota v0.21.0 (2026-12-09)
+## v0.36.0: The rest of issue #5, load state of the work folder, run sources, and per-side and per-unit states, with upstream pqcota v0.21.0 (2026-12-10)
 
-**Apache-2.0 conversion: 2030-12-09** (four years from the release date)
+**Apache-2.0 conversion: 2030-12-10** (four years from the release date)
 
 **Goal**: finish [issue #5](https://github.com/sntsoftgit/pqcaton/issues/5). v0.35.0 shipped the merge on absorbed records; the
 consumer functions that compare the work folder with the history, and the states the issue asked for item by item, are added here.
