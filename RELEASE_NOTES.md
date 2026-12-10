@@ -126,7 +126,7 @@ consumer functions that compare the work folder with the history, and the states
   only the pinned records and checks the content fingerprint, so a newer result with the same content, a reprocessing under another
   policy or a removal does not change a finalized judgment's evidence; only whether the original can still be read changes. Merged
   sessions opened on v0.35.0 have no pins: their evidence is reported as unpinned rather than guessed.
-- New cases IC-MG59 ~ IC-MG72. `make test-pg` now also prints the messages of failing tests (lines with the DSN are filtered).
+- New cases IC-MG59 ~ IC-MG73. `make test-pg` now also prints the messages of failing tests (lines with the DSN are filtered).
 
 ### Decisions written down for issue #5
 

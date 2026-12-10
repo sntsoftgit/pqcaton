@@ -6,6 +6,7 @@ package merge_test
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
@@ -488,6 +489,41 @@ func TestJudgedEvidenceKeepsItsIdentityAfterTheMergeMoves(t *testing.T) {
 			if m := later.Judged(tampered); !m[0].Mismatch || len(m[0].Records) != 0 {
 				t.Fatalf("a different fingerprint: %+v", m)
 			}
+		})
+	}
+}
+
+// IC-MG73 — **저장한 제거 기록의 대상 관측은 바깥에서 바꿀 수 없다.** 저장할 때 넘긴 입력, AppendRemoval이 돌려준 값, Rows가
+// 돌려준 행의 대상 관측 번호를 바꿔도 다시 읽은 기록은 그대로다. 메모리와 Postgres가 같다.
+func TestPinnedRemovalObservationsCannotBeChangedFromOutside(t *testing.T) {
+	for _, p := range pairs() {
+		t.Run(p.name, func(t *testing.T) {
+			led, s := p.open(t, "mg73")
+			ingestUnder(t, led, "a", merge.Policy{}, opensslResult("web-01", 1700000100, "libssl"))
+			absorbAll(t, s, led)
+			in := merge.RemovalFor(item(t, build(t, s, led).Merged, libssl), "kim", "retired")
+			want := slices.Clone(in.Scope[0].Observations)
+			if len(want) == 0 {
+				t.Fatal("the removal pinned no observations")
+			}
+			out, err := s.AppendRemoval(ctx, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stored := func(what string) {
+				t.Helper()
+				rs := rows(t, s)
+				if len(rs.Removals) != 1 || !reflect.DeepEqual(rs.Removals[0].Scope[0].Observations, want) {
+					t.Fatalf("after changing %s the stored targets are %v, want %v", what, rs.Removals[0].Scope[0].Observations, want)
+				}
+			}
+			in.Scope[0].Observations[0] = -1
+			stored("the input")
+			out.Scope[0].Observations[0] = -2
+			stored("the returned removal")
+			rs := rows(t, s)
+			rs.Removals[0].Scope[0].Observations[0] = -3
+			stored("the rows read")
 		})
 	}
 }

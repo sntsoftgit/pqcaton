@@ -163,9 +163,20 @@ func (m *MemStore) AppendRemoval(_ context.Context, r Removal) (Removal, error) 
 	m.removeSeq++
 	r.Seq = m.removeSeq
 	r.At = time.Now().UTC()
-	r.Scope = slices.Clone(r.Scope)
+	r.Scope = cloneScope(r.Scope)
 	m.rows.Removals = append(m.rows.Removals, r)
+	r.Scope = cloneScope(r.Scope) // 돌려주는 값도 저장한 것과 따로다
 	return r, nil
+}
+
+// cloneScope — 제거 범위의 깊은 사본. 근거마다 고정한 대상 관측(Observations)까지 복사해, 넘긴 입력 · 돌려준 값 · 읽은 행을
+// 바꿔도 저장한 기록은 그대로다.
+func cloneScope(s []DetectionRef) []DetectionRef {
+	out := slices.Clone(s)
+	for i := range out {
+		out[i].Observations = slices.Clone(out[i].Observations)
+	}
+	return out
 }
 
 func (m *MemStore) Rows(_ context.Context) (*Rows, error) {
@@ -183,7 +194,7 @@ func (m *MemStore) Rows(_ context.Context) (*Rows, error) {
 		out.Results = append(out.Results, cloneResult(r))
 	}
 	for _, r := range m.rows.Removals {
-		r.Scope = slices.Clone(r.Scope)
+		r.Scope = cloneScope(r.Scope)
 		if len(r.Scope) == 0 {
 			r.Scope = nil
 		}
