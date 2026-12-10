@@ -170,63 +170,70 @@ func (v *View) Lookup(kind ItemKind, key string) (out ItemLookup, ok bool) {
 	return out, true
 }
 
-// JudgedRef — 확정한 판정이 남긴 근거 하나의 식별. 세션 파일의 근거(review.EvidenceSource)가 든 그대로다: 원천 노드 · finding
-// id · 내용 지문. 머지의 항목 키가 아니어서, 확정 뒤 새 결과 · 제거 · 정책 변경으로 지금의 머지가 달라져도 같은 근거를 가리킨다.
+// JudgedRef — 확정한 판정이 남긴 근거 하나. 세션 파일의 근거(review.EvidenceSource)가 든 그대로다: 원천 노드 · finding id · 내용
+// 지문과, 그 근거를 낸 보존 기록(원천 결과 · 처리 조건 · 그때까지 흡수한 관측 번호). 머지의 항목 키가 아니어서, 확정 뒤 새 결과 ·
+// 제거 · 정책 변경으로 지금의 머지가 달라져도 같은 기록을 가리킨다.
 type JudgedRef struct {
 	SourceNodeID, FindingID, Fingerprint string
+	Result, ProcessingKey                string // 비면 고정되지 않은 근거(v0.36.0 전의 세션)
+	Observations                         []int64
 }
 
-// JudgedRecord — 판정 근거와 같은 식별의 보존 기록 하나. 같은 근거를 여러 결과 · 처리 조건이 냈으면 여럿이다.
+// JudgedRecord — 판정 근거가 가리키는 보존 기록.
 type JudgedRecord struct {
 	Detection     DetectionRecord
 	CollectedAtNs int64
 	Collector     string
-	Observations  []int64 // 이 원천 결과를 흡수한 관측 번호
+	Observations  []int64 // 확정 때 세션이 든 관측 번호(그 뒤 같은 결과를 다시 흡수해도 늘지 않는다)
 	Unavailable   bool    // 상류 보존 정리로 원문을 조회할 수 없다
 }
 
-// JudgedEvidence — 판정 근거 하나의 조회 결과. Records가 비면 pqcaton 기록에 그 근거가 없다(이 머지의 노드 밖이거나 다른 조직).
+// JudgedEvidence — 판정 근거 하나의 조회 결과.
 type JudgedEvidence struct {
 	Ref     JudgedRef
 	Records []JudgedRecord
+	// Unpinned — 세션이 보존 기록을 고정하지 않았다(v0.36.0 전의 머지 세션, 결과 폴더 세션). 같은 내용의 다른 기록과 가를 수
+	// 없어 찾지 않는다.
+	Unpinned bool
+	// Mismatch — 고정한 기록은 있으나 내용 지문이 세션과 다르다. 기록을 돌려주지 않는다.
+	Mismatch bool
 }
 
-// Judged — 확정한 판정의 근거를 확정 당시의 식별로 찾는다(요구 7-d). 지금의 머지가 고른 근거가 아니라 pqcaton 기록에 보존된
-// 검출 기록 전부(처리 조건이 달라도)에서 찾으므로, 요약과 식별은 확정 때와 같고 원문을 다시 읽을 수 있는지만 달라진다. 이
-// 머지의 노드 범위에 든 기록만 본다.
+// Judged — 확정한 판정의 근거를 확정 때 세션이 고정한 보존 기록으로만 찾는다(요구 7-d). 원천 결과 · 처리 조건 · finding id ·
+// 원천 노드가 같은 기록 하나를 고르고, 내용 지문으로 같은 근거인지 확인한다. 같은 finding id와 내용 지문을 낸 새 결과나 다른 처리
+// 조건의 기록은 섞이지 않는다. 그래서 근거 집합 · 관측 번호 · 수집 시각은 확정 때와 같고, 원문을 다시 읽을 수 있는지만
+// 달라진다. 이 머지의 노드 범위에 든 기록만 본다.
 func (v *View) Judged(refs []JudgedRef) []JudgedEvidence {
 	out := make([]JudgedEvidence, 0, len(refs))
-	if v.rows == nil {
-		for _, r := range refs {
-			out = append(out, JudgedEvidence{Ref: r})
-		}
-		return out
-	}
 	results := map[SourceID]ResultRecord{}
-	for _, r := range v.rows.Results {
-		results[r.Source] = r
+	if v.rows != nil {
+		for _, r := range v.rows.Results {
+			results[r.Source] = r
+		}
 	}
 	for _, ref := range refs {
-		je := JudgedEvidence{Ref: ref}
+		je := JudgedEvidence{Ref: ref, Unpinned: ref.Result == "" || ref.ProcessingKey == ""}
+		if je.Unpinned || v.rows == nil {
+			out = append(out, je)
+			continue
+		}
 		for _, d := range v.rows.Detections {
-			if d.Summary.FindingID != ref.FindingID || d.Summary.Fingerprint != ref.Fingerprint ||
+			if d.Source.String() != ref.Result || d.ProcessingKey != ref.ProcessingKey || d.Summary.FindingID != ref.FindingID ||
 				(ref.SourceNodeID != "" && d.NodeID != ref.SourceNodeID) {
 				continue
 			}
-			jr := JudgedRecord{Detection: d, CollectedAtNs: results[d.Source].CollectedAtNs, Collector: results[d.Source].Collector}
-			for _, a := range v.rows.AbsorbedSources {
-				if a.Source == d.Source && !slices.Contains(jr.Observations, a.Seq) {
-					jr.Observations = append(jr.Observations, a.Seq)
-				}
+			if d.Summary.Fingerprint != ref.Fingerprint {
+				je.Mismatch = true
+				continue
 			}
-			slices.Sort(jr.Observations)
+			jr := JudgedRecord{Detection: d, CollectedAtNs: results[d.Source].CollectedAtNs, Collector: results[d.Source].Collector,
+				Observations: slices.Clone(ref.Observations)}
 			_, jr.Unavailable = slices.BinarySearchFunc(v.Unavailable, d.Source, compareSource)
 			je.Records = append(je.Records, jr)
 		}
-		slices.SortFunc(je.Records, func(a, b JudgedRecord) int {
-			return cmp.Or(cmp.Compare(a.CollectedAtNs, b.CollectedAtNs), compareSource(a.Detection.Source, b.Detection.Source),
-				cmp.Compare(a.Detection.ProcessingKey, b.Detection.ProcessingKey))
-		})
+		if len(je.Records) > 0 {
+			je.Mismatch = false
+		}
 		out = append(out, je)
 	}
 	return out

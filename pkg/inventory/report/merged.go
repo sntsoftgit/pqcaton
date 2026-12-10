@@ -356,10 +356,10 @@ func FromMerge(v *merge.View, d decl.Declaration) (*Result, error) {
 				s := e.Detection.Summary
 				if e.Detection.Managed {
 					observed = append(observed, reconcile.Observed{Key: key, Evidence: s.Evidence, FindingID: s.FindingID, Path: s.Path,
-						Fingerprint: s.Fingerprint, Snapshot: snapshotOf(v, e.Detection)})
+						Fingerprint: s.Fingerprint, Snapshot: snapshotOf(v, e)})
 				} else {
 					excluded = append(excluded, reconcile.Excluded{Key: key, Source: reconcile.ExcludedSource{FindingID: s.FindingID,
-						Fingerprint: s.Fingerprint, Evidence: s.Evidence, SourceNodeID: e.Detection.NodeID}})
+						Fingerprint: s.Fingerprint, Evidence: s.Evidence, SourceNodeID: e.Detection.NodeID, Pin: pinOf(e)}})
 				}
 			}
 		case merge.ItemEdge:
@@ -575,10 +575,18 @@ func sorted(s []string) []string {
 
 // snapshotOf — 검출 하나의 스냅샷 위치. 원천 노드는 늘 싣고, 지문과 규칙 판은 그 근거를 같은 finding id · 같은 내용으로
 // 담은 읽을 수 있는 스냅샷이 있을 때만 싣는다(merge.View.LocationOf).
-func snapshotOf(v *merge.View, d merge.DetectionRecord) reconcile.SnapshotLocation {
-	loc := reconcile.SnapshotLocation{SourceNodeID: d.NodeID}
+func snapshotOf(v *merge.View, e merge.Evidence) reconcile.SnapshotLocation {
+	d := e.Detection
+	loc := reconcile.SnapshotLocation{SourceNodeID: d.NodeID, Pin: pinOf(e)}
 	if l, ok := v.LocationOf(d); ok {
 		loc.Digest, loc.RulesetVersion = l.Digest, l.RulesetVersion
 	}
 	return loc
+}
+
+// pinOf — 머지 근거를 낸 보존 기록. 세션 파일이 이것을 들어, 확정한 판정의 근거를 그때 쓴 원천 결과 · 처리 조건 · 관측으로만
+// 되짚는다(merge.View.Judged).
+func pinOf(e merge.Evidence) *reconcile.EvidencePin {
+	return &reconcile.EvidencePin{Result: e.Detection.Source.String(), ProcessingKey: e.Detection.ProcessingKey,
+		Observations: slices.Clone(e.Observations)}
 }

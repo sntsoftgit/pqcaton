@@ -201,6 +201,11 @@ type EvidenceSource struct {
 	SourceNodeID    string `json:"source_node_id"`
 	SnapshotDigest  string `json:"snapshot_digest"`
 	SnapshotRuleset string `json:"snapshot_ruleset"`
+	// 머지 근거면 그 근거를 낸 보존 기록(reconcile.EvidencePin). 확정한 판정의 근거를 되짚는 열쇠다([JudgedRefs]). **계약으로
+	// 나가지 않고 근거 해시에도 들지 않는다**: 위치이지 근거가 아니다. 결과 폴더 세션과 v0.36.0 전의 머지 세션에는 없다.
+	Result        string  `json:"source_result,omitempty"`
+	ProcessingKey string  `json:"processing_key,omitempty"`
+	Observations  []int64 `json:"observations,omitempty"`
 }
 
 // All — 이 세션의 항목 전부(Items + Autopass). **읽기 전용이다.**
@@ -270,14 +275,22 @@ type ExcludedSource struct {
 	Evidence     string   `json:"evidence,omitempty"`
 	SourceNodeID string   `json:"source_node_id"`
 	AppKeys      []string `json:"app_keys,omitempty"`
+	// 머지 근거면 그 보존 기록([EvidenceSource]와 같다).
+	Result        string  `json:"source_result,omitempty"`
+	ProcessingKey string  `json:"processing_key,omitempty"`
+	Observations  []int64 `json:"observations,omitempty"`
 }
 
 // ExcludedSourcesOf — 대조 결과의 제외 근거를 세션 항목의 꼴로. SourcesOf와 짝이다.
 func ExcludedSourcesOf(r reconcile.Reconciled) []ExcludedSource {
 	out := make([]ExcludedSource, 0, len(r.ExcludedSources))
 	for _, x := range r.ExcludedSources {
-		out = append(out, ExcludedSource{FindingID: x.FindingID, Fingerprint: x.Fingerprint, Evidence: x.Evidence,
-			SourceNodeID: x.SourceNodeID, AppKeys: append([]string(nil), x.AppKeys...)})
+		e := ExcludedSource{FindingID: x.FindingID, Fingerprint: x.Fingerprint, Evidence: x.Evidence,
+			SourceNodeID: x.SourceNodeID, AppKeys: append([]string(nil), x.AppKeys...)}
+		if p := x.Pin; p != nil {
+			e.Result, e.ProcessingKey, e.Observations = p.Result, p.ProcessingKey, slices.Clone(p.Observations)
+		}
+		out = append(out, e)
 	}
 	return out
 }
@@ -322,8 +335,12 @@ func ConfidenceEvaluated(it Item, rulesetVersion string) bool {
 func SourcesOf(r reconcile.Reconciled) []EvidenceSource {
 	out := make([]EvidenceSource, 0, len(r.Sources))
 	for _, s := range r.Sources {
-		out = append(out, EvidenceSource{FindingID: s.FindingID, Path: s.Path, Fingerprint: s.Fingerprint, Evidence: s.Evidence,
-			SourceNodeID: s.Snapshot.SourceNodeID, SnapshotDigest: s.Snapshot.Digest, SnapshotRuleset: s.Snapshot.RulesetVersion})
+		e := EvidenceSource{FindingID: s.FindingID, Path: s.Path, Fingerprint: s.Fingerprint, Evidence: s.Evidence,
+			SourceNodeID: s.Snapshot.SourceNodeID, SnapshotDigest: s.Snapshot.Digest, SnapshotRuleset: s.Snapshot.RulesetVersion}
+		if p := s.Snapshot.Pin; p != nil {
+			e.Result, e.ProcessingKey, e.Observations = p.Result, p.ProcessingKey, slices.Clone(p.Observations)
+		}
+		out = append(out, e)
 	}
 	return out
 }

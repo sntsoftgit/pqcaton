@@ -92,6 +92,17 @@ type SnapshotLocation struct {
 	SourceNodeID   string // 봉투의 target_node_id. 이력이 스냅샷을 저장한 이름
 	Digest         string // history.ContentHashV1 — 같은 결과·같은 규칙·같은 정책이면 상류와 같은 값
 	RulesetVersion string // 그 **스냅샷의** 규칙 판(pqcota-enrich/…). 계획의 결합 판이 아니다
+	// Pin — 머지 근거면 그 근거를 낸 보존 기록(머지 보고서만 채운다). 세션 파일에 실려, 확정한 판정의 근거를 그때 쓴 기록으로만
+	// 되짚게 한다. 결과 폴더 · 이 기계 스캔의 근거는 nil이다.
+	Pin *EvidencePin
+}
+
+// EvidencePin — 머지 근거 하나를 낸 pqcaton 보존 기록의 식별: 원천 결과(merge.SourceID 문자열), 처리 조건, 그 원천 결과를 흡수한
+// 관측 번호(그때까지). 같은 finding id · 내용 지문을 낸 다른 결과 · 다른 처리 조건과 갈린다.
+type EvidencePin struct {
+	Result        string
+	ProcessingKey string
+	Observations  []int64
 }
 
 // Source — 한 자산의 근거 하나. 같은 자산을 원천 노드 여럿이 봤으면 여럿이고, 주 근거가 앞이다.
@@ -112,7 +123,8 @@ type ExcludedSource struct {
 	FindingID    string
 	Fingerprint  string
 	Evidence     string
-	SourceNodeID string // 어느 원천 노드에서 봤나. 진단용이고 참조가 아니다
+	SourceNodeID string       // 어느 원천 노드에서 봤나. 진단용이고 참조가 아니다
+	Pin          *EvidencePin // 머지 근거면 그 보존 기록([SnapshotLocation.Pin]과 같다)
 	// AppKeys — 이 finding에 걸린 앱 식별자 **전부**. 계약이 repeated이고, 공유 .so 하나를
 	// 여러 앱이 로드하면 여럿이다. 하나만 적으면 사람이 「이 앱만 빠졌다」고 읽는데 실제로는
 	// 목록 전부가 함께 빠졌다. 경고문이 쓴다 - 사람이 정책 파일에서 이 식별자들에 걸리는 줄을

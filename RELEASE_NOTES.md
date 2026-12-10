@@ -116,10 +116,13 @@ consumer functions that compare the work folder with the history, and the states
   on that side.
 - **Lookup** (`View.Lookup`): an item of the current merge with its preserved evidence, removed items included, which source results
   can no longer be read after an upstream prune, and the target observation numbers of its removals.
-- **Evidence of a finalized judgment** (`View.Judged`, `review.JudgedRefs`): found by the identity the session file kept at
-  finalization (source node, finding id, content fingerprint) among all preserved records, so newer results, removals and policy changes
-  do not change it; only whether the original can still be read changes.
-- New cases IC-MG59 ~ IC-MG71. `make test-pg` now also prints the messages of failing tests (lines with the DSN are filtered).
+- **Evidence of a finalized judgment** (`View.Judged`, `review.JudgedRefs`): a merged session now pins each piece of evidence to the
+  record it came from (source result, processing key, the observation numbers that had absorbed it), in new optional fields of the
+  session file (`source_result`, `processing_key`, `observations`). They do not go into the plan or the basis hash. The lookup follows
+  only the pinned records and checks the content fingerprint, so a newer result with the same content, a reprocessing under another
+  policy or a removal does not change a finalized judgment's evidence; only whether the original can still be read changes. Merged
+  sessions opened on v0.35.0 have no pins: their evidence is reported as unpinned rather than guessed.
+- New cases IC-MG59 ~ IC-MG72. `make test-pg` now also prints the messages of failing tests (lines with the DSN are filtered).
 
 ### Decisions written down for issue #5
 

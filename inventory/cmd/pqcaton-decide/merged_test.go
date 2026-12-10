@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/reconcile"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
@@ -548,5 +550,112 @@ func TestDeltaAgainstTheMerge(t *testing.T) {
 	}
 	if err := deltaMerged([]string{ledger, declPath}, t.TempDir(), "local", "", ""); !errors.Is(err, errMergedWith) {
 		t.Errorf("-merged with -results was accepted: %v", err)
+	}
+}
+
+// IC-MG72 — **확정한 머지 세션의 근거는 세션이 고정한 보존 기록으로 되짚는다(요구 7-d).** 실제로 머지 세션을 열어 확정하고, 그
+// 세션 파일의 근거로 조회한다. 그 뒤 같은 finding id · 내용 지문의 새 결과(수집 시각만 다름)를 적재 · 흡수하고, 같은 결과를 다른
+// 정책으로 다시 처리하고, 상류를 보존 정리한다. 확정한 판정의 근거 집합 · 관측 번호 · 수집 시각은 그대로이고 원문 조회 가능 여부만
+// 달라진다.
+func TestFinalizedMergedEvidenceStaysPinned(t *testing.T) {
+	led, st := absorbWorld(t)
+	first := hostResult("node:ab12", "web-01.corp.example", 1700000100)
+	if _, err := ingest.IngestWith([]*discoveryv1.CollectionResult{first}, ingest.IngestOptions{SnapshotPrefix: "a0",
+		RulesetVersion: normalize.RulesetVersion, Store: led}); err != nil {
+		t.Fatal(err)
+	}
+	declPath := writeFile(t, "declaration.json", `{"scope":["web-01"],"nodes":[{"name":"web-01","ips":[]}]}`)
+	if err := absorb(&bytes.Buffer{}, declPath, nil, "local", ""); err != nil {
+		t.Fatal(err)
+	}
+	path := openMergedFile(t, declPath, planned)
+	if out, err := stdout(t, func() error { return closeSession(path, "", "local", "", "", "", declPath, "") }); err != nil ||
+		!strings.Contains(out, "IN_REVIEW") {
+		t.Fatalf("the merged session did not finalize: %v\n%s", err, out)
+	}
+	sf, err := review.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refs []merge.JudgedRef
+	for _, it := range sf.Items {
+		refs = append(refs, review.JudgedRefs(it)...)
+	}
+	if len(refs) == 0 {
+		t.Fatal("the finalized session has no evidence")
+	}
+	for _, r := range refs {
+		if r.Result == "" || r.ProcessingKey == "" || len(r.Observations) == 0 {
+			t.Fatalf("the session did not pin its evidence: %+v", r)
+		}
+	}
+	view := func() *merge.View {
+		t.Helper()
+		v, err := merge.Build(context.Background(), st, led, sf.Merge.Nodes, sf.Merge.ProcessingKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	then := view().Judged(refs)
+	for _, j := range then {
+		if len(j.Records) != 1 || j.Records[0].Unavailable {
+			t.Fatalf("at finalization: %+v", j)
+		}
+	}
+
+	// 같은 결과를 다른 정책으로 다시 처리한다.
+	polPath := writeFile(t, "asset-scope.csv", "action,runtime,lib,app_key,note\nexclude,openssl,libgnutls*,*,not managed\n")
+	pol, err := merge.LoadPolicy(polPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ingest.IngestWith([]*discoveryv1.CollectionResult{first}, ingest.IngestOptions{SnapshotPrefix: "p0",
+		RulesetVersion: normalize.RulesetVersion, Store: led, AssetPolicy: pol.Policy}); err != nil {
+		t.Fatal(err)
+	}
+	// 같은 내용의 새 결과(수집 시각만 다르다). 마지막에 내용이 다른 결과를 두어 그 앞의 관측이 실제로 정리되게 한다(같은 내용은
+	// 상류에서 스냅샷을 함께 쓴다).
+	ingestHost(t, led, "a1", "node:ab12", "web-01.corp.example", 1700000200)
+	empty := hostResult("node:ab12", "web-01.corp.example", 1700000300)
+	empty.CbomCyclonedx = []byte(`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}`)
+	if _, err := ingest.IngestWith([]*discoveryv1.CollectionResult{empty}, ingest.IngestOptions{SnapshotPrefix: "a2",
+		RulesetVersion: normalize.RulesetVersion, Store: led}); err != nil {
+		t.Fatal(err)
+	}
+	if err := absorb(&bytes.Buffer{}, declPath, []string{polPath}, "local", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := led.Prune(history.Policy{KeepLast: 1}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := st.Rows(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range refs {
+		same := 0
+		for _, d := range rows.Detections {
+			if d.Summary.FindingID == r.FindingID && d.Summary.Fingerprint == r.Fingerprint {
+				same++
+			}
+		}
+		if same < 3 {
+			t.Fatalf("the test needs other records with the same finding and fingerprint, found %d", same)
+		}
+	}
+	now := view().Judged(refs)
+	for i, j := range now {
+		if len(j.Records) != 1 || j.Unpinned || j.Mismatch {
+			t.Fatalf("after the merge moved: %+v", j)
+		}
+		a, b := then[i].Records[0], j.Records[0]
+		if a.Detection != b.Detection || !slices.Equal(a.Observations, b.Observations) || a.CollectedAtNs != b.CollectedAtNs {
+			t.Fatalf("the finalized evidence changed: then %+v, now %+v", a, b)
+		}
+		if !b.Unavailable {
+			t.Fatalf("the pruned source result is not shown as unavailable: %+v", b)
+		}
 	}
 }

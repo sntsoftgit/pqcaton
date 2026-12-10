@@ -394,9 +394,10 @@ func TestRunSourcesChangeTheMergeVersion(t *testing.T) {
 	}
 }
 
-// IC-MG71 — **확정한 판정의 근거는 확정 당시의 식별(세션 파일의 원천 노드 · finding id · 내용 지문)로 찾고, 그 뒤 새 결과 · 제거 ·
-// 정책 변경 · 보존 정리를 거쳐도 요약과 식별은 같다.** 달라지는 것은 원문을 다시 읽을 수 있는지뿐이다. 지금의 머지에서 항목 키로
-// 찾는 Lookup은 처리 조건이 바뀐 머지에서 그 항목을 찾지 못한다.
+// IC-MG71 — **확정한 판정의 근거는 확정 때 세션이 고정한 보존 기록(원천 결과 · 처리 조건 · 관측 번호)으로만 찾는다.** 그 뒤 같은
+// finding id와 내용 지문을 낸 새 결과를 흡수하고, 같은 결과를 다른 정책으로 다시 처리하고, 상류를 보존 정리해도 근거 집합 · 관측 번호
+// · 수집 시각은 확정 때와 같고 원문 조회 가능 여부만 달라진다. 고정하지 않은 근거(옛 세션)는 찾지 않고 그렇다고 알린다. 내용 지문이
+// 다르면 기록을 돌려주지 않는다.
 func TestJudgedEvidenceKeepsItsIdentityAfterTheMergeMoves(t *testing.T) {
 	for _, p := range pairs() {
 		t.Run(p.name, func(t *testing.T) {
@@ -405,44 +406,64 @@ func TestJudgedEvidenceKeepsItsIdentityAfterTheMergeMoves(t *testing.T) {
 			ingestUnder(t, led, "a", merge.Policy{}, old)
 			absorbAll(t, s, led)
 			v1 := build(t, s, led)
-			it := item(t, v1.Merged, libssl)
-			d := it.Evidence[0].Detection
-			// 확정한 세션 파일이 남기는 근거 그대로(report가 머지 근거를 세션 항목으로 옮기는 칸).
-			sess := review.Item{Sources: []review.EvidenceSource{{FindingID: d.Summary.FindingID, Fingerprint: d.Summary.Fingerprint,
-				SourceNodeID: d.NodeID}}}
-			refs := review.JudgedRefs(sess)
+			ev := item(t, v1.Merged, libssl).Evidence
+			if len(ev) != 1 {
+				t.Fatalf("evidence at finalization: %+v", ev)
+			}
+			e := ev[0]
+			d := e.Detection
+			// 확정한 세션 파일이 든 근거 그대로(report가 머지 근거를 세션 항목으로 옮기는 칸).
+			src := review.EvidenceSource{FindingID: d.Summary.FindingID, Fingerprint: d.Summary.Fingerprint, SourceNodeID: d.NodeID,
+				Result: d.Source.String(), ProcessingKey: d.ProcessingKey, Observations: e.Observations}
+			refs := review.JudgedRefs(review.Item{Sources: []review.EvidenceSource{src}})
 			at := v1.Judged(refs)
 			if len(at) != 1 || len(at[0].Records) != 1 || at[0].Records[0].Unavailable || at[0].Records[0].Detection.Summary != d.Summary {
 				t.Fatalf("at finalization: %+v", at)
 			}
+			then := at[0].Records[0]
 
-			ingestUnder(t, led, "b", merge.Policy{}, opensslResult("web-01", 1700000900, "libcrypto"))
-			absorbAll(t, s, led)
-			if _, err := s.AppendRemoval(ctx, merge.RemovalFor(item(t, build(t, s, led).Merged, libssl), "kim", "retired")); err != nil {
+			// 같은 결과의 다른 정책 재처리, 같은 내용의 새 결과(수집 시각만 다르다), 보존 정리. 같은 내용의 결과는 상류에서 스냅샷을
+			// 함께 쓰므로, 내용이 다른 결과를 마지막에 두어 그 앞의 관측이 실제로 정리되게 한다.
+			pol := policyFile(t, ruleGnu)
+			ingestUnder(t, led, "p", pol, old)
+			ingestUnder(t, led, "b", merge.Policy{}, opensslResult("web-01", 1700000900, "libcrypto", "libssl"))
+			ingestUnder(t, led, "c", merge.Policy{}, opensslResult("web-01", 1700001000, "libcrypto"))
+			if _, err := (&merge.Absorber{Store: s, Ledger: led, Policies: []merge.Policy{pol}}).AbsorbNode(ctx, "web-01"); err != nil {
 				t.Fatal(err)
 			}
 			prune(t, led)
-			later, err := merge.Build(ctx, s, led, []string{"web-01"}, "pk-other")
-			if err != nil {
-				t.Fatal(err)
+			later := build(t, s, led)
+			same := 0
+			for _, x := range rows(t, s).Detections {
+				if x.Summary.FindingID == d.Summary.FindingID && x.Summary.Fingerprint == d.Summary.Fingerprint {
+					same++
+				}
 			}
-			if _, ok := later.Lookup(merge.ItemAsset, libssl); ok {
-				t.Fatal("the current-merge lookup found the item under other processing conditions; the test no longer shows the difference")
+			if same < 3 {
+				t.Fatalf("the test needs other records with the same finding and fingerprint, found %d", same)
 			}
 			now := later.Judged(refs)
-			if len(now) != 1 || len(now[0].Records) != 1 {
+			if len(now) != 1 || len(now[0].Records) != 1 || now[0].Unpinned || now[0].Mismatch {
 				t.Fatalf("after the merge moved: %+v", now)
 			}
 			r := now[0].Records[0]
-			if r.Detection.Summary != d.Summary || r.Detection.Source != idOf(old) || r.Detection.EvidenceID != d.EvidenceID ||
-				!reflect.DeepEqual(r.Observations, at[0].Records[0].Observations) || r.CollectedAtNs != at[0].Records[0].CollectedAtNs {
-				t.Fatalf("the summary or identity changed: then %+v, now %+v", at[0].Records[0], r)
+			if r.Detection != then.Detection || !reflect.DeepEqual(r.Observations, then.Observations) || r.CollectedAtNs != then.CollectedAtNs ||
+				r.Detection.Source != idOf(old) || r.Detection.ProcessingKey != d.ProcessingKey {
+				t.Fatalf("the evidence set changed: then %+v, now %+v", then, r)
 			}
 			if !r.Unavailable {
 				t.Fatal("the pruned source result is not shown as unavailable")
 			}
-			if miss := later.Judged([]merge.JudgedRef{{SourceNodeID: "web-01", FindingID: "nope", Fingerprint: "x"}}); len(miss[0].Records) != 0 {
-				t.Fatalf("an unknown reference found records: %+v", miss)
+
+			unpinned := review.JudgedRefs(review.Item{Sources: []review.EvidenceSource{{FindingID: src.FindingID, Fingerprint: src.Fingerprint,
+				SourceNodeID: src.SourceNodeID}}})
+			if u := later.Judged(unpinned); !u[0].Unpinned || len(u[0].Records) != 0 {
+				t.Fatalf("an unpinned reference: %+v", u)
+			}
+			tampered := refs
+			tampered[0].Fingerprint = "other"
+			if m := later.Judged(tampered); !m[0].Mismatch || len(m[0].Records) != 0 {
+				t.Fatalf("a different fingerprint: %+v", m)
 			}
 		})
 	}
