@@ -179,7 +179,7 @@ func absorbWith(w io.Writer, declPath string, policyPaths []string, orgName, ups
 // 문장은 그대로 두고, 드라이버 오류는 분류만 싣는다.
 func recordStoreError(err error) string {
 	switch {
-	case errors.Is(err, merge.ErrSchemaNotReady), errors.Is(err, merge.ErrOrgMismatch), errors.Is(err, merge.ErrLedgerChanged),
+	case errors.Is(err, merge.ErrSchemaNeedsOwner), errors.Is(err, merge.ErrSchemaNotReady), errors.Is(err, merge.ErrOrgMismatch), errors.Is(err, merge.ErrLedgerChanged),
 		errors.Is(err, decision.ErrRLSInert), errors.Is(err, org.ErrEmpty):
 		return err.Error()
 	}
@@ -189,6 +189,8 @@ func recordStoreError(err error) string {
 // absorbCount — 한 노드(또는 전체)의 흡수 결과.
 type absorbCount struct {
 	added, already int
+	// excluded — 반영 제외가 유효해 건너뛴 관측. 흡수한 수에도 재현하지 못한 수에도 들지 않는다.
+	excluded []int64
 	// notReproduced — 재현하지 못한 관측(새로 흡수했든 전에 흡수했든). 이유 → seq.
 	notReproduced map[string][]int64
 	notices       []string
@@ -197,6 +199,10 @@ type absorbCount struct {
 func countAbsorb(outs []merge.Outcome) absorbCount {
 	c := absorbCount{notReproduced: map[string][]int64{}}
 	for _, o := range outs {
+		if o.Excluded {
+			c.excluded = append(c.excluded, o.Seq)
+			continue
+		}
 		if o.Absorbed {
 			c.added++
 		} else {
@@ -223,6 +229,7 @@ func (c absorbCount) failed() int {
 func (c *absorbCount) add(o absorbCount) {
 	c.added += o.added
 	c.already += o.already
+	c.excluded = append(c.excluded, o.excluded...)
 	if c.notReproduced == nil {
 		c.notReproduced = map[string][]int64{}
 	}
@@ -249,6 +256,13 @@ func (c absorbCount) write(w io.Writer, node string) {
 			what = "kept as a legacy snapshot; its managed assets and edges are in the merge as evidence that cannot be confirmed"
 		}
 		fmt.Fprintf(w, "   not reproduced (%s): observation %s - %s\n", r, strings.Join(seqs, ", "), what)
+	}
+	if len(c.excluded) > 0 {
+		seqs := make([]string, 0, len(c.excluded))
+		for _, s := range c.excluded {
+			seqs = append(seqs, fmt.Sprint(s))
+		}
+		fmt.Fprintf(w, "   skipped: observation %s - excluded from absorbing (pqcaton-decide cancel-exclusion undoes it)\n", strings.Join(seqs, ", "))
 	}
 	for _, n := range c.notices {
 		fmt.Fprintln(w, "   ⚠", n)

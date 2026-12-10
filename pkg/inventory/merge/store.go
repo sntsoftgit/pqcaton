@@ -6,6 +6,7 @@ package merge
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -18,7 +19,7 @@ import (
 type Store interface {
 	Org() org.ID
 	// Absorb — 관측 하나의 행을 **한 트랜잭션으로** 쓴다. 흡수 기록이 이미 있으면 아무것도 쓰지 않고
-	// false를 돌려준다(이미 흡수됨). 공유 행(결과 · 처리 · 검출 · 흡수한 원천 결과)은 있으면 그대로 둔다.
+	// false를 돌려준다(이미 흡수됨). 반영 제외가 유효하면 ErrObservationExcluded이고 아무것도 쓰지 않는다. 공유 행(결과 · 처리 · 검출 · 흡수한 원천 결과)은 있으면 그대로 둔다.
 	// 실패하면 이 흡수의 행은 하나도 남지 않는다.
 	Absorb(ctx context.Context, in *AbsorbInput) (bool, error)
 	// LinkRunSources — 실행 출처를 쓴다. 이미 있는 (실행, 원천 결과)는 그대로 두고, 새로 쓴 수를 돌려준다.
@@ -26,6 +27,11 @@ type Store interface {
 	// AppendRemoval — 제거 · 제거 취소를 더하고 순번과 기록 시각을 채워 돌려준다. 취소는 유효한 제거
 	// 하나에만, 한 번만 걸린다.
 	AppendRemoval(ctx context.Context, r Removal) (Removal, error)
+	// ExcludeObservation — 노드 node의 잠금을 잡고, 그 안에서 읽은 기록으로 judge가 만든 제외를 한 트랜잭션으로 더한다. judge가
+	// 오류를 내거나, 대상을 이미 흡수했거나 이미 제외했으면 아무것도 쓰지 않는다. 같은 노드의 흡수와 겹치지 않는다.
+	ExcludeObservation(ctx context.Context, node string, judge func(*Rows) (AbsorbExclusion, error)) (AbsorbExclusion, error)
+	// CancelExclusion — 제외 기록 seq를 취소하는 기록을 더한다. 제외 하나에 한 번만 걸린다.
+	CancelExclusion(ctx context.Context, seq int64, operator, reason string) (AbsorbExclusion, error)
 	// Rows — 이 조직의 기록 전부를 한 시점에서 읽는다. 순서는 정해져 있다(sortRows).
 	Rows(ctx context.Context) (*Rows, error)
 }
@@ -36,6 +42,7 @@ type MemStore struct {
 	org       org.ID
 	rows      Rows
 	removeSeq int64
+	exclSeq   int64
 	failpoint func(step string) error // 시험이 흡수 도중 실패를 끼운다
 }
 
@@ -60,6 +67,9 @@ func (m *MemStore) Absorb(_ context.Context, in *AbsorbInput) (bool, error) {
 			return false, nil
 		}
 	}
+	if excludedSeq(&m.rows, in.Absorption.Seq) {
+		return false, fmt.Errorf("%w (observation %d)", ErrObservationExcluded, in.Absorption.Seq)
+	}
 	// 사본에 쓰고 끝까지 가면 바꿔 끼운다. 중간에 실패하면 사본을 버린다 - 트랜잭션과 같은 결과다.
 	next := Rows{
 		Results:         slices.Clone(m.rows.Results),
@@ -69,6 +79,8 @@ func (m *MemStore) Absorb(_ context.Context, in *AbsorbInput) (bool, error) {
 		AbsorbedSources: slices.Clone(m.rows.AbsorbedSources),
 		RunSources:      m.rows.RunSources,
 		Removals:        m.rows.Removals,
+
+		AbsorbExclusions: m.rows.AbsorbExclusions,
 	}
 	steps := []func() error{
 		func() error {
@@ -179,9 +191,65 @@ func cloneScope(s []DetectionRef) []DetectionRef {
 	return out
 }
 
+func (m *MemStore) ExcludeObservation(_ context.Context, node string, judge func(*Rows) (AbsorbExclusion, error)) (AbsorbExclusion, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rows := m.copyRows()
+	x, err := judge(rows)
+	if err != nil {
+		return AbsorbExclusion{}, err
+	}
+	if err := checkExclusion(&x, node, &m.rows); err != nil {
+		return AbsorbExclusion{}, err
+	}
+	return m.appendExclusion(x), nil
+}
+
+func (m *MemStore) CancelExclusion(_ context.Context, seq int64, operator, reason string) (AbsorbExclusion, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := AbsorbExclusion{Action: ExclusionCancel, CancelOf: seq, Operator: operator, Reason: reason}
+	if err := validateExclusion(&c); err != nil {
+		return AbsorbExclusion{}, err
+	}
+	i := slices.IndexFunc(m.rows.AbsorbExclusions, func(x AbsorbExclusion) bool { return x.Seq == seq })
+	if i < 0 || m.rows.AbsorbExclusions[i].Action != ExclusionExclude {
+		return AbsorbExclusion{}, ErrExclusionCancelTarget
+	}
+	if slices.ContainsFunc(m.rows.AbsorbExclusions, func(x AbsorbExclusion) bool {
+		return x.Action == ExclusionCancel && x.CancelOf == seq
+	}) {
+		return AbsorbExclusion{}, ErrExclusionCancelled
+	}
+	return m.appendExclusion(cancelRecord(m.rows.AbsorbExclusions[i], operator, reason)), nil
+}
+
+func (m *MemStore) appendExclusion(x AbsorbExclusion) AbsorbExclusion {
+	m.exclSeq++
+	x.Seq, x.At = m.exclSeq, time.Now().UTC()
+	m.rows.AbsorbExclusions = append(m.rows.AbsorbExclusions, cloneExclusion(x))
+	return cloneExclusion(x)
+}
+
+// checkExclusion — judge가 만든 제외를 쓰기 직전에 본다. judge가 무엇을 보았든 저장소가 한 번 더 본다.
+func checkExclusion(x *AbsorbExclusion, node string, rows *Rows) error {
+	if x.Action != ExclusionExclude || x.NodeID != node {
+		return invalid("an exclusion of node %s was written under the lock of node %s", x.NodeID, node)
+	}
+	if err := validateExclusion(x); err != nil {
+		return err
+	}
+	return checkExcludable(rows, x.ObservationSeq)
+}
+
 func (m *MemStore) Rows(_ context.Context) (*Rows, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.copyRows(), nil
+}
+
+// copyRows — 잠금을 잡은 채 부른다.
+func (m *MemStore) copyRows() *Rows {
 	out := &Rows{
 		Results:         make([]ResultRecord, 0, len(m.rows.Results)),
 		Processing:      slices.Clone(m.rows.Processing),
@@ -200,8 +268,11 @@ func (m *MemStore) Rows(_ context.Context) (*Rows, error) {
 		}
 		out.Removals = append(out.Removals, r)
 	}
+	for _, x := range m.rows.AbsorbExclusions {
+		out.AbsorbExclusions = append(out.AbsorbExclusions, cloneExclusion(x))
+	}
 	sortRows(out)
-	return out, nil
+	return out
 }
 
 // cloneResult — 사본. 빈 목록은 nil로 맞춘다(Postgres는 빈 배열로 돌려준다) - 두 구현의 행을 그대로 견주게 한다.
@@ -246,4 +317,5 @@ func sortRows(r *Rows) {
 		return cmp.Or(cmp.Compare(a.RunID, b.RunID), cmpSource(a.Source, b.Source))
 	})
 	slices.SortFunc(r.Removals, func(a, b Removal) int { return cmp.Compare(a.Seq, b.Seq) })
+	slices.SortFunc(r.AbsorbExclusions, func(a, b AbsorbExclusion) int { return cmp.Compare(a.Seq, b.Seq) })
 }

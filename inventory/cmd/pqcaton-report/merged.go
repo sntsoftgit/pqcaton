@@ -159,13 +159,18 @@ func printMerged(w io.Writer, r *report.Result, orgName, policyPath, declPath st
 			}
 		}
 	}
+	printExclusions(w, r)
 	printUnprocessed(w, r)
 	un := r.Unabsorbed()
+	except := ""
+	if len(r.AbsorbExclusions()) > 0 {
+		except = ", except the excluded ones above,"
+	}
 	if len(un) == 0 {
 		if r.Merge == nil || len(r.Merge.Merged.Unprocessed) == 0 {
-			fmt.Fprintln(w, "\n  every observation of the target nodes in the pqcota history is absorbed and processed under the current conditions")
+			fmt.Fprintln(w, "\n  every observation of the target nodes in the pqcota history"+except+" is absorbed and processed under the current conditions")
 		} else {
-			fmt.Fprintln(w, "\n  every observation of the target nodes in the pqcota history is absorbed, but the results listed above are not processed under the current conditions")
+			fmt.Fprintln(w, "\n  every observation of the target nodes in the pqcota history"+except+" is absorbed, but the results listed above are not processed under the current conditions")
 		}
 		return
 	}
@@ -192,6 +197,28 @@ func printMerged(w io.Writer, r *report.Result, orgName, policyPath, declPath st
 	fmt.Fprintf(w, "    pqcaton-decide absorb %s %s -org %s\n", declPath, pol, orgName)
 }
 
+// printExclusions — 관측 반영 제외. 흡수하지 않은 관측과 따로 세고, 사유와 지금의 판단을 늘 보인다.
+func printExclusions(w io.Writer, r *report.Result) {
+	ex := r.AbsorbExclusions()
+	if len(ex) == 0 {
+		return
+	}
+	in, gone := 0, 0
+	for _, n := range ex {
+		in += len(n.InHistory)
+		gone += len(n.Pruned)
+	}
+	fmt.Fprintf(w, "\n  ⚠ observations a person excluded from absorbing: %d in the pqcota history, %d pruned since - the merge does not use them:\n", in, gone)
+	for _, n := range ex {
+		for _, x := range n.InHistory {
+			report.WriteExclusion(w, "    ", x, "")
+		}
+		for _, x := range n.Pruned {
+			report.WriteExclusion(w, "    ", x, " (pruned)")
+		}
+	}
+}
+
 // printUnprocessed — 현재 처리 조건으로 처리하지 못한 결과(merge.Merged.Unprocessed). **그 결과의 검출은 이 보고서에 없다** -
 // 자산이 없었던 것과 복원하지 못한 것을 가르도록 결과마다 상태와 이유를 적는다.
 func printUnprocessed(w io.Writer, r *report.Result) {
@@ -207,6 +234,8 @@ func printUnprocessed(w io.Writer, r *report.Result) {
 			what = "cannot be restored: absorbed, but its processing conditions were not reproduced (" + strings.Join(s.Reasons, ", ") + ")"
 		case s.Upstream == merge.UpstreamUnabsorbed:
 			what = "no observation absorbed under the current conditions; the pqcota history has one (absorb it)"
+		case s.Upstream == merge.UpstreamExcluded:
+			what = "the observation that holds it under the current conditions is excluded from absorbing"
 		case s.Upstream == merge.UpstreamNotLoaded:
 			what = "no observation loaded under the current conditions in the pqcota history (collect or ingest it under this policy)"
 		default:

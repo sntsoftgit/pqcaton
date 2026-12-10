@@ -19,7 +19,7 @@ import (
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
 )
 
-// 표 일곱(설계안 5.9). 모두 추가만 한다 - 쓰기 계정에는 INSERT와 SELECT, 조회 계정에는 SELECT만 준다.
+// 표 여덟(설계안 5.9, 관측 반영 제외는 이슈 #7). 모두 추가만 한다 - 쓰기 계정에는 INSERT와 SELECT, 조회 계정에는 SELECT만 준다.
 // UPDATE · DELETE는 어느 계정에도 주지 않는다. 표 사이의 참조는 외래 키로 건다: 처리 행은 결과 행이,
 // 검출 행은 처리 행이 있어야 선다. 실행 출처는 적재 전에도 연결할 수 있어 결과 행을 참조하지 않는다.
 const mergeSchemaSQL = `
@@ -123,6 +123,31 @@ CREATE TABLE IF NOT EXISTS pqcaton_merge_removals (
 );
 -- A removal is cancelled at most once; of two cancellations at the same time the later one stops at this index.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_pqcaton_merge_cancel_once ON pqcaton_merge_removals (org, cancel_of) WHERE action = 'cancel';
+CREATE TABLE IF NOT EXISTS pqcaton_merge_absorb_exclusions (
+    seq                     BIGSERIAL,
+    org                     TEXT NOT NULL,
+    action                  TEXT NOT NULL CHECK (action IN ('exclude', 'cancel')),
+    node_id                 TEXT NOT NULL,
+    observation_seq         BIGINT NOT NULL,
+    observation_key         TEXT NOT NULL,
+    observed_processing_key TEXT NOT NULL,
+    observed_ruleset        TEXT NOT NULL,
+    processing_key          TEXT NOT NULL,
+    ruleset                 TEXT NOT NULL,
+    not_reproduced          TEXT NOT NULL,
+    policy_sha256           TEXT[] NOT NULL,
+    targets                 JSONB NOT NULL,
+    fingerprint             TEXT NOT NULL,
+    cancel_of               BIGINT,
+    operator                TEXT NOT NULL CHECK (operator <> ''),
+    reason                  TEXT NOT NULL CHECK (reason <> ''),
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, seq),
+    FOREIGN KEY (org, cancel_of) REFERENCES pqcaton_merge_absorb_exclusions (org, seq),
+    CHECK ((action = 'exclude' AND cancel_of IS NULL) OR (action = 'cancel' AND cancel_of IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pqcaton_merge_exclusion_cancel_once
+    ON pqcaton_merge_absorb_exclusions (org, cancel_of) WHERE action = 'cancel';
 `
 
 // mergeTables — 표마다 이 판이 읽고 쓰는 열. 스키마 확인은 이것으로 열이 다 있는지 센다.
@@ -139,9 +164,12 @@ var mergeTables = map[string][]string{
 		"carried_from_run", "run_started_ns", "linked_by", "created_at"},
 	"pqcaton_merge_removals": {"seq", "org", "action", "item_kind", "item_key", "node_id", "scope", "latest_ns",
 		"cancel_of", "operator", "reason", "created_at"},
+	"pqcaton_merge_absorb_exclusions": {"seq", "org", "action", "node_id", "observation_seq", "observation_key",
+		"observed_processing_key", "observed_ruleset", "processing_key", "ruleset", "not_reproduced", "policy_sha256", "targets",
+		"fingerprint", "cancel_of", "operator", "reason", "created_at"},
 }
 
-// TableNames — 일곱 표의 이름(정해진 순서). 권한 안내와 시험이 쓴다.
+// TableNames — 여덟 표의 이름(정해진 순서). 권한 안내와 시험이 쓴다.
 func TableNames() []string {
 	out := make([]string, 0, len(mergeTables))
 	for t := range mergeTables {
@@ -151,7 +179,7 @@ func TableNames() []string {
 	return out
 }
 
-// rlsSQL — 판정 표와 같은 행 수준 보안을 일곱 표에 건다. FORCE가 없으면 표 소유자가 예외가 된다.
+// rlsSQL — 판정 표와 같은 행 수준 보안을 여덟 표에 건다. FORCE가 없으면 표 소유자가 예외가 된다.
 func rlsSQL() string {
 	s := ""
 	for _, t := range TableNames() {
@@ -183,6 +211,10 @@ func NewPgStore(ctx context.Context, dsn string, o org.ID) (*PgStore, error) {
 
 // ErrSchemaNotReady — 조회 전용으로 열었는데 머지 표가 갖춰져 있지 않다. 조회 전용 열기는 표를 만들지 않는다.
 var ErrSchemaNotReady = errors.New("the merge tables are not in place; opening for reading does not create them")
+
+// ErrSchemaNeedsOwner — 쓰기로 열었는데 머지 표가 갖춰져 있지 않고 이 롤로는 만들 수도 없다. 표 소유자가 돌릴 문장을 함께 싣는다
+// (연결 정보는 싣지 않는다). 새 판이 표를 더했을 때도 여기서 멈춘다.
+var ErrSchemaNeedsOwner = errors.New("cannot create the merge tables and they are not in place either")
 
 // OpenPgStoreReadOnly — 조회 전용으로 연다(보고서). 표를 만들거나 보완하지 않고(DDL 없음) 갖춰졌는지만 본다. 연결은
 // 읽기 전용 트랜잭션으로 두어, 이 핸들로 흡수 · 제거를 부르면 DB가 거절한다. RLS 확인은 NewPgStore와 같다.
@@ -263,8 +295,7 @@ func ensureSchema(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("cannot create the merge tables and they are not in place either (%v): %w\n"+
-			"   run this first as the owner:\n%s%s", missing, ddlErr, mergeSchemaSQL, rlsSQL())
+		return fmt.Errorf("%w (%v): %w\n   run this first as the owner:\n%s%s", ErrSchemaNeedsOwner, missing, ddlErr, mergeSchemaSQL, rlsSQL())
 	}
 	return nil
 }
@@ -309,13 +340,13 @@ func (p *PgStore) Absorb(ctx context.Context, in *AbsorbInput) (bool, error) {
 	rs := &Rows{Results: slices.Clone(in.Results), Processing: slices.Clone(in.Processing), Detections: slices.Clone(in.Detections)}
 	sortRows(rs)
 
-	tx, err := p.pool.Begin(ctx)
+	a := in.Absorption
+	tx, err := p.beginNode(ctx, a.NodeID)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // 커밋한 뒤에는 아무 일도 하지 않는다
 
-	a := in.Absorption
 	// 흡수 기록을 먼저 넣는다. 행이 돌아오지 않으면 이미 흡수된 것이다. 같은 관측을 동시에 흡수하면 뒤쪽은
 	// 이 유일 키에서 앞쪽의 커밋을 기다렸다가 충돌로 끝난다. 앞쪽이 되돌려지면 뒤쪽이 이어서 쓴다.
 	var got int64
@@ -329,6 +360,16 @@ func (p *PgStore) Absorb(ctx context.Context, in *AbsorbInput) (bool, error) {
 	}
 	if err != nil {
 		return false, fmt.Errorf("absorbing observation %d: %w", a.Seq, err)
+	}
+	// 반영 제외와 흡수는 함께 남지 않는다. 노드 잠금 안이므로 제외는 이 앞이나 뒤에 통째로 있다.
+	var excluded bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pqcaton_merge_absorb_exclusions x
+		WHERE x.org=$1 AND x.observation_seq=$2 AND x.action='exclude' AND NOT EXISTS (
+			SELECT 1 FROM pqcaton_merge_absorb_exclusions c WHERE c.org=x.org AND c.cancel_of=x.seq))`, p.org, a.Seq).Scan(&excluded); err != nil {
+		return false, fmt.Errorf("absorbing observation %d: %w", a.Seq, err)
+	}
+	if excluded {
+		return false, fmt.Errorf("%w (observation %d)", ErrObservationExcluded, a.Seq)
 	}
 	for _, r := range rs.Results {
 		var at any
@@ -473,6 +514,128 @@ func (p *PgStore) AppendRemoval(ctx context.Context, r Removal) (Removal, error)
 	return r, nil
 }
 
+// beginNode — 노드 하나의 쓰기 트랜잭션. 같은 노드의 흡수와 반영 제외가 한 줄로 서도록 트랜잭션이 끝날 때까지 잠근다. 격리 수준은
+// READ COMMITTED로 고정한다: 잠금을 기다리는 동안 앞선 쓰기가 커밋한 것을 잠근 뒤의 질의가 보아야 한다.
+func (p *PgStore) beginNode(ctx context.Context, node string) (pgx.Tx, error) {
+	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+		"pqcaton-merge-node\x1f"+string(p.org)+"\x1f"+node); err != nil {
+		tx.Rollback(ctx) //nolint:errcheck
+		return nil, fmt.Errorf("locking node %s: %w", node, err)
+	}
+	return tx, nil
+}
+
+func (p *PgStore) ExcludeObservation(ctx context.Context, node string, judge func(*Rows) (AbsorbExclusion, error)) (AbsorbExclusion, error) {
+	tx, err := p.beginNode(ctx, node)
+	if err != nil {
+		return AbsorbExclusion{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	rows, err := readRows(ctx, tx, p.org)
+	if err != nil {
+		return AbsorbExclusion{}, err
+	}
+	x, err := judge(rows)
+	if err != nil {
+		return AbsorbExclusion{}, err
+	}
+	if err := checkExclusion(&x, node, rows); err != nil {
+		return AbsorbExclusion{}, err
+	}
+	return p.insertExclusion(ctx, tx, x)
+}
+
+func (p *PgStore) CancelExclusion(ctx context.Context, seq int64, operator, reason string) (AbsorbExclusion, error) {
+	c := AbsorbExclusion{Action: ExclusionCancel, CancelOf: seq, Operator: operator, Reason: reason}
+	if err := validateExclusion(&c); err != nil {
+		return AbsorbExclusion{}, err
+	}
+	// 대상 행은 바뀌지 않으므로 노드를 알아내려 잠금 밖에서 먼저 읽는다.
+	var node string
+	err := p.pool.QueryRow(ctx, `SELECT node_id FROM pqcaton_merge_absorb_exclusions WHERE org=$1 AND seq=$2 AND action='exclude'`,
+		p.org, seq).Scan(&node)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AbsorbExclusion{}, ErrExclusionCancelTarget
+	}
+	if err != nil {
+		return AbsorbExclusion{}, err
+	}
+	tx, err := p.beginNode(ctx, node)
+	if err != nil {
+		return AbsorbExclusion{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	all, err := readExclusions(ctx, tx, p.org)
+	if err != nil {
+		return AbsorbExclusion{}, err
+	}
+	i := slices.IndexFunc(all, func(x AbsorbExclusion) bool { return x.Seq == seq })
+	if i < 0 {
+		return AbsorbExclusion{}, ErrExclusionCancelTarget
+	}
+	if slices.ContainsFunc(all, func(x AbsorbExclusion) bool { return x.Action == ExclusionCancel && x.CancelOf == seq }) {
+		return AbsorbExclusion{}, ErrExclusionCancelled
+	}
+	return p.insertExclusion(ctx, tx, cancelRecord(all[i], operator, reason))
+}
+
+// insertExclusion — 행 하나를 넣고 커밋한다.
+func (p *PgStore) insertExclusion(ctx context.Context, tx pgx.Tx, x AbsorbExclusion) (AbsorbExclusion, error) {
+	x = cloneExclusion(x)
+	targets := x.Targets
+	if targets == nil {
+		targets = []ExclusionTarget{}
+	}
+	raw, err := json.Marshal(targets)
+	if err != nil {
+		return AbsorbExclusion{}, err
+	}
+	var cancelOf any
+	if x.Action == ExclusionCancel {
+		cancelOf = x.CancelOf
+	}
+	if err := tx.QueryRow(ctx, `INSERT INTO pqcaton_merge_absorb_exclusions
+		(org, action, node_id, observation_seq, observation_key, observed_processing_key, observed_ruleset, processing_key, ruleset,
+		 not_reproduced, policy_sha256, targets, fingerprint, cancel_of, operator, reason)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING seq, created_at`,
+		p.org, string(x.Action), x.NodeID, x.ObservationSeq, x.ObservationKey, x.ObservedProcessingKey, x.ObservedRuleset, x.ProcessingKey,
+		x.Ruleset, x.NotReproduced, nonNil(x.PolicySHA256), raw, x.Fingerprint, cancelOf, x.Operator, x.Reason).Scan(&x.Seq, &x.At); err != nil {
+		return AbsorbExclusion{}, fmt.Errorf("recording the exclusion: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return AbsorbExclusion{}, fmt.Errorf("recording the exclusion: %w", err)
+	}
+	x.At = x.At.UTC()
+	return x, nil
+}
+
+func readExclusions(ctx context.Context, tx pgx.Tx, o org.ID) ([]AbsorbExclusion, error) {
+	var out []AbsorbExclusion
+	err := scanAll(ctx, tx, `SELECT seq, action, node_id, observation_seq, observation_key, observed_processing_key, observed_ruleset,
+		processing_key, ruleset, not_reproduced, policy_sha256, targets, fingerprint, coalesce(cancel_of, 0), operator, reason, created_at
+		FROM pqcaton_merge_absorb_exclusions WHERE org=$1 ORDER BY seq`, o, func(row pgx.Rows) error {
+		var x AbsorbExclusion
+		var action string
+		var raw []byte
+		if err := row.Scan(&x.Seq, &action, &x.NodeID, &x.ObservationSeq, &x.ObservationKey, &x.ObservedProcessingKey, &x.ObservedRuleset,
+			&x.ProcessingKey, &x.Ruleset, &x.NotReproduced, &x.PolicySHA256, &raw, &x.Fingerprint, &x.CancelOf, &x.Operator, &x.Reason,
+			&x.At); err != nil {
+			return err
+		}
+		x.Action, x.At = ExclusionAction(action), x.At.UTC()
+		if err := json.Unmarshal(raw, &x.Targets); err != nil {
+			return err
+		}
+		out = append(out, cloneExclusion(x))
+		return nil
+	})
+	return out, err
+}
+
 func nonNilRefs(s []DetectionRef) []DetectionRef {
 	if s == nil {
 		return []DetectionRef{}
@@ -480,16 +643,20 @@ func nonNilRefs(s []DetectionRef) []DetectionRef {
 	return s
 }
 
-// Rows — 반복 읽기 트랜잭션 하나에서 일곱 표를 읽는다. 사이에 다른 흡수가 커밋돼도 한 시점의 묶음이다.
+// Rows — 반복 읽기 트랜잭션 하나에서 여덟 표를 읽는다. 사이에 다른 흡수가 커밋돼도 한 시점의 묶음이다.
 func (p *PgStore) Rows(ctx context.Context) (*Rows, error) {
 	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	return readRows(ctx, tx, p.org)
+}
+
+func readRows(ctx context.Context, tx pgx.Tx, o org.ID) (*Rows, error) {
 	out := &Rows{}
 	if err := scanAll(ctx, tx, `SELECT hash_rule, result_hash, node_id, collector, unit_key, unit_weak, is_gap,
-		coalesce(collected_at_ns, 0), covered_layers, missing_layers, node_names FROM pqcaton_merge_results WHERE org=$1`, p.org,
+		coalesce(collected_at_ns, 0), covered_layers, missing_layers, node_names FROM pqcaton_merge_results WHERE org=$1`, o,
 		func(row pgx.Rows) error {
 			var r ResultRecord
 			if err := row.Scan(&r.Source.HashRule, &r.Source.Hash, &r.NodeID, &r.Collector, &r.UnitKey, &r.UnitWeak, &r.IsGap,
@@ -502,7 +669,7 @@ func (p *PgStore) Rows(ctx context.Context) (*Rows, error) {
 		return nil, err
 	}
 	if err := scanAll(ctx, tx, `SELECT hash_rule, result_hash, processing_key, ruleset, detections
-		FROM pqcaton_merge_processing WHERE org=$1`, p.org, func(row pgx.Rows) error {
+		FROM pqcaton_merge_processing WHERE org=$1`, o, func(row pgx.Rows) error {
 		var r ProcessingRecord
 		if err := row.Scan(&r.Source.HashRule, &r.Source.Hash, &r.ProcessingKey, &r.Ruleset, &r.Detections); err != nil {
 			return err
@@ -513,7 +680,7 @@ func (p *PgStore) Rows(ctx context.Context) (*Rows, error) {
 		return nil, err
 	}
 	if err := scanAll(ctx, tx, `SELECT hash_rule, result_hash, processing_key, item_kind, item_key, evidence_id, node_id, managed,
-		summary FROM pqcaton_merge_detections WHERE org=$1`, p.org, func(row pgx.Rows) error {
+		summary FROM pqcaton_merge_detections WHERE org=$1`, o, func(row pgx.Rows) error {
 		var r DetectionRecord
 		var kind string
 		var sum []byte
@@ -531,7 +698,7 @@ func (p *PgStore) Rows(ctx context.Context) (*Rows, error) {
 		return nil, err
 	}
 	if err := scanAll(ctx, tx, `SELECT seq, node_id, observation_key, processing_key, ruleset, reproduced, reason, policy_sha256,
-		snapshot_digest FROM pqcaton_merge_absorptions WHERE org=$1`, p.org, func(row pgx.Rows) error {
+		snapshot_digest FROM pqcaton_merge_absorptions WHERE org=$1`, o, func(row pgx.Rows) error {
 		var a Absorption
 		if err := row.Scan(&a.Seq, &a.NodeID, &a.ObservationKey, &a.ProcessingKey, &a.Ruleset, &a.Reproduced, &a.Reason,
 			&a.PolicySHA256, &a.SnapshotDigest); err != nil {
@@ -542,7 +709,7 @@ func (p *PgStore) Rows(ctx context.Context) (*Rows, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err := scanAll(ctx, tx, `SELECT seq, hash_rule, result_hash FROM pqcaton_merge_absorbed_sources WHERE org=$1`, p.org,
+	if err := scanAll(ctx, tx, `SELECT seq, hash_rule, result_hash FROM pqcaton_merge_absorbed_sources WHERE org=$1`, o,
 		func(row pgx.Rows) error {
 			var a AbsorbedSource
 			if err := row.Scan(&a.Seq, &a.Source.HashRule, &a.Source.Hash); err != nil {
@@ -554,7 +721,7 @@ func (p *PgStore) Rows(ctx context.Context) (*Rows, error) {
 		return nil, err
 	}
 	if err := scanAll(ctx, tx, `SELECT run_id, hash_rule, result_hash, node_id, file_name, file_sha256, carried_from_run,
-		run_started_ns, linked_by FROM pqcaton_merge_run_sources WHERE org=$1`, p.org, func(row pgx.Rows) error {
+		run_started_ns, linked_by FROM pqcaton_merge_run_sources WHERE org=$1`, o, func(row pgx.Rows) error {
 		var r RunSource
 		if err := row.Scan(&r.RunID, &r.Source.HashRule, &r.Source.Hash, &r.NodeID, &r.FileName, &r.FileSHA256,
 			&r.CarriedFromRun, &r.RunStartedNs, &r.LinkedBy); err != nil {
@@ -566,7 +733,7 @@ func (p *PgStore) Rows(ctx context.Context) (*Rows, error) {
 		return nil, err
 	}
 	if err := scanAll(ctx, tx, `SELECT seq, action, item_kind, item_key, node_id, scope, latest_ns, coalesce(cancel_of, 0),
-		operator, reason, created_at FROM pqcaton_merge_removals WHERE org=$1`, p.org, func(row pgx.Rows) error {
+		operator, reason, created_at FROM pqcaton_merge_removals WHERE org=$1`, o, func(row pgx.Rows) error {
 		var r Removal
 		var action, kind string
 		var scope []byte
@@ -584,6 +751,10 @@ func (p *PgStore) Rows(ctx context.Context) (*Rows, error) {
 		out.Removals = append(out.Removals, r)
 		return nil
 	}); err != nil {
+		return nil, err
+	}
+	var err error
+	if out.AbsorbExclusions, err = readExclusions(ctx, tx, o); err != nil {
 		return nil, err
 	}
 	sortRows(out)

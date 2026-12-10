@@ -225,3 +225,28 @@ func TestMergedReportShowsUnprocessedResults(t *testing.T) {
 		t.Fatalf("(c) not loaded under the current conditions:\n%s", got)
 	}
 }
+
+// IC-MG87 — 보고서는 제외한 관측을 미반영과 따로, 사유 · 판단 · 정리 여부와 함께 보이고, 모두 처리했다고 말할 때 제외를 뺀다고 밝힌다.
+func TestMergedReportPrintsExclusions(t *testing.T) {
+	status := func(seq, obs int64, j merge.StandInJudgment) merge.ExclusionStatus {
+		return merge.ExclusionStatus{AbsorbExclusion: merge.AbsorbExclusion{Seq: seq, NodeID: "web-01", ObservationSeq: obs,
+			NotReproduced: merge.ReasonNoPolicy, Operator: "ops", Reason: "the policy file is lost",
+			Targets: []merge.ExclusionTarget{{UnitKey: "openssl-collector", Assets: 2, Judgment: merge.StandInJudgment{State: merge.StandInNone, Why: merge.StandWhyNoLater}}}},
+			Now: []merge.StandInJudgment{j}}
+	}
+	r := &report.Result{Merge: &merge.View{Merged: &merge.Merged{}, Upstream: []merge.NodeView{{NodeID: "web-01",
+		AbsorbExclusions: []merge.ExclusionStatus{status(1, 4, merge.StandInJudgment{State: merge.StandInLimited, Why: merge.StandWhyPartialUnknown})},
+		PrunedExclusions: []merge.ExclusionStatus{status(2, 3, merge.StandInJudgment{State: merge.StandInNone, Why: merge.StandWhyNoLater})}}}}}
+	var out bytes.Buffer
+	printMerged(&out, r, "local", "", "declaration.json")
+	got := out.String()
+	for _, want := range []string{"1 in the pqcota history, 1 pruned since", "observation 4: no-matching-policy", "observation 3 (pruned)",
+		"the policy file is lost", "[when excluded: none, no-later-result]", "except the excluded ones above"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "not absorbed yet") {
+		t.Fatalf("an excluded observation is shown as unabsorbed:\n%s", got)
+	}
+}

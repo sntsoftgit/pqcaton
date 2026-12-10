@@ -197,7 +197,8 @@ func BuildMerged(ctx context.Context, store merge.Store, hist MergeHistory, d de
 	return FromMerge(v, d)
 }
 
-// Unabsorbed — 대상 노드마다 상류에 있으나 흡수하지 않은 관측(seq). 없는 노드는 들지 않는다.
+// Unabsorbed — 대상 노드마다 상류에 있으나 흡수하지 않은 관측(seq). 없는 노드는 들지 않는다. 반영에서 제외한 관측은 들지
+// 않는다([Result.AbsorbExclusions]로 따로 본다).
 func (r *Result) Unabsorbed() map[string][]int64 {
 	out := map[string][]int64{}
 	if r.Merge == nil {
@@ -220,12 +221,33 @@ func (r *Result) UnabsorbedCount() int {
 	return n
 }
 
+// NodeExclusions — 노드 하나의 유효한 관측 반영 제외(이슈 #7). 명령의 확정과 화면이 같은 이 값을 보인다.
+type NodeExclusions struct {
+	NodeID string
+	// InHistory — 대상 관측이 이력에 남아 있다. Pruned — 제외한 뒤 이력에서 정리됐다. 건수를 합치지 않는다.
+	InHistory, Pruned []merge.ExclusionStatus
+}
+
+// AbsorbExclusions — 대상 노드마다의 유효한 반영 제외. 없는 노드는 들지 않는다.
+func (r *Result) AbsorbExclusions() []NodeExclusions {
+	if r.Merge == nil {
+		return nil
+	}
+	var out []NodeExclusions
+	for _, n := range r.Merge.Upstream {
+		if len(n.AbsorbExclusions)+len(n.PrunedExclusions) > 0 {
+			out = append(out, NodeExclusions{NodeID: n.NodeID, InHistory: n.AbsorbExclusions, Pruned: n.PrunedExclusions})
+		}
+	}
+	return out
+}
+
 // FromMerge — 머지(merge.Build의 결과)를 선언과 대조한다(설계안 5.11). 대조 엔진과 노드 · 통신 상대를 잇는 규칙은 스냅샷
 // 보고서와 같다. 다른 점은 무엇을 「관측」으로 넣는가이다.
 //
 //   - **「최근 결과에서 검출」인 항목만 관측이다.** 관리 근거는 관측으로, 제외 근거는 정책 제외로 넣는다. 넣는 근거는 **기준
 //     단위의 최근 결과에서 실제로 검출된 것뿐**이다. 같은 시각 결과가 충돌한 단위와 최근 결과를 현재 처리 조건으로 처리하지
-//     못한 단위는 빠진다. 근거 식별마다 가장 늦은 근거(merge.Item.Current)를 넣으면 최근 결과에서
+//     못한 단위, 반영에서 제외한 관측의 결과를 대신할 결과가 없는 단위는 빠진다. 근거 식별마다 가장 늦은 근거(merge.Item.Current)를 넣으면 최근 결과에서
 //     사라진 finding의 지난 근거가 섞여, 지금은 정책 제외만 남은 자산이 관리 자산이 된다. 지난 근거는 머지(Item.Evidence)에
 //     이력으로 남는다.
 //   - 관측 노드는 자산이든 통신이든 같은 규칙(이름 · 관측 이름 · 흡수 때 남긴 다른 이름)으로 선언 노드에 잇는다. 통신은 관측한
@@ -248,7 +270,9 @@ type EdgeSideState string
 const (
 	SideDetected    EdgeSideState = "detected-in-latest"   // 그쪽 노드의 최근 결과에서 검출
 	SideNotInLatest EdgeSideState = "not-in-latest-result" // 확인 못 함: 그쪽 최근 결과를 처리했지만 거기에 없다
-	SideNoResult    EdgeSideState = "no-side-result"       // 확인 못 함: 그쪽 노드에 현재 조건으로 처리한 최근 network 결과가 없다
+	// SideNewerExcluded — 확인 못 함: 그쪽 network 결과를 담은 관측이 반영에서 제외됐고 대신할 결과가 없다.
+	SideNewerExcluded EdgeSideState = "newer-result-excluded"
+	SideNoResult      EdgeSideState = "no-side-result" // 확인 못 함: 그쪽 노드에 현재 조건으로 처리한 최근 network 결과가 없다
 )
 
 // EdgeSideStates — 통신 하나의 두 쪽(연 쪽 · 받은 쪽).
@@ -324,7 +348,7 @@ func FromMerge(v *merge.View, d decl.Declaration) (*Result, error) {
 	// 근거는 머지(Item.Evidence)에 이력으로, 충돌은 단위(Unit.Conflict)로 남는다.
 	latest := map[merge.SourceID]bool{}
 	for _, u := range m.Units {
-		if u.Conflict || u.LatestState != merge.Processed || len(u.Latest) != 1 {
+		if u.Conflict || u.NewerExcluded || u.LatestState != merge.Processed || len(u.Latest) != 1 {
 			continue
 		}
 		latest[u.Latest[0]] = true
@@ -481,8 +505,12 @@ func FromMerge(v *merge.View, d decl.Declaration) (*Result, error) {
 
 	// 통신의 쪽별 확인 상태(이슈 #5 요구 4-j). 쪽마다 그쪽 노드의 최근 결과로 정하고, 하나의 구간으로 합치지 않는다. 그쪽 노드에
 	// 현재 조건으로 처리한 최근 network 결과가 없으면(캡처 실패 · 결과 없음) 「그쪽 결과 없음」이고, 이것도 확인 못 함이다.
-	netChecked := map[string]bool{}
+	netChecked, netExcluded := map[string]bool{}, map[string]bool{}
 	for _, u := range m.Units {
+		if u.Collector == networkCollector && u.NewerExcluded {
+			netExcluded[nodeOf(u.NodeID)] = true
+			continue
+		}
 		if u.Collector == networkCollector && !u.Conflict && u.LatestState == merge.Processed && len(u.Latest) == 1 {
 			netChecked[nodeOf(u.NodeID)] = true
 		}
@@ -491,6 +519,8 @@ func FromMerge(v *merge.View, d decl.Declaration) (*Result, error) {
 		switch {
 		case seen:
 			return SideDetected
+		case netExcluded[node]:
+			return SideNewerExcluded
 		case netChecked[node]:
 			return SideNotInLatest
 		default:

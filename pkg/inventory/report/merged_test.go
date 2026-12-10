@@ -577,3 +577,90 @@ func TestMergedEdgeSidesAreKeptApart(t *testing.T) {
 		}
 	}
 }
+
+// IC-MG86 — **제외한 관측은 대조 · 통신의 쪽별 상태 · 확정 검사에 같은 값으로 나타난다(이슈 #7).** 대신할 결과가 없는 단위의 선언 자산은
+// UNOBSERVED이고 이유가 newer-result-excluded다. 미선언 자산은 지난 목록으로 간다. 그 노드의 network 결과를 대신할 것이 없으면
+// 통신의 그쪽 상태도 같은 이유다. 다른 단위가 검출한 항목은 검출로 남되 그 단위의 근거는 섞이지 않는다. 미반영 수에는 들지 않고, 제외 목록으로 따로 나온다.
+func TestMergedReportShowsExclusions(t *testing.T) {
+	ctx := context.Background()
+	led, err := history.NewMemStoreIn("local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := merge.NewMemStore("local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(prefix string, pol merge.Policy, rs ...*discoveryv1.CollectionResult) int64 {
+		t.Helper()
+		if _, err := ingest.IngestWith(rs, ingest.IngestOptions{SnapshotPrefix: prefix, RulesetVersion: normalize.RulesetVersion,
+			Store: led, AssetPolicy: pol.Policy}); err != nil {
+			t.Fatal(err)
+		}
+		obs, err := led.Observations("web-01")
+		if err != nil || len(obs) == 0 {
+			t.Fatal(err)
+		}
+		return obs[len(obs)-1].Seq
+	}
+	path := filepath.Join(t.TempDir(), "gone.csv")
+	if err := os.WriteFile(path, []byte("action,runtime,lib,app_key,note\nexclude,openssl,libzzz*,*,x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gone, err := merge.LoadPolicy(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&merge.Absorber{Store: s, Ledger: led}).Absorb(ctx, put("a", merge.Policy{},
+		mOpenssl("web-01", nil, 1700000100, "libcrypto", "libfoo", "libz"), mNet("web-01", 1700000100, "10.0.0.2:443"))); err != nil {
+		t.Fatal(err)
+	}
+	// 다른 기준 단위도 libz를 본다. 제외한 뒤에도 이 단위 덕분에 검출로 남지만, 대신할 결과가 없는 단위의 근거는 섞이지 않아야 한다.
+	second := mOpenssl("web-01", nil, 1700000200, "libz")
+	second.Envelope.CollectorId = "openssl-collector-b"
+	if _, err := (&merge.Absorber{Store: s, Ledger: led}).Absorb(ctx, put("b", merge.Policy{}, second)); err != nil {
+		t.Fatal(err)
+	}
+	seq := put("x", gone, mOpenssl("web-01", nil, 1700000900, "libcrypto"), mNet("web-01", 1700000900, "10.0.0.2:443"))
+	d := webDecl("libcrypto")
+	d.Edges = []decl.Edge{{Src: "web-01", Dst: "db-01", Port: 443, Proto: "TLS"}}
+	r, err := report.BuildMerged(ctx, s, led, d, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(assetOf(t, r, "web-01", "libz").Sources); n != 2 {
+		t.Fatalf("libz before the exclusion: %d sources", n)
+	}
+	if r.UnabsorbedCount() != 1 || len(r.AbsorbExclusions()) != 0 || assetOf(t, r, "web-01", "libcrypto").State != reconcile.Confirmed {
+		t.Fatalf("before: %d unabsorbed", r.UnabsorbedCount())
+	}
+
+	e := &merge.Excluder{Store: s, Ledger: led}
+	x, err := e.Preview(ctx, seq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Exclude(ctx, seq, x.Fingerprint, "보안팀", "정책 파일이 없다"); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = report.BuildMerged(ctx, s, led, d, nil); err != nil {
+		t.Fatal(err)
+	}
+	ex := r.AbsorbExclusions()
+	if r.UnabsorbedCount() != 0 || len(ex) != 1 || ex[0].NodeID != "web-01" || len(ex[0].InHistory) != 1 || len(ex[0].Pruned) != 0 {
+		t.Fatalf("unabsorbed %d, exclusions %+v", r.UnabsorbedCount(), ex)
+	}
+	if a := assetOf(t, r, "web-01", "libcrypto"); a.State != reconcile.Unobserved || !reflect.DeepEqual(a.Unconfirmed, []string{merge.WhyNewerExcluded}) {
+		t.Fatalf("libcrypto %+v", a)
+	}
+	if a := assetOf(t, r, "web-01", "libz"); a.State != reconcile.Undeclared || len(a.Sources) != 1 {
+		t.Fatalf("libz %+v", a)
+	}
+	if len(r.Past) != 1 || r.Past[0].Asset.Component != "libfoo" {
+		t.Fatalf("past %+v", r.Past)
+	}
+	ed := edgeOf(t, r, "db-01", 443)
+	if ed.State != reconcile.Unobserved || r.EdgeSides[ed.Key].Client != report.SideNewerExcluded || r.EdgeSides[ed.Key].Server != report.SideNoResult {
+		t.Fatalf("443 %+v, sides %+v", ed, r.EdgeSides[ed.Key])
+	}
+}

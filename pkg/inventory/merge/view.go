@@ -55,18 +55,23 @@ const (
 	// UpstreamNotLoaded — 상류를 정상 조회해 현재 처리 조건으로 그 결과를 담은 관측이 없음을 확인했다(현재 조건으로
 	// 적재된 관측 없음).
 	UpstreamNotLoaded UpstreamState = "not-loaded-under-current-key"
+	// UpstreamExcluded — 상류에 현재 처리 조건으로 그 결과를 담은 관측이 있지만 반영에서 제외했다.
+	UpstreamExcluded UpstreamState = "observation-excluded"
 )
 
 // NodeView — 노드 하나의 상류 상태.
 type NodeView struct {
 	NodeID       string
 	Observations []history.Observation
-	Unabsorbed   []int64 // 상류에 있으나 흡수하지 않은 관측
-	Legacy       []int64 // 출처 없이 적재된 옛 관측
-	Retention    []history.RetentionEvent
+	Unabsorbed   []int64 // 상류에 있으나 흡수하지 않은 관측. 반영 제외가 유효한 관측은 들지 않는다
+	// AbsorbExclusions — 상류에 남아 있는 관측의 유효한 반영 제외. PrunedExclusions — 제외한 뒤 상류에서 정리된 관측의 것.
+	// 둘 다 확정을 막지 않고, 흡수한 관측으로 세지 않는다.
+	AbsorbExclusions, PrunedExclusions []ExclusionStatus
+	Legacy                             []int64 // 출처 없이 적재된 옛 관측
+	Retention                          []history.RetentionEvent
 	// PrunedBeforeAbsorb — 흡수하기 전에 정리된 관측이 있다. 정리 기록이 지운 관측 수의 합이, 흡수했는데 지금 상류에
 	// 없는 관측 수보다 크면 흡수하지 못한 채 지워진 관측이 있다는 뜻이다. 시각을 견주지 않는다(정리한 뒤에 흡수해도,
-	// 두 저장소의 시계가 달라도 맞다).
+	// 두 저장소의 시계가 달라도 맞다). 반영에서 제외한 뒤 정리된 관측은 사람이 이미 아는 손실이므로 세지 않는다.
 	PrunedBeforeAbsorb bool
 }
 
@@ -524,6 +529,11 @@ func restrict(all *Rows, nodes []string) *Rows {
 			seqs[x.Seq] = true
 		}
 	}
+	for _, x := range all.AbsorbExclusions {
+		if in[x.NodeID] {
+			r.AbsorbExclusions = append(r.AbsorbExclusions, x)
+		}
+	}
 	for _, x := range all.AbsorbedSources {
 		if seqs[x.Seq] {
 			r.AbsorbedSources = append(r.AbsorbedSources, x)
@@ -539,8 +549,13 @@ func (v *View) annotate(up *upstreamRead, rows *Rows) {
 	for _, a := range rows.Absorptions {
 		absorbed[a.Seq] = true
 	}
+	excluded := map[int64]bool{}
+	for _, x := range v.Merged.AbsorbExclusions {
+		excluded[x.ObservationSeq] = true
+	}
 	present := map[SourceID]bool{}
-	current := map[SourceID]bool{} // 상류에 현재 처리 조건으로 그 결과를 담은 관측이 있다
+	setAside := map[SourceID]bool{} // 그 관측이 반영에서 제외됐다
+	current := map[SourceID]bool{}  // 상류에 현재 처리 조건으로 그 결과를 담은 관측이 있다
 	for _, n := range v.Nodes {
 		nv := NodeView{NodeID: n, Observations: up.obs[n], Retention: up.events[n]}
 		for _, o := range up.obs[n] {
@@ -548,12 +563,16 @@ func (v *View) annotate(up *upstreamRead, rows *Rows) {
 				nv.Legacy = append(nv.Legacy, o.Seq)
 				present[LegacySource(history.ContentHashV1(up.legacy[o.Seq]))] = true
 			}
-			if !absorbed[o.Seq] {
+			if !absorbed[o.Seq] && !excluded[o.Seq] {
 				nv.Unabsorbed = append(nv.Unabsorbed, o.Seq)
 			}
 			for _, s := range up.sources[o.Seq] {
 				present[s] = true
-				if o.ProcessingKey == v.ProcessingKey {
+				switch {
+				case o.ProcessingKey != v.ProcessingKey:
+				case excluded[o.Seq]:
+					setAside[s] = true
+				default:
 					current[s] = true
 				}
 			}
@@ -572,16 +591,28 @@ func (v *View) annotate(up *upstreamRead, rows *Rows) {
 		for _, e := range up.events[n] {
 			pruned += e.Observations
 		}
-		nv.PrunedBeforeAbsorb = pruned > gone
+		for _, x := range v.Merged.AbsorbExclusions {
+			switch {
+			case x.NodeID != n:
+			case here[x.ObservationSeq]:
+				nv.AbsorbExclusions = append(nv.AbsorbExclusions, x)
+			default:
+				nv.PrunedExclusions = append(nv.PrunedExclusions, x)
+			}
+		}
+		nv.PrunedBeforeAbsorb = pruned > gone+len(nv.PrunedExclusions)
 		v.Upstream = append(v.Upstream, nv)
 	}
 	for i, s := range v.Merged.Unprocessed {
 		if s.State != NotAbsorbed {
 			continue
 		}
-		if current[s.Source] {
+		switch {
+		case current[s.Source]:
 			v.Merged.Unprocessed[i].Upstream = UpstreamUnabsorbed
-		} else {
+		case setAside[s.Source]:
+			v.Merged.Unprocessed[i].Upstream = UpstreamExcluded
+		default:
 			v.Merged.Unprocessed[i].Upstream = UpstreamNotLoaded
 		}
 	}
@@ -599,6 +630,7 @@ func (v *View) annotate(up *upstreamRead, rows *Rows) {
 //     있는 관측은 관측 키, 옛 관측은 스냅샷 지문)  6. 반영한 결과 · 처리 · 검출 기록의 식별(옛 관측의 스냅샷 기록 포함)
 //  7. 항목에 걸린 유효한 제거와 반영한 취소  8. 반영한 실행 출처(v0.36.0). JVM 배포본의 상태가 이것으로 갈리므로, 출처만 이어도
 //     버전이 바뀌어 연 세션은 재검토로 간다. 실행 출처가 하나도 없으면 줄을 쓰지 않아, 그 전에 연 세션의 버전은 그대로다.
+//  9. 관측 반영 제외와 그 취소의 순번(이슈 #7). 역시 하나도 없으면 줄을 쓰지 않는다.
 func version(v *View, up *upstreamRead, rows *Rows) string {
 	var b strings.Builder
 	line := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
@@ -686,6 +718,13 @@ func version(v *View, up *upstreamRead, rows *Rows) string {
 	slices.SortFunc(marks, cmp.Compare)
 	for _, m := range marks {
 		line("%s", m)
+	}
+	for _, x := range rows.AbsorbExclusions { // 순번 순이다(sortRows)
+		if x.Action == ExclusionCancel {
+			line("absorb-exclusion-cancel\x1f%020d\x1f%020d", x.Seq, x.CancelOf)
+		} else {
+			line("absorb-exclusion\x1f%020d\x1f%020d\x1f%s", x.Seq, x.ObservationSeq, x.ObservationKey)
+		}
 	}
 	return fmt.Sprintf("%s:%x", VersionRule, sha256.Sum256([]byte(b.String())))
 }

@@ -65,7 +65,7 @@ func prepareRoles(t *testing.T, super string) {
 	}
 	for _, s := range []string{
 		`GRANT SELECT, INSERT ON ` + tables + ` TO ` + writerRole,
-		`GRANT USAGE ON SEQUENCE pqcaton_merge_removals_seq_seq TO ` + writerRole,
+		`GRANT USAGE ON SEQUENCE pqcaton_merge_removals_seq_seq, pqcaton_merge_absorb_exclusions_seq_seq TO ` + writerRole,
 		`GRANT SELECT ON ` + tables + ` TO ` + readerRole,
 	} {
 		if _, err := admin.Exec(ctx, s); err != nil {
@@ -174,7 +174,8 @@ func TestIncompleteSchemaIsRefusedOnPostgres(t *testing.T) {
 	}
 	msg := err.Error()
 	if !strings.Contains(msg, "run this first as the owner") || !strings.Contains(msg, "pqcaton_merge_results") ||
-		!strings.Contains(msg, "pqcaton_merge_removals") {
+		!strings.Contains(msg, "pqcaton_merge_removals") || !strings.Contains(msg, "pqcaton_merge_absorb_exclusions") ||
+		!errors.Is(err, merge.ErrSchemaNeedsOwner) {
 		t.Fatalf("the refusal should say what to run: %s", msg)
 	}
 }

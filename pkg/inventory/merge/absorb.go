@@ -83,6 +83,8 @@ type Outcome struct {
 	Reason     string
 	// Unretried — 이미 재현 실패로 흡수돼 있는데, 지금 가진 정책으로는 재현할 수 있었다. 다시 처리하지 않았다.
 	Unretried bool
+	// Excluded — 반영 제외가 유효해 건너뛰었다. 흡수한 것도 이미 흡수된 것도 아니다.
+	Excluded bool
 }
 
 // Notice — 운영자에게 알릴 문장(없으면 빈 값).
@@ -110,7 +112,7 @@ func (a *Absorber) sameOrg() error {
 	return nil
 }
 
-// AbsorbNode — 노드의 관측을 seq 차례로 흡수한다.
+// AbsorbNode — 노드의 관측을 seq 차례로 흡수한다. 반영 제외가 유효한 관측은 건너뛰고 Outcome.Excluded로 알린다.
 func (a *Absorber) AbsorbNode(ctx context.Context, node string) ([]Outcome, error) {
 	if err := a.sameOrg(); err != nil {
 		return nil, err
@@ -119,9 +121,21 @@ func (a *Absorber) AbsorbNode(ctx context.Context, node string) ([]Outcome, erro
 	if err != nil {
 		return nil, err
 	}
+	rows, err := a.Store.Rows(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var out []Outcome
 	for _, o := range obs {
+		if excludedSeq(rows, o.Seq) {
+			out = append(out, Outcome{Seq: o.Seq, Excluded: true})
+			continue
+		}
 		oc, err := a.Absorb(ctx, o.Seq)
+		if errors.Is(err, ErrObservationExcluded) { // 위에서 읽은 뒤에 제외됐다
+			out = append(out, Outcome{Seq: o.Seq, Excluded: true})
+			continue
+		}
 		if err != nil {
 			return out, err
 		}
@@ -130,7 +144,7 @@ func (a *Absorber) AbsorbNode(ctx context.Context, node string) ([]Outcome, erro
 	return out, nil
 }
 
-// Absorb — 관측 하나를 흡수한다. 이미 흡수돼 있으면 아무것도 쓰지 않는다.
+// Absorb — 관측 하나를 흡수한다. 이미 흡수돼 있으면 아무것도 쓰지 않는다. 반영 제외가 유효하면 ErrObservationExcluded다.
 func (a *Absorber) Absorb(ctx context.Context, seq int64) (Outcome, error) {
 	if err := a.sameOrg(); err != nil {
 		return Outcome{}, err
@@ -195,36 +209,11 @@ func (a *Absorber) input(obs *history.Observation) (*AbsorbInput, error) {
 			Detections: ds}, nil
 	}
 
-	refs, err := a.Ledger.ObservationSources(obs.Seq)
+	ids, recs, results, err := a.sources(obs)
 	if err != nil {
 		return nil, err
 	}
-	if len(refs) != obs.Sources {
-		return nil, fmt.Errorf("%w: observation %d lists %d sources but %d were read", ErrLedgerChanged, obs.Seq, obs.Sources, len(refs))
-	}
-	in := &AbsorbInput{}
-	var results []*discoveryv1.CollectionResult
-	for _, ref := range refs {
-		full, err := a.Ledger.SourceResult(ref.HashRule, ref.Hash)
-		if err != nil {
-			return nil, err
-		}
-		if full == nil || full.Result == nil {
-			return nil, fmt.Errorf("%w: source %s:%s of observation %d is gone", ErrLedgerChanged, ref.HashRule, ref.Hash, obs.Seq)
-		}
-		id := SourceID{HashRule: ref.HashRule, Hash: ref.Hash}
-		// 원장이 말하는 식별과 원문에서 다시 계산한 식별이 같아야 한다(IC-S30이 고정한 계산).
-		if got := resultid.Of(full.Result); got.HashRule != id.HashRule || got.Hash != id.Hash {
-			return nil, fmt.Errorf("source %s of observation %d does not hash to its identity", id, obs.Seq)
-		}
-		rec, err := resultRecord(id, full.Result)
-		if err != nil {
-			return nil, err
-		}
-		in.Sources = append(in.Sources, id)
-		in.Results = append(in.Results, rec)
-		results = append(results, full.Result)
-	}
+	in := &AbsorbInput{Sources: ids, Results: recs}
 
 	pol, reason := a.reproduce(obs)
 	if reason != "" {
@@ -248,6 +237,39 @@ func (a *Absorber) input(obs *history.Observation) (*AbsorbInput, error) {
 		in.Detections = append(in.Detections, ds...)
 	}
 	return in, nil
+}
+
+// sources — 관측이 담은 원천 결과의 식별 · 기록 · 원문. 하나라도 읽지 못하면 ErrLedgerChanged다.
+func (a *Absorber) sources(obs *history.Observation) (ids []SourceID, recs []ResultRecord, results []*discoveryv1.CollectionResult, err error) {
+	refs, err := a.Ledger.ObservationSources(obs.Seq)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if len(refs) != obs.Sources {
+		return nil, nil, nil, fmt.Errorf("%w: observation %d lists %d sources but %d were read", ErrLedgerChanged, obs.Seq, obs.Sources, len(refs))
+	}
+	for _, ref := range refs {
+		full, err := a.Ledger.SourceResult(ref.HashRule, ref.Hash)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if full == nil || full.Result == nil {
+			return nil, nil, nil, fmt.Errorf("%w: source %s:%s of observation %d is gone", ErrLedgerChanged, ref.HashRule, ref.Hash, obs.Seq)
+		}
+		id := SourceID{HashRule: ref.HashRule, Hash: ref.Hash}
+		// 원장이 말하는 식별과 원문에서 다시 계산한 식별이 같아야 한다(IC-S30이 고정한 계산).
+		if got := resultid.Of(full.Result); got.HashRule != id.HashRule || got.Hash != id.Hash {
+			return nil, nil, nil, fmt.Errorf("source %s of observation %d does not hash to its identity", id, obs.Seq)
+		}
+		rec, err := resultRecord(id, full.Result)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		ids = append(ids, id)
+		recs = append(recs, rec)
+		results = append(results, full.Result)
+	}
+	return ids, recs, results, nil
 }
 
 // reproduce — 관측의 처리 조건을 재현할 정책을 고른다. 규칙 판이 pqcaton이 링크한 판과 같고, 후보 정책으로 다시 계산한

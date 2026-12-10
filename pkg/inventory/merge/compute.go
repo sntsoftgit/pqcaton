@@ -38,6 +38,9 @@ const (
 	// WhyNotInLatestRun — JVM 배포본의 최근 결과가 그 노드의 최근 JVM 실행에서 나오지 않았다(이어 받은 옛 결과이거나 그 실행에서
 	// 빠졌다). 실행 출처가 있는 결과에만 쓴다(이슈 #5 요구 4-h).
 	WhyNotInLatestRun = "not-in-latest-run"
+	// WhyNewerExcluded — 이 단위의 결과를 담은 관측이 반영에서 제외됐고 그 결과를 대신할 흡수한 결과가 없다(이슈 #7). 지금 최근이라고
+	// 고른 결과가 이력의 최신이 아닐 수 있어 「검출」로 두지 않는다.
+	WhyNewerExcluded = "newer-result-excluded"
 )
 
 // RunRef — 근거 결과를 낸 실행. 이어 받은 결과면 CarriedFromRun이 실제로 관측한 실행이다.
@@ -135,6 +138,8 @@ type Unit struct {
 	// 중복 없음). 최근 결과가 없으면 빈다. 대조가 노드의 관측 계층을 셀 때 쓴다.
 	Collector        string
 	Covered, Missing []string
+	// NewerExcluded — 반영에서 제외한 관측이 이 단위의 결과를 담았고, 그것을 대신할 결과가 없다(WhyNewerExcluded).
+	NewerExcluded bool
 }
 
 // Gap — 배포본을 알 수 없는 JVM 관측 실패. 어느 배포본에도 붙이지 않고 노드 경고로 보인다.
@@ -168,6 +173,8 @@ type Merged struct {
 	// NodeNames — 노드 id → 그 노드의 결과 기록들이 들고 온 다른 이름(합친 것). 순서는 결과 기록의 순서(원천 결과 식별순)와
 	// 기록 안의 순서(fqdn · 짧은 호스트명 · machine-id · 수집기가 붙인 id)다. 다른 이름이 없는 노드는 없다.
 	NodeNames map[string][]string
+	// AbsorbExclusions — 유효한 관측 반영 제외와 지금의 판단(순번 순).
+	AbsorbExclusions []ExclusionStatus
 }
 
 type unitID struct{ node, key string }
@@ -240,6 +247,14 @@ func Compute(rows *Rows, pk string) *Merged {
 			u.LatestNs, u.Latest = r.CollectedAtNs, []SourceID{r.Source}
 		case r.CollectedAtNs == u.LatestNs:
 			u.Latest = append(u.Latest, r.Source)
+		}
+	}
+	m.AbsorbExclusions = statusOf(rows, pk)
+	for _, x := range m.AbsorbExclusions {
+		for i, t := range x.Targets {
+			if u := units[unitID{t.NodeID, t.UnitKey}]; u != nil && x.Now[i].State == StandInNone {
+				u.NewerExcluded = true
+			}
 		}
 	}
 	for _, u := range units {
@@ -482,6 +497,9 @@ func itemState(ev []Evidence, units map[unitID]*Unit, results map[SourceID]Resul
 				us.State, us.Why = StateNotConfirmed, WhyLatestUnprocess
 			default:
 				us.State, us.Why = StateNotConfirmed, WhyNotInLatest
+			}
+			if us.State == StateDetected && u.NewerExcluded {
+				us.State, us.Why, us.RunUnverifiable = StateNotConfirmed, WhyNewerExcluded, false
 			}
 		}
 		if us.CheckedNs > out.checkedNs {

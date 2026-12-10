@@ -109,6 +109,47 @@ Absorb first, then:
   open a new session with `open -merged`.
 - `delta -merged` can compare after the new session is finalized into the ledger.
 
+An observation that cannot be reproduced, because it was ingested under an older ruleset or its policy file is lost, keeps blocking
+finalizing. When a person decides that the merge will not use it, **exclude it from absorbing** (after v0.36.0).
+`pqcaton-report -merged` lists the observation numbers.
+
+```bash
+./bin/pqcaton-decide exclude-observation 12 -dry-run -scope-assets scope-assets.csv -org acme
+```
+
+```bash
+./bin/pqcaton-decide exclude-observation 12 -confirm <fingerprint> -operator <name> -reason <text> -scope-assets scope-assets.csv -org acme
+```
+
+```bash
+./bin/pqcaton-decide cancel-exclusion <exclusion> -operator <name> -reason <text> -org acme
+```
+
+- `-dry-run` writes nothing. For each result of the observation it shows whether a result already absorbed covers it, and a fingerprint.
+  `-confirm` records the exclusion only while the fingerprint is the same; if the judgment changed in between, preview it again.
+- An observation that can be absorbed now cannot be excluded. Policy files you found go after the observation number; if one matches its
+  processing conditions, the command says to absorb instead.
+- A later result of the same node and unit does not settle it: whether the collector could access everything is not on record, so it is
+  shown as a range you accept.
+- Items of a unit that nothing covers are not "detected" but "not confirmed" (`newer-result-excluded`). Observing and absorbing again
+  usually clears it. For a unit with a weak deployment key, or a result that does not say what it covered, observing again does not;
+  only cancelling the exclusion does.
+- An undeclared item that becomes "not confirmed" moves to the past list and is no longer a required judgment.
+- Excluding and cancelling change the merge version, so open merged sessions need a `rereview`. The exclusion and its reason stay in the
+  reports and in the output of `close`. It is not counted as absorbed.
+- A cancellation keeps the record. If the observation is still in the pqcota history, it blocks finalizing again until it is absorbed.
+
+**When upgrading to this version**, one table (`pqcaton_merge_absorb_exclusions`) must be created first, even if you exclude nothing.
+Running `absorb` once over the table owner's connection creates it. A role that is not the owner needs these rights:
+
+```sql
+GRANT SELECT, INSERT ON pqcaton_merge_absorb_exclusions TO pqcaton_app;
+GRANT USAGE ON SEQUENCE pqcaton_merge_absorb_exclusions_seq_seq TO pqcaton_app;
+-- a read-only role needs SELECT only
+```
+
+Commands of v0.36.0 and earlier do not know exclusions. Upgrade every installation that shares the record store together.
+
 ## Where it stands
 
 The engine and the screen both work: reconciliation, the review–finalize state machine and persisted judgments, asset-scope governance,

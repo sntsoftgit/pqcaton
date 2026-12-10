@@ -128,12 +128,13 @@ func sessionFromMerge(declPath, orgName, upstreamOrg, scopeAssets string) (*revi
 	return b, in, nil
 }
 
-// warnMerged — 머지 세션을 열거나 다시 셀 때 사람이 알아야 하는 것: 흡수하지 않은 관측, 처리하지 못한 결과, 원문 조회 불가.
+// warnMerged — 머지 세션을 열거나 다시 셀 때 사람이 알아야 하는 것: 흡수하지 않은 관측, 반영에서 제외한 관측, 처리하지 못한 결과, 원문 조회 불가.
 func warnMerged(r *report.Result) {
 	if n := r.UnabsorbedCount(); n > 0 {
 		fmt.Fprintf(os.Stderr, "⚠ %d observation(s) in the pqcota history are not absorbed yet; this session cannot be finalized "+
 			"until they are (pqcaton-decide absorb), then rereview\n", n)
 	}
+	warnExclusions(r)
 	if n := len(r.Merge.Merged.Unprocessed); n > 0 {
 		fmt.Fprintf(os.Stderr, "⚠ %d result(s) could not be processed under the current conditions; see pqcaton-report -merged\n", n)
 	}
@@ -328,5 +329,9 @@ func checkMergedClose(sf review.Session, declPath, orgName, upstreamOrg, scopeAs
 	if err != nil {
 		return err
 	}
-	return review.CheckMerge(sf, now, in.report.UnabsorbedCount())
+	if err := review.CheckMerge(sf, now, in.report.UnabsorbedCount()); err != nil {
+		return err
+	}
+	warnExclusions(in.report)
+	return nil
 }

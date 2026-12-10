@@ -138,6 +138,21 @@ const usage = `usage:
         With -results, the run record an observation run left in that folder links each result to the run
         that observed it, so the merge can tell a JVM deployment missing from the node's latest run
 
+  pqcaton-decide exclude-observation <observation> [policy.csv ...] -dry-run [-scope-assets <csv>] [-org <name>] [-upstream-org <name>]
+  pqcaton-decide exclude-observation <observation> [policy.csv ...] -confirm <fingerprint> -operator <name> -reason <text>
+        [-scope-assets <csv>] [-org <name>] [-upstream-org <name>]
+        Exclude one observation of the pqcota history from absorbing, when its processing conditions cannot
+        be reproduced (another ruleset, or no policy file given here matches), so that it no longer blocks
+        finalizing. Refused if it can be absorbed or already is. -scope-assets is the policy in use. -dry-run
+        writes nothing: for each result it shows whether a result already absorbed covers it, and a
+        fingerprint of that. -confirm records the exclusion only if the fingerprint is still the same. Items
+        that nothing covers are shown as not confirmed. The exclusion is kept in the reports and changes the
+        merge version, so sessions opened from the merge need a rereview. It is not a removal of an item
+
+  pqcaton-decide cancel-exclusion <exclusion> -operator <name> -reason <text> [-org <name>]
+        Cancel an exclusion by its number. The exclusion stays on record. If the observation is still in the
+        pqcota history, it blocks finalizing again until it is absorbed
+
   pqcaton-decide rereview <session.json> -decl <declaration.json> [-o <new-session.json>] [-scope-assets <csv>]
         [-org <name>] [-upstream-org <name>] [-state-dir <dir>]
         Reconcile the merge again for a session opened with -merged, keeping its id. An item whose
@@ -183,9 +198,12 @@ func main() {
 	scopeSession := fs.String("scope-session", "", "activate-scope: the asset scope session that finalized -candidate")
 	_ = fs.Bool("verify-upstream", false, "baseline, activate-scope: accepted for compatibility; the pqcota history reconciliation always runs (PQCOTA_DSN)")
 	confirmIngest := fs.Bool("confirm-ingest", false, "baseline, activate-scope: no longer supported (an operator statement does not replace the pqcota history reconciliation)")
-	upstreamOrg := fs.String("upstream-org", "", "baseline, activate-scope, absorb, open -merged, new-round -merged, rereview, close of a merged session: organization in the pqcota history; must be -org (the default), any other value is refused before the lookup")
+	upstreamOrg := fs.String("upstream-org", "", "baseline, activate-scope, absorb, exclude-observation, open -merged, new-round -merged, rereview, close of a merged session: organization in the pqcota history; must be -org (the default), any other value is refused before the lookup")
 	merged := fs.Bool("merged", false, "open, new-round, delta: reconcile the merge (pqcaton-report -merged) instead of a results folder or this machine")
-	dry := fs.Bool("dry-run", false, "activate-scope: check the local preconditions only; write nothing and do not look upstream")
+	dry := fs.Bool("dry-run", false, "activate-scope: check the local preconditions only; write nothing and do not look upstream. exclude-observation: show what would be recorded; write nothing")
+	operator := fs.String("operator", "", "exclude-observation, cancel-exclusion: who decides")
+	reason := fs.String("reason", "", "exclude-observation, cancel-exclusion: why")
+	confirm := fs.String("confirm", "", "exclude-observation: the fingerprint -dry-run printed")
 	// 위치 인자를 먼저 걷고 나머지를 플래그로 넘긴다 - 순서를 사람이 외우지 않게.
 	var pos []string
 	var flags []string
@@ -251,6 +269,13 @@ func main() {
 	case "absorb":
 		need(1)
 		err = absorbWith(os.Stdout, pos[0], pos[1:], *orgName, *upstreamOrg, *results)
+	case "exclude-observation":
+		need(1)
+		err = excludeObservation(os.Stdout, excludeArgs{seq: pos[0], policies: pos[1:], scopeAssets: *scopeAssets, orgName: *orgName,
+			upstreamOrg: *upstreamOrg, operator: *operator, reason: *reason, confirm: *confirm, dry: *dry})
+	case "cancel-exclusion":
+		need(1)
+		err = cancelExclusion(os.Stdout, pos[0], *orgName, *operator, *reason)
 	case "delta":
 		need(2)
 		if *merged {
