@@ -211,6 +211,15 @@ func (r *Result) Unabsorbed() map[string][]int64 {
 	return out
 }
 
+// UnabsorbedCount — [Result.Unabsorbed]의 관측 수를 모두 더한 값.
+func (r *Result) UnabsorbedCount() int {
+	n := 0
+	for _, seqs := range r.Unabsorbed() {
+		n += len(seqs)
+	}
+	return n
+}
+
 // FromMerge — 머지(merge.Build의 결과)를 선언과 대조한다(설계안 5.11). 대조 엔진과 노드 · 통신 상대를 잇는 규칙은 스냅샷
 // 보고서와 같다. 다른 점은 무엇을 「관측」으로 넣는가이다.
 //

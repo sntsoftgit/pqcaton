@@ -130,11 +130,7 @@ func sessionFromMerge(declPath, orgName, upstreamOrg, scopeAssets string) (*revi
 
 // warnMerged — 머지 세션을 열거나 다시 셀 때 사람이 알아야 하는 것: 흡수하지 않은 관측, 처리하지 못한 결과, 원문 조회 불가.
 func warnMerged(r *report.Result) {
-	if un := r.Unabsorbed(); len(un) > 0 {
-		n := 0
-		for _, seqs := range un {
-			n += len(seqs)
-		}
+	if n := r.UnabsorbedCount(); n > 0 {
 		fmt.Fprintf(os.Stderr, "⚠ %d observation(s) in the pqcota history are not absorbed yet; this session cannot be finalized "+
 			"until they are (pqcaton-decide absorb), then rereview\n", n)
 	}
@@ -201,7 +197,8 @@ func rereview(path, declPath, out, orgName, upstreamOrg, scopeAssets, stateDir s
 		return err
 	}
 	if prev.Merge == nil {
-		return fmt.Errorf("%w: %s was not opened from the merge (open -merged)", review.ErrRereview, path)
+		return fmt.Errorf("%w: %s was not opened from the merge (open -merged); to change its input to the merge, open a new round "+
+			"(new-round -merged)", review.ErrRereview, path)
 	}
 	_, statErr := os.Stat(out)
 	existed := statErr == nil
@@ -260,6 +257,60 @@ func rereview(path, declPath, out, orgName, upstreamOrg, scopeAssets, stateDir s
 	return nil
 }
 
+// newRoundMerged — `new-round <old-session.json> -decl <declaration.json> -merged -o <new-session.json>`. 결과 폴더로 연 세션을 같은
+// 규칙 · 정책에서 머지 기반 새 회차로 넘긴다. 화면과 같은 함수(rulesetround.PreviewMerge · Open)를 쓴다. 두 저장소는 읽기만 한다.
+func newRoundMerged(oldPath, declPath, resultsDir, scopeAssets, orgName, upstreamOrg, out, reportPath, stateDir string) error {
+	if resultsDir != "" {
+		return errMergedWith
+	}
+	if declPath == "" || out == "" {
+		return errors.New("new-round -merged needs -decl and -o: the new session is reconciled from the merge, " +
+			"and it is written to a file as one transaction with the report")
+	}
+	if stateDir == "" {
+		stateDir = store.DefaultDir(oldPath)
+	}
+	var in mergedInputs
+	req := rulesetround.Request{OldPath: oldPath, OutPath: out, ReportPath: reportPath, Org: orgName, NewID: review.NewSessionID(),
+		Merge: &rulesetround.MergeInput{Rebuild: func() (*review.Built, error) {
+			b, got, err := sessionFromMerge(declPath, orgName, upstreamOrg, scopeAssets)
+			in = got
+			return b, err
+		}}}
+	// 파일 입력의 지문을 먼저 재고 미리 본다. 그 뒤 잠금 안에서 파일과 머지를 다시 견주어, 하나라도 바뀌었으면 아무것도 쓰지 않는다.
+	chk, err := rulesetround.Snapshot(rulesetround.Inputs(oldPath, declPath, "", scopeAssets))
+	if err != nil {
+		return err
+	}
+	pre, err := rulesetround.PreviewMerge(req)
+	if err != nil {
+		return err
+	}
+	req.Merge.Version = pre.Merge.Version
+	targets, err := rulesetround.Targets(req)
+	if err != nil {
+		return err
+	}
+	st, err := store.OpenCommand(stateDir, targets, store.Options{})
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	res, err := rulesetround.Open(st, req, chk, store.CommandWait)
+	if err != nil {
+		return err
+	}
+	warnMerged(in.report)
+	fmt.Fprintf(os.Stderr, "new round %s from the merge %s\n   to review: %d (%d mandatory), was %d (%d mandatory)\n   session: %s\n   report:  %s\n",
+		res.NewSessionID, pre.Merge.Version, pre.New.Items, pre.New.Mandatory, pre.Old.Items, pre.Old.Mandatory, out, res.Report)
+	if res.Archive != "" {
+		fmt.Fprintf(os.Stderr, "   the old session was moved to %s\n", res.Archive)
+	}
+	fmt.Fprintln(os.Stderr, "   earlier conclusions are reference values only (\"previous\"); judge each item again before close")
+	fmt.Fprintln(os.Stderr, "   delta -merged can compare after this session is finalized into the ledger")
+	return nil
+}
+
 // checkMergedClose — 머지 기반 세션의 확정 검사. 머지를 조회 전용으로 다시 만들어 세션의 기록과 견준다([review.CheckMerge]).
 // 결과 폴더 세션은 그냥 지나간다. 조회가 실패하면 확정하지 않는다: 지금의 머지를 모르면 세션이 맞는지도 모른다.
 func checkMergedClose(sf review.Session, declPath, orgName, upstreamOrg, scopeAssets string) error {
@@ -277,9 +328,5 @@ func checkMergedClose(sf review.Session, declPath, orgName, upstreamOrg, scopeAs
 	if err != nil {
 		return err
 	}
-	n := 0
-	for _, seqs := range in.report.Unabsorbed() {
-		n += len(seqs)
-	}
-	return review.CheckMerge(sf, now, n)
+	return review.CheckMerge(sf, now, in.report.UnabsorbedCount())
 }

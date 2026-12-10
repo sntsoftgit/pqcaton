@@ -92,6 +92,16 @@ const usage = `usage:
         moved to an archive next to it first. All of this and a round marker are one transaction, through
         the same state directory as pqcaton-ui; the same round is opened only once
 
+  pqcaton-decide new-round <old-session.json> -decl <declaration.json> -merged -o <new-session.json>
+        [-report <file>] [-scope-assets <csv>] [-org <name>] [-upstream-org <name>] [-state-dir <dir>]
+        Change the input of a session opened from a results folder to **the merge** (as open -merged) in a
+        new round, under the same upstream ruleset, the same asset-scope policy and the same organization.
+        The conclusions are not carried even where the evidence looks the same, because the merge counts
+        its basis by another rule: they go only into "previous". The report, the archive and the one
+        transaction are as above. Refused if the session is already opened from the merge, or an observation
+        in the pqcota history is left unabsorbed. A session opened by scanning this machine is refused too:
+        it records the label given to the machine, not an organization. Both stores are only read
+
   pqcaton-decide baseline <session.json> -decl <declaration.json> -results <results-dir> [-scope-assets <csv>]
         [-org <name>] [-upstream-org <name>] [-state-dir <dir>]
         Adopt the current asset-scope policy as the **baseline** for a session made before v0.26.0 (it records
@@ -145,7 +155,9 @@ const usage = `usage:
         need -merged here too (the merge counts more in its basis), and judgments from
         a results folder or this machine need the same without -merged. The ledger
         records which rule each judgment was counted with, and delta stops when the
-        judgments it would compare were counted with another rule than the session
+        judgments it would compare were counted with another rule than the session.
+        After new-round -merged, delta -merged can compare once the new session is finalized
+        into the ledger
 
   Edit what open emits, then feed it to close. If any mandatory item has an empty
   conclusion, or the signature is missing, close does not finalize and says why.`
@@ -171,8 +183,8 @@ func main() {
 	scopeSession := fs.String("scope-session", "", "activate-scope: the asset scope session that finalized -candidate")
 	_ = fs.Bool("verify-upstream", false, "baseline, activate-scope: accepted for compatibility; the pqcota history reconciliation always runs (PQCOTA_DSN)")
 	confirmIngest := fs.Bool("confirm-ingest", false, "baseline, activate-scope: no longer supported (an operator statement does not replace the pqcota history reconciliation)")
-	upstreamOrg := fs.String("upstream-org", "", "baseline, activate-scope, absorb, open -merged, rereview, close of a merged session: organization in the pqcota history; must be -org (the default), any other value is refused before the lookup")
-	merged := fs.Bool("merged", false, "open, delta: reconcile the merge (pqcaton-report -merged) instead of a results folder or this machine")
+	upstreamOrg := fs.String("upstream-org", "", "baseline, activate-scope, absorb, open -merged, new-round -merged, rereview, close of a merged session: organization in the pqcota history; must be -org (the default), any other value is refused before the lookup")
+	merged := fs.Bool("merged", false, "open, new-round, delta: reconcile the merge (pqcaton-report -merged) instead of a results folder or this machine")
 	dry := fs.Bool("dry-run", false, "activate-scope: check the local preconditions only; write nothing and do not look upstream")
 	// 위치 인자를 먼저 걷고 나머지를 플래그로 넘긴다 - 순서를 사람이 외우지 않게.
 	var pos []string
@@ -194,8 +206,8 @@ func main() {
 		}
 	}
 
-	if *merged && sub != "open" && sub != "delta" {
-		fmt.Fprintln(os.Stderr, "❌ -merged is for open and delta only; rereview and close read it from the session")
+	if *merged && sub != "open" && sub != "new-round" && sub != "delta" {
+		fmt.Fprintln(os.Stderr, "❌ -merged is for open, new-round and delta only; rereview and close read it from the session")
 		os.Exit(2)
 	}
 	var err error
@@ -216,6 +228,10 @@ func main() {
 		err = closeSession(pos[0], *judgments, *orgName, *out, *stateDir, *scopeAssets, *declPath, *upstreamOrg)
 	case "new-round":
 		need(1)
+		if *merged {
+			err = newRoundMerged(pos[0], *declPath, *results, *scopeAssets, *orgName, *upstreamOrg, *out, *reportPath, *stateDir)
+			break
+		}
 		err = newRound(pos[0], *declPath, *results, *scopeAssets, *orgName, *out, *reportPath, *stateDir)
 	case "baseline", "activate-scope":
 		need(1)
@@ -603,8 +619,9 @@ func delta(judgmentPath, orgName string, now func() (review.Session, error)) err
 		if sf.BasisRule() == "" {
 			return fmt.Errorf("%w; these judgments were closed from a session opened with -merged: run delta again with -merged", err)
 		}
-		return fmt.Errorf("%w; these judgments were closed from a results-folder or local session: run delta again without -merged, "+
-			"with the input that session was opened with", err)
+		return fmt.Errorf("%w; these judgments were closed from a results-folder or local session. If a new round changed that session's "+
+			"input to the merge (new-round -merged), finalize the new session into this ledger first, then compare. Otherwise run delta "+
+			"again without -merged, with the input that session was opened with", err)
 	}
 
 	out := decision.DeltaReview(prior, basis)

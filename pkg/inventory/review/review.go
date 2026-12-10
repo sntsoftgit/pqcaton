@@ -75,6 +75,8 @@ type Session struct {
 	RulesetChange *RulesetChangeRef `json:"ruleset_change,omitempty"`
 	// ScopeChange — 이 세션이 정책 회차(기준선 · 전환)로 열렸으면 그 기록.
 	ScopeChange *ScopeChangeRef `json:"scope_change,omitempty"`
+	// MergeChange — 이 세션이 입력 전환 회차(결과 폴더 → 머지)로 열렸으면 그 기록.
+	MergeChange *MergeChangeRef `json:"merge_change,omitempty"`
 	// Merge — 머지 기반으로 연 세션이면 그 기록(설계안 5.11). 없으면 결과 폴더 · 이 기계 스캔으로 연 세션이고, 동작은 전과
 	// 같다. 있으면 확정이 머지를 다시 만들어 이 값과 견준다([MergeRef]).
 	Merge *MergeRef `json:"merge,omitempty"`

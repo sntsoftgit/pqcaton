@@ -94,6 +94,21 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
 - **`delta -merged`:** judgments finalized from a merged session are compared with `-merged`. The judgment ledger records the rule each
   judgment's basis was counted with, so a mismatched input stops with the right one named.
 
+A session already opened from a results folder changes its input to the merge only in a new round, opened by a person (after v0.36.0).
+Absorb first, then:
+
+```bash
+./bin/pqcaton-decide new-round session.json -decl declaration.json -merged -scope-assets scope-assets.csv -o merged.json -org acme
+```
+
+- The upstream ruleset, the asset-scope policy and the organization must be the same as the old session's, and no observation may be
+  left unabsorbed. If the ruleset or the policy changed, open that round first.
+- Earlier conclusions are carried only as reference values, also where the evidence looks the same, because the merge counts its basis
+  by another rule. Items the merge does not have are only in the report beside the new session.
+- A session opened by scanning this machine cannot be handed over. It records the label given to the machine, not an organization;
+  open a new session with `open -merged`.
+- `delta -merged` can compare after the new session is finalized into the ledger.
+
 ## Where it stands
 
 The engine and the screen both work: reconciliation, the review–finalize state machine and persisted judgments, asset-scope governance,

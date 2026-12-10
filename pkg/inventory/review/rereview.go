@@ -64,7 +64,7 @@ func Rereview(prev, next Session) (Session, RereviewReport, error) {
 	out.SessionID, out.Reviewer, out.Signature = prev.SessionID, prev.Reviewer, ""
 	out.Items = append([]Item(nil), next.Items...)
 	out.Autopass = append([]Item(nil), next.Autopass...)
-	out.RulesetChange, out.ScopeChange = prev.RulesetChange, prev.ScopeChange
+	out.RulesetChange, out.ScopeChange, out.MergeChange = prev.RulesetChange, prev.ScopeChange, prev.MergeChange
 
 	was := map[string]Item{}
 	for _, it := range All(prev) {

@@ -427,6 +427,20 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
 - **`delta -merged`:** 머지 세션에서 확정한 판정은 `-merged`로 견줍니다. 판정 원장은 판정마다 근거를 센 계산식을 남기므로, 입력이
   다르면 올바른 입력을 알리며 멈춥니다.
 
+결과 폴더로 이미 연 세션의 입력은 사람이 새 회차를 열 때만 머지로 바뀝니다(v0.36.0 다음 판부터). 먼저 흡수한 뒤 엽니다.
+
+```bash
+./bin/pqcaton-decide new-round session.json -decl declaration.json -merged -scope-assets scope-assets.csv -o merged.json -org acme
+```
+
+- 상류 규칙 판 · 자산 스코프 정책 · 조직이 이전 세션과 같아야 하고, 흡수하지 않은 관측이 없어야 합니다. 규칙 판이나 정책이
+  바뀌었으면 그 회차를 먼저 엽니다.
+- 옛 결론은 근거가 같아 보여도 참고값으로만 옮깁니다. 머지는 근거를 다른 계산식으로 세기 때문입니다. 머지에 없는 항목은 새 세션
+  옆의 보고서에만 남습니다.
+- 이 기계를 스캔해 연 세션은 넘길 수 없습니다. 조직이 아니라 기계에 붙인 이름표를 기록하기 때문입니다. `open -merged`로 새
+  세션을 엽니다.
+- `delta -merged`는 새 세션을 원장에 확정한 뒤에 견줄 수 있습니다.
+
 ## 지금 어디까지 됐나
 
 | 무엇 | 어디에 | 상태 |

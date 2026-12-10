@@ -34,6 +34,8 @@ type RulesetChangeReport struct {
 	Reason     string `json:"reason,omitempty"`
 	FromPolicy string `json:"from_policy,omitempty"`
 	ToPolicy   string `json:"to_policy,omitempty"`
+	// MergeVersion — 입력 전환 회차(Reason이 [MergeRoundInput])의 보고서면 새 세션의 머지 버전.
+	MergeVersion string `json:"to_merge_version,omitempty"`
 	// UpstreamCheck — 정책 회차가 거친 pqcota 이력 대조(확인 시각 · 조직 · 노드별 지문). 비밀값은 없다. 형식 판을 올리지 않는
 	// 선택 필드다: 이전 판은 모르는 필드를 무시하고 읽는다. v0.28.0 이전의 보고서와 규칙 회차 보고서에는 없다.
 	UpstreamCheck *UpstreamCheck `json:"upstream_check,omitempty"`

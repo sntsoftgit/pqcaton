@@ -116,6 +116,7 @@ func FromMerged(r *report.Result, d decl.Declaration, orgName string, policy *sc
 	}
 	b.Session.ScopePolicyDigestV1 = invscope.PolicyDigest(policy)
 	b.Session.Merge = ref
+	b.Unabsorbed = r.UnabsorbedCount()
 	return b, nil
 }
 

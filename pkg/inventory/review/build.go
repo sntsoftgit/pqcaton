@@ -38,6 +38,9 @@ type Built struct {
 	Confirmed, Undeclared, Unobserved int
 	// Nodes — 관측된 노드 수.
 	Nodes int
+	// Unabsorbed — 머지 기반([FromMerged])에서만: 대상 노드의 pqcota 이력에 있으나 흡수하지 않은 관측의 수. 0이 아니면 확정할
+	// 수 없고([CheckMerge]) 입력 전환 회차도 열 수 없다([CheckMergeRound]).
+	Unabsorbed int
 }
 
 // Warning — 세션은 나왔지만 사람이 알아야 하는 것 하나.
@@ -245,7 +248,7 @@ func Carry(prev, next Session) Session {
 	// 규칙 전환 · 정책 회차의 참고값과 기록은 다시 세워도 남는다. 화면은 읽을 때마다 다시 세운다. 정책 회차 기록
 	// (ScopeChange)을 빠뜨리면 03이 그 회차의 근거(운영자 진술인지)를 보이지 못하고, 화면이 세션을 다시 쓰면 기록이 사라진다.
 	next.PreviousPolicyDecisions, next.RulesetChange = prev.PreviousPolicyDecisions, prev.RulesetChange
-	next.ScopeChange = prev.ScopeChange
+	next.ScopeChange, next.MergeChange = prev.ScopeChange, prev.MergeChange
 	// **세션의 동일성을 옮긴다.** 다시 연 것은 같은 세션이다 — 계획 id와 원장 행이 이 값으로
 	// 이어지므로, 다시 열 때마다 바뀌면 원장에 같은 세션의 판정이 여러 id로 흩어진다.
 	// 앞 세션에 id가 없으면(옛 빌드가 연 것) 새로 만든 것을 그대로 둔다 — 빈 값을 옮겨 오면

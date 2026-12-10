@@ -45,7 +45,7 @@ type RulesetRound struct {
 	Session, Report Change
 	FromRuleset     string
 	ToRuleset       string
-	// Reason: 회차 표지의 사유. 비면 RoundReasonRuleset이다. FromPolicy · ToPolicy: 정책 회차의 두 지문.
+	// Reason: 회차 표지의 사유(정책 회차 · 입력 전환 회차는 그 종류). 비면 RoundReasonRuleset이다. FromPolicy · ToPolicy: 정책 회차의 두 지문.
 	Reason               string
 	FromPolicy, ToPolicy string
 	// Receipt: 있으면 회차와 한 트랜잭션으로 형식 2 영수증을 쓴다. 이미 있으면 ErrStale이고 아무것도 쓰지 않는다.

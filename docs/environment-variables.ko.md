@@ -12,7 +12,7 @@ pqcaton이 읽는 환경 변수입니다. 운영자 안내서로 가는 링크�
 
 | 변수 | 읽는 쪽 | 뜻 |
 |---|---|---|
-| `PQCOTA_DSN` | `pqcaton-decide baseline` · `activate-scope` · `absorb`, 머지를 쓰는 `pqcaton-decide`(`open -merged` · `rereview` · 머지 세션의 `close` · `delta -merged`), `pqcaton-report -merged` | pqcota 이력의 연결 정보입니다. 검토 화면(`pqcaton-ui`)도 이 변수를 읽습니다(화면 리포의 안내). 관측 실행부가 띄우는 관측 프로세스에는 넘기지 않습니다 |
+| `PQCOTA_DSN` | `pqcaton-decide baseline` · `activate-scope` · `absorb`, 머지를 쓰는 `pqcaton-decide`(`open -merged` · `new-round -merged` · `rereview` · 머지 세션의 `close` · `delta -merged`), `pqcaton-report -merged` | pqcota 이력의 연결 정보입니다. 검토 화면(`pqcaton-ui`)도 이 변수를 읽습니다(화면 리포의 안내). 관측 실행부가 띄우는 관측 프로세스에는 넘기지 않습니다 |
 | `PQCOTA_ORG` | `pqcota-ingest`(상류) | pqcota가 적재할 조직입니다. 판정 조직과 같아야 03의 대조가 그 적재를 찾습니다 |
 | `PQCOTA_VERIFY_KEY` | `pqcota-ingest`(상류) | 수집기 결과를 확인할 공개 키입니다. `<수집기 ID>:<공개 키>`를 쉼표로 이은 결합 형식이고, 01이 신뢰하는 `verify.pub`의 값과 같게 줍니다. `-verify-keys`로 먼저 확인한 뒤 같은 값으로 적재합니다([운영자 안내서 6절](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md#6-하루-절차)). pqcaton은 이 변수를 읽지 않고 `verify.pub` 파일을 읽습니다 |
 | `PQCOTA_AUTO_DDL` | 상류 쓰는 명령 | 적재 계정은 `0`으로 둡니다. 표를 소유하지 않은 계정이 이 값 없이 적재하면 스키마 문장을 돌리려다 실패합니다. 스키마는 `pqcota-inventory -init-schema`로 만듭니다([운영자 안내서 2절](https://github.com/sntsoftgit/pqcaton/blob/v0.33.0/docs/operator-guide.ko.md#pqcota-준비)) |

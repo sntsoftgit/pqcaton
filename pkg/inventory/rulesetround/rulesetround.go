@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 SNT Soft Co., Ltd.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package rulesetround는 규칙 전환 회차를 연다. 화면(pqcaton-ui)과 명령(pqcaton-decide new-round)이 이 함수 하나를
+// Package rulesetround는 규칙 전환 · 정책 · 입력 전환 회차를 연다. 화면(pqcaton-ui)과 명령(pqcaton-decide new-round)이 이 함수 하나를
 // 쓴다. 판정 쪽 변환(review.RulesetRound)과 저장소의 한 트랜잭션(store.OpenRulesetRound)을 잇는다.
 //
 // 둘이 다른 것은 「결과에서 지금 규칙으로 세션을 다시 세우는 방법」뿐이라 그것만 부르는 쪽이 넘긴다. 같은 입력이면
@@ -112,6 +112,9 @@ type Request struct {
 	// Upstream: 정책 회차(Baseline · Activation)가 거친 pqcota 이력 대조의 기록. 정책 회차에는 반드시 있어야 하고(없으면
 	// ErrNoUpstreamCheck), 처리 기록의 basis는 BasisUpstream, 전환 보고서의 upstream_check는 이 값이다. 규칙 회차는 비운다.
 	Upstream *review.UpstreamCheck
+	// Merge: 있으면 **입력 전환 회차**다. 결과 폴더로 연 세션을 같은 규칙 · 정책에서 머지 기반 새 세션에 넘긴다. Rebuild 대신
+	// Merge.Rebuild를 쓰고, Baseline · Activation과 함께 쓰지 않는다. 열기 전에 [PreviewMerge]로 머지 버전을 확인한다.
+	Merge *MergeInput
 }
 
 // Result — 연 회차.
@@ -216,11 +219,19 @@ func Targets(req Request) ([]string, error) {
 	return t, nil
 }
 
-// Open — 규칙 전환 회차를 연다. 옛 세션이 이미 지금 상류 규칙 판이면 ErrSameRuleset이다. 저장소의 오류(ErrStale:
+// Open — 회차를 연다(규칙 전환, 또는 req가 정한 정책 · 입력 전환). 규칙 전환인데 옛 세션이 이미 지금 상류 규칙 판이면 ErrSameRuleset이다. 저장소의 오류(ErrStale:
 // 이미 연 회차, ErrExists: 보관 자리가 있음 등)는 그대로 돌려준다.
 func Open(st *store.State, req Request, chk store.Check, wait time.Duration) (Result, error) {
 	if (req.Activation != nil || req.Baseline != "") && req.Upstream == nil {
 		return Result{}, ErrNoUpstreamCheck
+	}
+	if m := req.Merge; m != nil {
+		switch {
+		case req.Baseline != "" || req.Activation != nil:
+			return Result{}, errMixedRound
+		case m.Version == "":
+			return Result{}, ErrNoMergeVersion
+		}
 	}
 	old, raw, err := load(req.OldPath)
 	if err != nil {
@@ -237,6 +248,10 @@ func Open(st *store.State, req Request, chk store.Check, wait time.Duration) (Re
 		}
 	}
 	switch {
+	case req.Merge != nil:
+		if err := review.CheckMergeRoundFrom(old); err != nil {
+			return Result{}, err
+		}
 	case req.Activation != nil:
 	case req.Baseline != "" && old.ScopePolicyDigestV1 != "":
 		return Result{}, ErrNotBaseline
@@ -268,15 +283,27 @@ func Open(st *store.State, req Request, chk store.Check, wait time.Duration) (Re
 			return store.RulesetRound{}, err
 		}
 		if a, r := req.names(cur, curRaw); a != archive || r != report || cur.ScopePolicyDigestV1 != old.ScopePolicyDigestV1 ||
-			(req.Baseline == "" && req.Activation == nil && !changed(cur)) {
+			(req.Baseline == "" && req.Activation == nil && req.Merge == nil && !changed(cur)) {
 			return store.RulesetRound{}, fmt.Errorf("%w: %s changed while the round was being opened", store.ErrStale, req.OldPath)
 		}
-		rebuilt, err := req.Rebuild()
-		if err != nil {
-			return store.RulesetRound{}, err
-		}
-		if err := sameOrg(cur.Scope, req.Org, rebuilt.Scope, true); err != nil {
-			return store.RulesetRound{}, err
+		var rebuilt review.Session
+		if req.Merge != nil {
+			b, err := rebuildMerged(cur, req)
+			if err != nil {
+				return store.RulesetRound{}, err
+			}
+			if b.Session.Merge.Version != req.Merge.Version {
+				return store.RulesetRound{}, fmt.Errorf("%w: the merge changed after it was confirmed (%s, now %s)", store.ErrStale,
+					req.Merge.Version, b.Session.Merge.Version)
+			}
+			rebuilt = b.Session
+		} else {
+			if rebuilt, err = req.Rebuild(); err != nil {
+				return store.RulesetRound{}, err
+			}
+			if err := sameOrg(cur.Scope, req.Org, rebuilt.Scope, true); err != nil {
+				return store.RulesetRound{}, err
+			}
 		}
 		archiveName := ""
 		if archived {
@@ -287,7 +314,9 @@ func Open(st *store.State, req Request, chk store.Check, wait time.Duration) (Re
 			rep  review.RulesetChangeReport
 		)
 		var act *activationFiles
-		if req.Activation != nil {
+		if req.Merge != nil {
+			next, rep = review.MergeRound(cur, rebuilt, req.NewID, filepath.Base(report), archiveName)
+		} else if req.Activation != nil {
 			// 잠금 안에서 두 정책을 다시 읽어 확인 페이지가 본 지문과 견준다. 후보가 없거나 깨졌으면 활성화하지 않는다.
 			af, err := readActivation(*req.Activation)
 			if err != nil {
@@ -325,6 +354,9 @@ func Open(st *store.State, req Request, chk store.Check, wait time.Duration) (Re
 			Report: store.Change{Path: report, Content: rb}, FromRuleset: cur.RulesetVersion, ToRuleset: next.RulesetVersion}
 		if archived {
 			out.ArchivePath = archive
+		}
+		if req.Merge != nil {
+			out.Reason = review.MergeRoundInput
 		}
 		if req.Baseline != "" {
 			out.Reason, out.ToPolicy = review.ScopeRoundBaseline, req.Baseline
@@ -379,6 +411,8 @@ func readActivation(a Activation) (activationFiles, error) {
 func (req Request) names(old review.Session, raw []byte) (archive, report string) {
 	if a := req.Activation; a != nil {
 		archive, report, _ = activationNames(req.OldPath, req.OutPath, a.PolicyPath, a.From, old, raw)
+	} else if req.Merge != nil {
+		archive, report = mergeNames(req.OldPath, req.OutPath, old, raw)
 	} else if req.Baseline != "" {
 		archive, report = baselineNames(req.OldPath, req.OutPath, old, raw)
 	} else {
