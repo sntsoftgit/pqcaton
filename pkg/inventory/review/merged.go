@@ -13,6 +13,7 @@ import (
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
 	invscope "github.com/sntsoftgit/pqcaton/pkg/inventory/scope"
 )
@@ -183,4 +184,16 @@ func sameMergeRef(a, b *MergeRef) bool {
 	}
 	return a.Version == b.Version && a.DeclarationDigest == b.DeclarationDigest && a.ProcessingKey == b.ProcessingKey &&
 		slices.Equal(a.Nodes, b.Nodes) && a.BasisRule == b.BasisRule
+}
+
+// JudgedRefs — 세션 항목의 근거를 확정 당시의 식별로(merge.View.Judged). 정책이 뺀 근거도 넣는다: 근거 해시에 들어간 근거다.
+func JudgedRefs(it Item) []merge.JudgedRef {
+	var out []merge.JudgedRef
+	for _, s := range it.Sources {
+		out = append(out, merge.JudgedRef{SourceNodeID: s.SourceNodeID, FindingID: s.FindingID, Fingerprint: s.Fingerprint})
+	}
+	for _, s := range it.ExcludedSources {
+		out = append(out, merge.JudgedRef{SourceNodeID: s.SourceNodeID, FindingID: s.FindingID, Fingerprint: s.Fingerprint})
+	}
+	return out
 }

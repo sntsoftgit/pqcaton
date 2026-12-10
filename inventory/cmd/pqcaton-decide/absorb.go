@@ -163,6 +163,10 @@ func absorbWith(w io.Writer, declPath string, policyPaths []string, orgName, ups
 		fmt.Fprintf(w, "run sources: %s has no run record (results gathered outside an observation run); whether they joined a node's latest run cannot be checked\n", resultsDir)
 		return nil
 	}
+	if len(rs) == 0 {
+		fmt.Fprintf(w, "run sources: nothing linked from the run record of %s (see the reasons above)\n", resultsDir)
+		return nil
+	}
 	n, err := st.LinkRunSources(ctx, rs)
 	if err != nil {
 		return fmt.Errorf("linking run sources stopped: %s (the observations above were written)", recordStoreError(err))

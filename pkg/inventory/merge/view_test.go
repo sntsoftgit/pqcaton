@@ -11,6 +11,7 @@ import (
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
 )
 
 // flakyHistory — 상류 조회 사이에 일이 끼는 원장. onSources는 ObservationSources를 부를 때마다 먼저 돈다.
@@ -331,6 +332,117 @@ func TestLookupShowsPreservedEvidenceAndRemovalObservations(t *testing.T) {
 			}
 			if _, ok := v.Lookup(merge.ItemAsset, "web-01\x1fopenssl\x1fnone"); ok {
 				t.Fatal("an unknown item was found")
+			}
+		})
+	}
+}
+
+// IC-MG70 — **실행 출처만 이어도 JVM 배포본의 상태가 바뀌면 머지 버전이 바뀌고, 그 전에 연 세션은 확정하지 못한다.** 같은 실행의 두
+// 배포본(pay · batch) 뒤 다음 실행에 pay만 있다. 출처를 잇기 전 batch 단위는 검출(참여 확인 불가)이고, 이은 뒤에는 「최근 실행에서
+// 확인 못 함」이다. 흡수 · 제거 · 상류는 그대로다.
+func TestRunSourcesChangeTheMergeVersion(t *testing.T) {
+	for _, p := range pairs() {
+		t.Run(p.name, func(t *testing.T) {
+			led, s := p.open(t, "mg70")
+			pay1 := jvmResult("web-01", 1700000100, "systemd-unit", "pay.service")
+			batch1 := jvmResult("web-01", 1700000110, "systemd-unit", "batch.service")
+			pay2 := jvmResult("web-01", 1700000900, "systemd-unit", "pay.service")
+			ingestUnder(t, led, "a", merge.Policy{}, pay1, batch1)
+			ingestUnder(t, led, "b", merge.Policy{}, pay2)
+			absorbAll(t, s, led)
+			batchOf := func(v *merge.View) merge.UnitState {
+				t.Helper()
+				for _, it := range v.Merged.Items {
+					for _, u := range it.Units {
+						if u.UnitKey == "jvm-collector/systemd-unit/batch.service" {
+							return u
+						}
+					}
+				}
+				t.Fatal("no batch unit")
+				return merge.UnitState{}
+			}
+			before := build(t, s, led)
+			if it := batchOf(before); it.State != merge.StateDetected || !it.RunUnverifiable {
+				t.Fatalf("before linking: %+v", it)
+			}
+			if _, err := s.LinkRunSources(ctx, []merge.RunSource{
+				{RunID: "run-1", Source: idOf(pay1), NodeID: "web-01", LinkedBy: "test"},
+				{RunID: "run-1", Source: idOf(batch1), NodeID: "web-01", LinkedBy: "test"},
+				{RunID: "run-2", Source: idOf(pay2), NodeID: "web-01", LinkedBy: "test"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			after := build(t, s, led)
+			if it := batchOf(after); it.State != merge.StateNotConfirmed || it.Why != merge.WhyNotInLatestRun {
+				t.Fatalf("after linking: %+v", it)
+			}
+			if after.Version == before.Version {
+				t.Fatal("linking run sources did not change the merge version")
+			}
+			ref := func(v *merge.View) *review.MergeRef {
+				return &review.MergeRef{Version: v.Version, DeclarationDigest: "d", ProcessingKey: v.ProcessingKey, Nodes: v.Nodes,
+					BasisRule: review.BasisRuleMergeV1}
+			}
+			if err := review.CheckMerge(review.Session{Merge: ref(before)}, ref(after), 0); !errors.Is(err, review.ErrMergeStale) {
+				t.Fatalf("a session opened before the link was not sent to rereview: %v", err)
+			}
+			if again := build(t, s, led); again.Version != after.Version {
+				t.Fatal("the same state gave two versions")
+			}
+		})
+	}
+}
+
+// IC-MG71 — **확정한 판정의 근거는 확정 당시의 식별(세션 파일의 원천 노드 · finding id · 내용 지문)로 찾고, 그 뒤 새 결과 · 제거 ·
+// 정책 변경 · 보존 정리를 거쳐도 요약과 식별은 같다.** 달라지는 것은 원문을 다시 읽을 수 있는지뿐이다. 지금의 머지에서 항목 키로
+// 찾는 Lookup은 처리 조건이 바뀐 머지에서 그 항목을 찾지 못한다.
+func TestJudgedEvidenceKeepsItsIdentityAfterTheMergeMoves(t *testing.T) {
+	for _, p := range pairs() {
+		t.Run(p.name, func(t *testing.T) {
+			led, s := p.open(t, "mg71")
+			old := opensslResult("web-01", 1700000100, "libcrypto", "libssl")
+			ingestUnder(t, led, "a", merge.Policy{}, old)
+			absorbAll(t, s, led)
+			v1 := build(t, s, led)
+			it := item(t, v1.Merged, libssl)
+			d := it.Evidence[0].Detection
+			// 확정한 세션 파일이 남기는 근거 그대로(report가 머지 근거를 세션 항목으로 옮기는 칸).
+			sess := review.Item{Sources: []review.EvidenceSource{{FindingID: d.Summary.FindingID, Fingerprint: d.Summary.Fingerprint,
+				SourceNodeID: d.NodeID}}}
+			refs := review.JudgedRefs(sess)
+			at := v1.Judged(refs)
+			if len(at) != 1 || len(at[0].Records) != 1 || at[0].Records[0].Unavailable || at[0].Records[0].Detection.Summary != d.Summary {
+				t.Fatalf("at finalization: %+v", at)
+			}
+
+			ingestUnder(t, led, "b", merge.Policy{}, opensslResult("web-01", 1700000900, "libcrypto"))
+			absorbAll(t, s, led)
+			if _, err := s.AppendRemoval(ctx, merge.RemovalFor(item(t, build(t, s, led).Merged, libssl), "kim", "retired")); err != nil {
+				t.Fatal(err)
+			}
+			prune(t, led)
+			later, err := merge.Build(ctx, s, led, []string{"web-01"}, "pk-other")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := later.Lookup(merge.ItemAsset, libssl); ok {
+				t.Fatal("the current-merge lookup found the item under other processing conditions; the test no longer shows the difference")
+			}
+			now := later.Judged(refs)
+			if len(now) != 1 || len(now[0].Records) != 1 {
+				t.Fatalf("after the merge moved: %+v", now)
+			}
+			r := now[0].Records[0]
+			if r.Detection.Summary != d.Summary || r.Detection.Source != idOf(old) || r.Detection.EvidenceID != d.EvidenceID ||
+				!reflect.DeepEqual(r.Observations, at[0].Records[0].Observations) || r.CollectedAtNs != at[0].Records[0].CollectedAtNs {
+				t.Fatalf("the summary or identity changed: then %+v, now %+v", at[0].Records[0], r)
+			}
+			if !r.Unavailable {
+				t.Fatal("the pruned source result is not shown as unavailable")
+			}
+			if miss := later.Judged([]merge.JudgedRef{{SourceNodeID: "web-01", FindingID: "nope", Fingerprint: "x"}}); len(miss[0].Records) != 0 {
+				t.Fatalf("an unknown reference found records: %+v", miss)
 			}
 		})
 	}

@@ -53,12 +53,28 @@ func TestWorkFolderSetIsLoadedOnlyWhenOneObservationProcessedItAll(t *testing.T)
 		t.Fatal("pending evidence does not carry the current processing condition")
 	}
 
-	// A와 B를 각각 다른 관측으로 적재했다: 둘 다 저장됐지만 {A, B}를 처리한 관측은 없다.
+	sources := func(n merge.WorkNode) map[merge.SourceID]bool {
+		got := map[merge.SourceID]bool{}
+		for _, d := range n.Pending {
+			if d.ProcessingKey != pkOf(pol) {
+				t.Fatalf("pending evidence under %s", d.ProcessingKey)
+			}
+			got[d.Source] = true
+		}
+		return got
+	}
+	// A와 B를 각각 다른 관측으로 적재했다: 둘 다 저장됐지만 {A, B}를 처리한 관측은 없다. 저장 여부와 따로, 두 결과의 항목이
+	// 모두 미적재 근거다.
 	ingestUnder(t, led, "a", pol, a)
 	ingestUnder(t, led, "b", pol, b)
 	n = workNode(t, led, pol, a, b)
-	if n.Status != merge.LoadSourcesOnly || n.ObservationSeq != 0 || len(n.Pending) != 0 {
+	if n.Status != merge.LoadSourcesOnly || n.ObservationSeq != 0 || !reflect.DeepEqual(sources(n), map[merge.SourceID]bool{idOf(a): true, idOf(b): true}) {
 		t.Fatalf("A and B in different observations: %+v", n)
+	}
+	for _, w := range n.Results {
+		if !w.Stored {
+			t.Fatalf("result %s reported unstored", w.Source)
+		}
 	}
 
 	// {A, B}를 한 관측으로 적재했다: 적재됨. 파일 순서가 달라도, 같은 결과가 두 번 있어도 같은 관측 키다.
@@ -66,24 +82,25 @@ func TestWorkFolderSetIsLoadedOnlyWhenOneObservationProcessedItAll(t *testing.T)
 	want := lastSeq(t, led, "web-01")
 	for _, rs := range [][]*discoveryv1.CollectionResult{{a, b}, {b, a}, {a, b, a}} {
 		n = workNode(t, led, pol, rs...)
-		if n.Status != merge.LoadLoaded || n.ObservationSeq != want {
+		if n.Status != merge.LoadLoaded || n.ObservationSeq != want || len(n.Pending) != 0 {
 			t.Fatalf("set loaded in observation %d: %+v", want, n)
 		}
 	}
 
-	// 정책의 규칙 순서만 바꿔도 처리 조건이 달라 적재된 것이 아니다(상류 동작 그대로).
-	if n = workNode(t, led, policyFile(t, ruleGnu, ruleSSL), a, b); n.Status != merge.LoadSourcesOnly {
+	// 정책의 규칙 순서만 바꿔도 처리 조건이 달라 적재된 것이 아니다(상류 동작 그대로). 다른 정책으로만 저장된 결과의 항목도
+	// 미적재 근거로 나온다.
+	if n = workNode(t, led, policyFile(t, ruleGnu, ruleSSL), a, b); n.Status != merge.LoadSourcesOnly || len(n.Pending) == 0 {
 		t.Fatalf("rule order changed: %+v", n)
 	}
 
-	// 저장 안 된 결과 하나가 섞이면 그 결과만 미저장이고, 그 결과의 항목만 미적재 근거다.
+	// 저장 안 된 결과 하나가 섞이면 그 결과만 미저장이다. {A, B, C}를 처리한 관측이 없으므로 세 결과의 항목이 모두 미적재 근거다.
 	n = workNode(t, led, pol, a, b, c)
-	if n.Status != merge.LoadSourcesOnly {
+	if n.Status != merge.LoadSourcesOnly || !reflect.DeepEqual(sources(n), map[merge.SourceID]bool{idOf(a): true, idOf(b): true, idOf(c): true}) {
 		t.Fatalf("a new result joined: %+v", n)
 	}
-	for _, d := range n.Pending {
-		if d.Source != idOf(c) {
-			t.Fatalf("pending evidence from a stored result: %s", d.Source)
+	for _, w := range n.Results {
+		if w.Stored != (w.Source != idOf(c)) {
+			t.Fatalf("stored flags: %+v", n.Results)
 		}
 	}
 }

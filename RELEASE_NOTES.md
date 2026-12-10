@@ -86,8 +86,13 @@ consumer functions that compare the work folder with the history, and the states
 - **pqcota: v0.21.0** ([version table](docs/compatibility.md)), the same as v0.35.0. No schema, privilege or ruleset change: the
   workspace, sessions, plans and the record store are used as they are.
 - **`pqcaton-decide absorb -results <results-dir>`** also links each result in that folder to the observation run that produced it,
-  read from the run record an observation run leaves there. Without the flag, or for a folder without a run record (results gathered
-  outside an observation run), nothing is linked and the merge works as before.
+  read from the run record an observation run leaves there. Only what the record vouches for is linked: a finished run, files whose
+  content matches the digest recorded for them, and results for the node of their slot. A run that did not finish and an old record
+  without file digests link nothing and say why. Without the flag, or for a folder without a run record (results gathered outside an
+  observation run), nothing is linked and the merge works as before.
+- **Linking run sources changes the merge version** when there are any, because they decide the state of JVM deployments; a session
+  opened before the link is sent to `rereview`. Without run sources the version is computed as in v0.35.0, so sessions opened on
+  v0.35.0 stay valid.
 - **The merge states have one new reason.** A JVM deployment whose latest result is not from the node's latest JVM run is "not
   confirmed" with `not-in-latest-run`. A JVM result without a run source keeps its detection and times, and only its participation in
   the latest run is marked unverifiable (`Item.RunUnverifiable`). Results without run sources are never judged by a run they may not
@@ -99,8 +104,8 @@ consumer functions that compare the work folder with the history, and the states
 - **Load state of the work folder** (`merge.WorkFolder`, `merge.WorkFolderDir`), per source node: whether each result is stored as a
   source result, whether one observation processed the node's whole result set under the current ruleset and asset policy (upstream
   `NormalizeSources` → `SourcesKey` → `ObservationKey`, and `normalize.ProcessingKey`), "unverifiable" with a content check on legacy
-  history, whether the results are older than the history or the times cannot be compared, and the items of unstored results as
-  unloaded evidence with the merge's item keys.
+  history, whether the results are older than the history or the times cannot be compared. While the node is not loaded under the
+  current conditions, the items of all its results come back as unloaded evidence with the merge's item keys, stored or not.
 - **Before an observation** `merge.Unloaded` returns the chosen nodes whose work-folder results are not loaded yet, and
   `merge.ModeFrom` says whether merging is enabled (both `PQCOTA_DSN` and `PQCATON_DSN` set) without opening a connection.
 - **Run sources**: `observerun.RunSources` reads the current-generation run record of a results folder; carried files link to the run
@@ -109,9 +114,12 @@ consumer functions that compare the work folder with the history, and the states
   each piece of evidence, and the state per unit (`Item.Units`), so an external CBOM keeps its own state beside the run observations.
 - **Edges**: the merged report carries the state of each end (`Result.EdgeSides`): detected, not in the latest result, or no result
   on that side.
-- **Lookup** (`View.Lookup`): an item's preserved evidence, removed items included, which source results can no longer be read after
-  an upstream prune, and the target observation numbers of its removals. This is also how the evidence of a finalized judgment is shown.
-- New cases IC-MG59 ~ IC-MG69. `make test-pg` now also prints the messages of failing tests (lines with the DSN are filtered).
+- **Lookup** (`View.Lookup`): an item of the current merge with its preserved evidence, removed items included, which source results
+  can no longer be read after an upstream prune, and the target observation numbers of its removals.
+- **Evidence of a finalized judgment** (`View.Judged`, `review.JudgedRefs`): found by the identity the session file kept at
+  finalization (source node, finding id, content fingerprint) among all preserved records, so newer results, removals and policy changes
+  do not change it; only whether the original can still be read changes.
+- New cases IC-MG59 ~ IC-MG71. `make test-pg` now also prints the messages of failing tests (lines with the DSN are filtered).
 
 ### Decisions written down for issue #5
 

@@ -14,8 +14,8 @@ package merge
 //   - 옛 이력(출처 없는 관측)만 있으면 정확한 적재 여부는 「확인 불가」이고, 스냅샷 지문으로 「현재 내용과 같음」까지만 말한다.
 //   - 작업 폴더 결과가 이력보다 오래됐는가, 시각을 비교할 수 없는가.
 //
-// 적재되지 않은 결과의 항목은 「미적재 관측」 근거로 함께 돌려준다(Pending). 머지와 같은 항목 키를 쓰므로 소비자가 머지 옆에
-// 출처를 갈라 보일 수 있다.
+// 노드가 현재 조건으로 적재되지 않았으면 결과 전부의 항목을 「미적재 관측」 근거로 함께 돌려준다(Pending). 원천 결과가 저장돼
+// 있어도 그렇다. 머지와 같은 항목 키를 쓰므로 소비자가 머지 옆에 출처를 갈라 보일 수 있다.
 
 import (
 	"fmt"
@@ -90,7 +90,9 @@ type WorkNode struct {
 	// NewestNs — 작업 폴더 결과의 가장 늦은 collected_at. HistoryNewestNs — 이력에서 시각이 있는 관측의 가장 늦은 결과 시각.
 	NewestNs, HistoryNewestNs int64
 	Results                   []WorkResult
-	// Pending — 저장되지 않은 결과의 항목(「미적재 관측」 근거). ProcessingKey는 현재 처리 조건이다.
+	// Pending — 노드가 현재 조건으로 적재되지 않았을 때(Status가 loaded가 아닐 때) 작업 폴더 결과 전부의 항목(「미적재 관측」
+	// 근거). 원천 결과의 저장 여부와 따로다: 저장됐어도 집합을 현재 조건으로 처리한 관측이 없으면 싣는다. ProcessingKey는 현재
+	// 처리 조건이다.
 	Pending []DetectionRecord
 }
 
@@ -157,6 +159,7 @@ func workNode(l WorkLedger, eng *reconcile.Engine, node string, group []*discove
 	// 결과마다: 저장 여부와 시각. 같은 원천 결과는 한 번만 센다.
 	seen := map[SourceID]bool{}
 	anyStored := false
+	var uniq []*discoveryv1.CollectionResult
 	for _, r := range group {
 		rid := resultid.Of(r)
 		id := SourceID{HashRule: rid.HashRule, Hash: rid.Hash}
@@ -175,13 +178,7 @@ func workNode(l WorkLedger, eng *reconcile.Engine, node string, group []*discove
 		w.Stored = sr != nil
 		anyStored = anyStored || w.Stored
 		n.Results = append(n.Results, w)
-		if !w.Stored {
-			ds, err := detectionsOf(eng, id, pk, r, pol)
-			if err != nil {
-				return WorkNode{}, err
-			}
-			n.Pending = append(n.Pending, ds...)
-		}
+		uniq = append(uniq, r)
 	}
 
 	obs, err := l.Observations(node)
@@ -213,6 +210,18 @@ func workNode(l WorkLedger, eng *reconcile.Engine, node string, group []*discove
 			n.Status = LoadSourcesOnly
 		default:
 			n.Status = LoadNotLoaded
+		}
+	}
+
+	// 현재 조건으로 집합 전체를 처리한 관측이 없으면, 원천 결과가 저장돼 있어도 머지에 이 폴더의 상태가 없다: 결과 전부의 항목을
+	// 미적재 근거로 낸다. 결과마다 따로 저장됐거나 다른 정책으로만 저장된 경우도 그렇다.
+	if n.Status != LoadLoaded {
+		for i, r := range uniq {
+			ds, err := detectionsOf(eng, n.Results[i].Source, pk, r, pol)
+			if err != nil {
+				return WorkNode{}, err
+			}
+			n.Pending = append(n.Pending, ds...)
 		}
 	}
 

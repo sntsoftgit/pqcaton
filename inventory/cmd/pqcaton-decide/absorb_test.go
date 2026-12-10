@@ -6,6 +6,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -195,9 +197,28 @@ func TestAbsorbLinksRunSourcesFromTheResultsFolder(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "web.json"), raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".pqcaton-run"), []byte(`{"id":"run-9","state":"done","files":["web.json"]}`), 0o644); err != nil {
-		t.Fatal(err)
+	sum := sha256.Sum256(raw)
+	record := func(state, files string) {
+		t.Helper()
+		m := `{"id":"run-9","state":"` + state + `","files":["web.json"],"nodes":[{"alias":"web","node":"node:ab12"` + files + `}]}`
+		if err := os.WriteFile(filepath.Join(dir, ".pqcaton-run"), []byte(m), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
+	for _, c := range []struct{ state, files, want string }{
+		{"done", "", "the run record has no file digests"},
+		{"incomplete", `,"files":[{"name":"web.json","sha256":"` + hex.EncodeToString(sum[:]) + `"}]`, "not done: nothing is linked"},
+	} {
+		record(c.state, c.files)
+		out.Reset()
+		if err := absorbWith(&out, decl, nil, "local", "", dir); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), c.want) || !strings.Contains(out.String(), "run sources: nothing linked") {
+			t.Fatalf("%s record: missing %q in\n%s", c.state, c.want, out.String())
+		}
+	}
+	record("done", `,"files":[{"name":"web.json","sha256":"`+hex.EncodeToString(sum[:])+`"}]`)
 	for i, want := range []string{"run sources: 1 newly linked · 0 already linked (run run-9)", "run sources: 0 newly linked · 1 already linked"} {
 		out.Reset()
 		if err := absorbWith(&out, decl, nil, "local", "", dir); err != nil {

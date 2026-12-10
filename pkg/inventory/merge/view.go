@@ -99,8 +99,8 @@ type RemovalView struct {
 	Unavailable []SourceID
 }
 
-// ItemLookup — 항목 하나의 보존된 근거와 그 조회 가능 여부(요구 6-d · 7-d). 확정한 판정의 근거를 보일 때도 이것을 쓴다:
-// 근거의 요약과 식별은 pqcaton 기록에 보존돼 있어 상류가 정리해도 남고, 원문을 다시 읽을 수 없는 것은 Unavailable로 갈린다.
+// ItemLookup — 지금 머지의 항목 하나와 그 근거의 조회 가능 여부(요구 6-d). 근거의 요약과 식별은 pqcaton 기록에 보존돼 있어
+// 상류가 정리해도 남고, 원문을 다시 읽을 수 없는 것은 Unavailable로 갈린다. 확정한 판정의 근거는 [View.Judged]로 본다.
 type ItemLookup struct {
 	Item    Item
 	Removed bool // 제거로 머지에서 빠진 항목이다
@@ -168,6 +168,68 @@ func (v *View) Lookup(kind ItemKind, key string) (out ItemLookup, ok bool) {
 	}
 	slices.SortFunc(out.Removals, func(a, b RemovalView) int { return cmp.Compare(a.Seq, b.Seq) })
 	return out, true
+}
+
+// JudgedRef — 확정한 판정이 남긴 근거 하나의 식별. 세션 파일의 근거(review.EvidenceSource)가 든 그대로다: 원천 노드 · finding
+// id · 내용 지문. 머지의 항목 키가 아니어서, 확정 뒤 새 결과 · 제거 · 정책 변경으로 지금의 머지가 달라져도 같은 근거를 가리킨다.
+type JudgedRef struct {
+	SourceNodeID, FindingID, Fingerprint string
+}
+
+// JudgedRecord — 판정 근거와 같은 식별의 보존 기록 하나. 같은 근거를 여러 결과 · 처리 조건이 냈으면 여럿이다.
+type JudgedRecord struct {
+	Detection     DetectionRecord
+	CollectedAtNs int64
+	Collector     string
+	Observations  []int64 // 이 원천 결과를 흡수한 관측 번호
+	Unavailable   bool    // 상류 보존 정리로 원문을 조회할 수 없다
+}
+
+// JudgedEvidence — 판정 근거 하나의 조회 결과. Records가 비면 pqcaton 기록에 그 근거가 없다(이 머지의 노드 밖이거나 다른 조직).
+type JudgedEvidence struct {
+	Ref     JudgedRef
+	Records []JudgedRecord
+}
+
+// Judged — 확정한 판정의 근거를 확정 당시의 식별로 찾는다(요구 7-d). 지금의 머지가 고른 근거가 아니라 pqcaton 기록에 보존된
+// 검출 기록 전부(처리 조건이 달라도)에서 찾으므로, 요약과 식별은 확정 때와 같고 원문을 다시 읽을 수 있는지만 달라진다. 이
+// 머지의 노드 범위에 든 기록만 본다.
+func (v *View) Judged(refs []JudgedRef) []JudgedEvidence {
+	out := make([]JudgedEvidence, 0, len(refs))
+	if v.rows == nil {
+		for _, r := range refs {
+			out = append(out, JudgedEvidence{Ref: r})
+		}
+		return out
+	}
+	results := map[SourceID]ResultRecord{}
+	for _, r := range v.rows.Results {
+		results[r.Source] = r
+	}
+	for _, ref := range refs {
+		je := JudgedEvidence{Ref: ref}
+		for _, d := range v.rows.Detections {
+			if d.Summary.FindingID != ref.FindingID || d.Summary.Fingerprint != ref.Fingerprint ||
+				(ref.SourceNodeID != "" && d.NodeID != ref.SourceNodeID) {
+				continue
+			}
+			jr := JudgedRecord{Detection: d, CollectedAtNs: results[d.Source].CollectedAtNs, Collector: results[d.Source].Collector}
+			for _, a := range v.rows.AbsorbedSources {
+				if a.Source == d.Source && !slices.Contains(jr.Observations, a.Seq) {
+					jr.Observations = append(jr.Observations, a.Seq)
+				}
+			}
+			slices.Sort(jr.Observations)
+			_, jr.Unavailable = slices.BinarySearchFunc(v.Unavailable, d.Source, compareSource)
+			je.Records = append(je.Records, jr)
+		}
+		slices.SortFunc(je.Records, func(a, b JudgedRecord) int {
+			return cmp.Or(cmp.Compare(a.CollectedAtNs, b.CollectedAtNs), compareSource(a.Detection.Source, b.Detection.Source),
+				cmp.Compare(a.Detection.ProcessingKey, b.Detection.ProcessingKey))
+		})
+		out = append(out, je)
+	}
+	return out
 }
 
 // EvidenceRef — 자산 근거 하나의 식별: 원천 결과 · finding id · 내용 지문(reconcile.Fingerprint).
@@ -512,7 +574,8 @@ func (v *View) annotate(up *upstreamRead, rows *Rows) {
 //
 //  1. 조직  2. 대상 노드  3. 처리 조건  4. 기준 단위마다 고른 최근 결과  5. 쓴 관측(상류에 남아 있고 흡수한 관측: 출처
 //     있는 관측은 관측 키, 옛 관측은 스냅샷 지문)  6. 반영한 결과 · 처리 · 검출 기록의 식별(옛 관측의 스냅샷 기록 포함)
-//  7. 항목에 걸린 유효한 제거와 반영한 취소
+//  7. 항목에 걸린 유효한 제거와 반영한 취소  8. 반영한 실행 출처(v0.36.0). JVM 배포본의 상태가 이것으로 갈리므로, 출처만 이어도
+//     버전이 바뀌어 연 세션은 재검토로 간다. 실행 출처가 하나도 없으면 줄을 쓰지 않아, 그 전에 연 세션의 버전은 그대로다.
 func version(v *View, up *upstreamRead, rows *Rows) string {
 	var b strings.Builder
 	line := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
@@ -566,6 +629,14 @@ func version(v *View, up *upstreamRead, rows *Rows) string {
 	}
 	slices.Sort(recs)
 	for _, r := range recs {
+		line("%s", r)
+	}
+	var runs []string
+	for _, r := range rows.RunSources {
+		runs = append(runs, fmt.Sprintf("run\x1f%s\x1f%s\x1f%s", r.Source, r.RunID, r.CarriedFromRun))
+	}
+	slices.Sort(runs)
+	for _, r := range runs {
 		line("%s", r)
 	}
 	items := map[itemID]bool{}
