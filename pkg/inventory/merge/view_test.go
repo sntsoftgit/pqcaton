@@ -302,7 +302,9 @@ func TestNotAbsorbedVersusNotLoaded(t *testing.T) {
 	}
 }
 
-// IC-MG68
+// IC-MG68 — 지금 머지의 항목 조회와 제거 기록의 대상 관측. 대상 관측은 제거할 때 범위에 고정한 번호이고, 제거 뒤 같은 결과를
+// 다른 정책으로 다시 처리 · 흡수해도 늘지 않는다(그 관측은 관련 관측으로만 보인다). 고정이 없는 옛 제거 기록은 대상 관측을 모른다고
+// 알린다.
 func TestLookupShowsPreservedEvidenceAndRemovalObservations(t *testing.T) {
 	for _, p := range pairs() {
 		t.Run(p.name, func(t *testing.T) {
@@ -315,6 +317,13 @@ func TestLookupShowsPreservedEvidenceAndRemovalObservations(t *testing.T) {
 			if _, err := s.AppendRemoval(ctx, merge.RemovalFor(it, "kim", "retired")); err != nil {
 				t.Fatal(err)
 			}
+			// 제거 뒤 같은 결과를 다른 정책으로 다시 처리하고 흡수한다: 그 관측도 같은 원천 결과를 담는다.
+			pol := policyFile(t, ruleGnu)
+			ingestUnder(t, led, "p", pol, old)
+			reseq := lastSeq(t, led, "web-01")
+			if _, err := (&merge.Absorber{Store: s, Ledger: led, Policies: []merge.Policy{pol}}).AbsorbNode(ctx, "web-01"); err != nil {
+				t.Fatal(err)
+			}
 
 			ingestUnder(t, led, "b", merge.Policy{}, opensslResult("web-01", 1700000900, "libcrypto"))
 			prune(t, led)
@@ -323,7 +332,8 @@ func TestLookupShowsPreservedEvidenceAndRemovalObservations(t *testing.T) {
 			if !ok || !got.Removed || !reflect.DeepEqual(got.Unavailable, []merge.SourceID{idOf(old)}) {
 				t.Fatalf("removed item after the prune: %+v", got)
 			}
-			if len(got.Removals) != 1 || !reflect.DeepEqual(got.Removals[0].Observations, []int64{seq}) ||
+			if len(got.Removals) != 1 || !reflect.DeepEqual(got.Removals[0].Observations, []int64{seq}) || got.Removals[0].Unpinned ||
+				!reflect.DeepEqual(got.Removals[0].Related, []int64{seq, reseq}) ||
 				!reflect.DeepEqual(got.Removals[0].Unavailable, []merge.SourceID{idOf(old)}) || got.Removals[0].Operator != "kim" {
 				t.Fatalf("removal %+v", got.Removals)
 			}
@@ -332,6 +342,19 @@ func TestLookupShowsPreservedEvidenceAndRemovalObservations(t *testing.T) {
 			}
 			if _, ok := v.Lookup(merge.ItemAsset, "web-01\x1fopenssl\x1fnone"); ok {
 				t.Fatal("an unknown item was found")
+			}
+
+			// 대상 관측을 고정하지 않은 옛 제거 기록(v0.36.0 전의 범위).
+			legacy := merge.RemovalFor(got.Item, "lee", "old record")
+			for i := range legacy.Scope {
+				legacy.Scope[i].Observations = nil
+			}
+			if _, err := s.AppendRemoval(ctx, legacy); err != nil {
+				t.Fatal(err)
+			}
+			got, _ = build(t, s, led).Lookup(merge.ItemAsset, libssl)
+			if len(got.Removals) != 2 || !got.Removals[1].Unpinned || got.Removals[1].Observations != nil || len(got.Removals[1].Related) == 0 {
+				t.Fatalf("an unpinned removal: %+v", got.Removals)
 			}
 		})
 	}

@@ -104,18 +104,22 @@ consumer functions that compare the work folder with the history, and the states
 - **Load state of the work folder** (`merge.WorkFolder`, `merge.WorkFolderDir`), per source node: whether each result is stored as a
   source result, whether one observation processed the node's whole result set under the current ruleset and asset policy (upstream
   `NormalizeSources` → `SourcesKey` → `ObservationKey`, and `normalize.ProcessingKey`), "unverifiable" with a content check on legacy
-  history, whether the results are older than the history or the times cannot be compared. While the node is not loaded under the
+  history, and whether the results are older than the history or the times cannot be compared, per unit (node, collector and for JVM
+  the deployment key, the merge's units: `WorkNode.Units`); an old OpenSSL result is not hidden by a newer JVM result in the same
+  folder, and the node's value is the worst of its units. While the node is not loaded under the
   current conditions, the items of all its results come back as unloaded evidence with the merge's item keys, stored or not.
 - **Before an observation** `merge.Unloaded` returns the chosen nodes whose work-folder results are not loaded yet, and
   `merge.ModeFrom` says whether merging is enabled (both `PQCOTA_DSN` and `PQCATON_DSN` set) without opening a connection.
 - **Run sources**: `observerun.RunSources` reads the current-generation run record of a results folder; carried files link to the run
-  that observed them, and a carried file whose digest changed is not linked.
+  that observed them. Only a finished run's files whose digest matches their slot and whose results are for that slot's node are linked.
 - **Items**: the checked time apart from the last detection time (`CheckedNs`), the collectors, the absorbed observation numbers of
   each piece of evidence, and the state per unit (`Item.Units`), so an external CBOM keeps its own state beside the run observations.
 - **Edges**: the merged report carries the state of each end (`Result.EdgeSides`): detected, not in the latest result, or no result
   on that side.
 - **Lookup** (`View.Lookup`): an item of the current merge with its preserved evidence, removed items included, which source results
-  can no longer be read after an upstream prune, and the target observation numbers of its removals.
+  can no longer be read after an upstream prune, and its removals. A removal now pins its target observation numbers in its scope
+  (the stored JSON, no schema change), so reprocessing the same result later does not add to them; those later observations are listed
+  apart as related. Removals recorded by v0.35.0 have no pinned targets and say so.
 - **Evidence of a finalized judgment** (`View.Judged`, `review.JudgedRefs`): a merged session now pins each piece of evidence to the
   record it came from (source result, processing key, the observation numbers that had absorbed it), in new optional fields of the
   session file (`source_result`, `processing_key`, `observations`). They do not go into the plan or the basis hash. The lookup follows

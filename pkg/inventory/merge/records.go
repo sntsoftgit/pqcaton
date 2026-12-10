@@ -168,6 +168,9 @@ type DetectionRef struct {
 	Kind          ItemKind `json:"kind,omitempty"`
 	ItemKey       string   `json:"item_key,omitempty"`
 	EvidenceID    string   `json:"evidence_id,omitempty"`
+	// Observations — 제거할 때 이 근거의 원천 결과를 담았던 흡수 관측 번호(요구 6-b의 대상 관측). 제거 기록에 고정해, 그 뒤 같은
+	// 결과를 다시 처리 · 흡수해도 늘지 않는다. v0.36.0 전의 제거 기록에는 없다.
+	Observations []int64 `json:"observations,omitempty"`
 }
 
 // Removal — 제거 · 제거 취소 기록. 순번은 저장소가 매긴다.

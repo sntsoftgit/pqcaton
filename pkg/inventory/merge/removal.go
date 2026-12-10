@@ -100,7 +100,7 @@ func RemovalFor(it Item, operator, reason string) Removal {
 	for _, e := range it.Evidence {
 		d := e.Detection
 		r.Scope = append(r.Scope, DetectionRef{Source: d.Source, ProcessingKey: d.ProcessingKey, Kind: d.Kind, ItemKey: d.ItemKey,
-			EvidenceID: d.EvidenceID})
+			EvidenceID: d.EvidenceID, Observations: slices.Clone(e.Observations)})
 		r.LatestNs = max(r.LatestNs, e.CollectedAtNs)
 	}
 	return r

@@ -146,6 +146,28 @@ func TestWorkFolderFreshness(t *testing.T) {
 	if n := workNode(t, led, pol, noTime); n.Freshness != merge.FreshIncomparable {
 		t.Fatalf("work folder without a collection time: %+v", n)
 	}
+
+	// 한 노드 안에 오래된 결과와 새 결과가 섞였다: 이력에 OpenSSL(500)과 배포본 pay의 JVM(300)이 있고, 폴더에는 OpenSSL(100) ·
+	// pay JVM(900) · 이력에 없는 배포본 batch JVM(900)이 있다. 노드의 가장 늦은 시각(900)만 보면 「오래되지 않음」이지만, OpenSSL
+	// 단위는 이력보다 오래됐다.
+	ingestUnder(t, led, "jvm", pol, jvmResult("web-01", 1700000300, "systemd-unit", "pay.service"))
+	n := workNode(t, led, pol, opensslResult("web-01", 1700000100, "libcrypto"),
+		jvmResult("web-01", 1700000900, "systemd-unit", "pay.service"), jvmResult("web-01", 1700000900, "systemd-unit", "batch.service"))
+	if n.Freshness != merge.FreshOlder || n.NewestNs <= n.HistoryNewestNs {
+		t.Fatalf("mixed node: %+v", n)
+	}
+	got := map[string]merge.Freshness{}
+	for _, u := range n.Units {
+		got[u.UnitKey] = u.Freshness
+	}
+	want := map[string]merge.Freshness{
+		"openssl-collector":                        merge.FreshOlder,
+		"jvm-collector/systemd-unit/pay.service":   merge.FreshNotOlder,
+		"jvm-collector/systemd-unit/batch.service": merge.FreshNoHistory,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("units %v, want %v", got, want)
+	}
 }
 
 // IC-MG62

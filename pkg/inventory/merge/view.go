@@ -89,11 +89,15 @@ type View struct {
 	rows *Rows
 }
 
-// RemovalView — 제거 기록 하나와, 그 범위의 근거를 담은 흡수한 관측 번호 · 상류에서 원문을 더 읽을 수 없는 원천 결과.
-// 대상 관측은 범위의 원천 결과로 정해지므로 관측 번호는 흡수 기록에서 다시 찾는다(이슈 #5 요구 6-b).
+// RemovalView — 제거 기록 하나와 그 대상 관측 번호 · 상류에서 원문을 더 읽을 수 없는 원천 결과(이슈 #5 요구 6-b).
 type RemovalView struct {
 	Removal
+	// Observations — 제거할 때 범위에 고정한 대상 관측 번호. 그 뒤의 재처리 · 흡수로 늘지 않는다.
 	Observations []int64
+	// Unpinned — 범위에 대상 관측을 고정하지 않은 제거 기록(v0.36.0 전)이다. Observations는 비고, 대상 관측은 알 수 없다.
+	Unpinned bool
+	// Related — 범위의 원천 결과를 지금 담고 있는 흡수 관측 전부(제거 뒤의 재처리 포함). 대상 관측이 아니라 관련 관측이다.
+	Related []int64
 	// Unavailable — 범위의 원천 결과 가운데 보존 정리로 원문을 조회할 수 없는 것. 비어 있지 않으면 「보존 정리로 근거 조회
 	// 불가」다. 제거 기록 자체는 지우지 않는다(요구 6-d).
 	Unavailable []SourceID
@@ -144,16 +148,28 @@ func (v *View) Lookup(kind ItemKind, key string) (out ItemLookup, ok bool) {
 		}
 		rv := RemovalView{Removal: r}
 		for _, d := range r.Scope {
+			if d.Observations == nil {
+				rv.Unpinned = true
+			}
+			for _, o := range d.Observations {
+				if !slices.Contains(rv.Observations, o) {
+					rv.Observations = append(rv.Observations, o)
+				}
+			}
 			for _, a := range v.rows.AbsorbedSources {
-				if a.Source == d.Source && !slices.Contains(rv.Observations, a.Seq) {
-					rv.Observations = append(rv.Observations, a.Seq)
+				if a.Source == d.Source && !slices.Contains(rv.Related, a.Seq) {
+					rv.Related = append(rv.Related, a.Seq)
 				}
 			}
 			if gone(d.Source) && !slices.Contains(rv.Unavailable, d.Source) {
 				rv.Unavailable = append(rv.Unavailable, d.Source)
 			}
 		}
+		if rv.Unpinned {
+			rv.Observations = nil
+		}
 		slices.Sort(rv.Observations)
+		slices.Sort(rv.Related)
 		slices.SortFunc(rv.Unavailable, compareSource)
 		out.Removals = append(out.Removals, rv)
 	}

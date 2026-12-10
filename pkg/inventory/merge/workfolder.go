@@ -65,6 +65,16 @@ const (
 	FreshIncomparable Freshness = "incomparable"       // 한쪽에 시각이 없어 비교할 수 없다. 덮지 않는다
 )
 
+// WorkUnit — 기준 단위 하나(노드 · 수집기 · JVM이면 배포본 키, 머지의 UnitKey와 같다)의 시각 비교. 한 노드 안에서 오래된
+// 결과와 새 결과가 섞여도 단위마다 갈린다: 이력의 OpenSSL보다 오래된 OpenSSL 결과는 같은 폴더의 새 JVM 결과에 가려지지 않는다.
+type WorkUnit struct {
+	UnitKey, Collector string
+	// NewestNs — 작업 폴더에서 이 단위 결과의 가장 늦은 collected_at. HistoryNewestNs — 이력에서 읽을 수 있는 이 단위 원천 결과의
+	// 가장 늦은 collected_at.
+	NewestNs, HistoryNewestNs int64
+	Freshness                 Freshness
+}
+
 // WorkResult — 작업 폴더 결과 하나.
 type WorkResult struct {
 	Source        SourceID
@@ -86,8 +96,12 @@ type WorkNode struct {
 	// SameContent — LoadUnverifiable일 때만 뜻이 있다: 지금 결과를 지금 정책으로 정규화한 스냅샷이 이력에 같은 내용으로 있다.
 	// 적재를 증명하지 않는다.
 	SameContent bool
-	Freshness   Freshness
-	// NewestNs — 작업 폴더 결과의 가장 늦은 collected_at. HistoryNewestNs — 이력에서 시각이 있는 관측의 가장 늦은 결과 시각.
+	// Freshness — 단위별 비교(Units) 가운데 가장 나쁜 것: older-than-history > incomparable > not-older > no-history. 노드에
+	// 하나라도 이력보다 오래된 단위가 있으면 노드도 오래됐다고 본다. 어느 단위인지는 Units에 있다.
+	Freshness Freshness
+	Units     []WorkUnit
+	// NewestNs — 작업 폴더 결과의 가장 늦은 collected_at. HistoryNewestNs — 이력에서 시각이 있는 관측의 가장 늦은 결과 시각. 참고용
+	// 이고, 판단은 단위별로 한다.
 	NewestNs, HistoryNewestNs int64
 	Results                   []WorkResult
 	// Pending — 노드가 현재 조건으로 적재되지 않았을 때(Status가 loaded가 아닐 때) 작업 폴더 결과 전부의 항목(「미적재 관측」
@@ -225,24 +239,20 @@ func workNode(l WorkLedger, eng *reconcile.Engine, node string, group []*discove
 		}
 	}
 
-	complete := true
 	for _, w := range n.Results {
-		if w.CollectedAtNs == 0 {
-			complete = false
-		}
-		if w.CollectedAtNs > n.NewestNs {
-			n.NewestNs = w.CollectedAtNs
-		}
+		n.NewestNs = max(n.NewestNs, w.CollectedAtNs)
 	}
-	switch {
-	case len(obs) == 0:
-		n.Freshness = FreshNoHistory
-	case !complete || n.HistoryNewestNs == 0:
-		n.Freshness = FreshIncomparable
-	case n.NewestNs < n.HistoryNewestNs:
-		n.Freshness = FreshOlder
-	default:
-		n.Freshness = FreshNotOlder
+	units, err := workUnits(l, uniq, n.Results, obs, legacy)
+	if err != nil {
+		return WorkNode{}, err
+	}
+	n.Units = units
+	n.Freshness = FreshNoHistory
+	rank := map[Freshness]int{FreshNoHistory: 0, FreshNotOlder: 1, FreshIncomparable: 2, FreshOlder: 3}
+	for _, u := range units {
+		if rank[u.Freshness] > rank[n.Freshness] {
+			n.Freshness = u.Freshness
+		}
 	}
 	return n, nil
 }
@@ -308,4 +318,84 @@ func ModeFrom(getenv func(string) string) Mode {
 	}
 	m.Enabled = len(m.Missing) == 0
 	return m
+}
+
+// workUnits — 작업 폴더 결과를 기준 단위로 묶어 이력의 같은 단위와 견준다. 이력 쪽은 노드의 관측이 담은 원천 결과를 읽어 같은
+// 단위 키(resultRecord)로 센다. 보존 정리로 원문을 읽을 수 없는 원천 결과는 세지 않는다. 출처 없는 옛 관측이 있으면 그 관측의
+// 단위별 시각을 알 수 없으므로, 출처 있는 이력에 없는 단위는 「비교할 수 없음」이다.
+func workUnits(l WorkLedger, results []*discoveryv1.CollectionResult, work []WorkResult, obs []history.Observation, legacy bool) ([]WorkUnit, error) {
+	by := map[string]*WorkUnit{}
+	zero := map[string]bool{}
+	var keys []string
+	for i, r := range results {
+		rec, err := resultRecord(work[i].Source, r)
+		if err != nil {
+			return nil, err
+		}
+		u := by[rec.UnitKey]
+		if u == nil {
+			u = &WorkUnit{UnitKey: rec.UnitKey, Collector: rec.Collector}
+			by[rec.UnitKey] = u
+			keys = append(keys, rec.UnitKey)
+		}
+		if rec.CollectedAtNs == 0 {
+			zero[rec.UnitKey] = true
+		}
+		u.NewestNs = max(u.NewestNs, rec.CollectedAtNs)
+	}
+	hist := map[string]int64{}
+	histZero := map[string]bool{}
+	seen := map[SourceID]bool{}
+	for _, o := range obs {
+		if o.Sources == 0 {
+			continue
+		}
+		refs, err := l.ObservationSources(o.Seq)
+		if err != nil {
+			return nil, err
+		}
+		for _, ref := range refs {
+			id := SourceID{HashRule: ref.HashRule, Hash: ref.Hash}
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			sr, err := l.SourceResult(ref.HashRule, ref.Hash)
+			if err != nil {
+				return nil, err
+			}
+			if sr == nil || sr.Result == nil {
+				continue
+			}
+			rec, err := resultRecord(id, sr.Result)
+			if err != nil {
+				return nil, err
+			}
+			if rec.CollectedAtNs == 0 {
+				histZero[rec.UnitKey] = true
+			}
+			hist[rec.UnitKey] = max(hist[rec.UnitKey], rec.CollectedAtNs)
+		}
+	}
+	slices.Sort(keys)
+	out := make([]WorkUnit, 0, len(keys))
+	for _, k := range keys {
+		u := *by[k]
+		h, inHist := hist[k]
+		u.HistoryNewestNs = h
+		switch {
+		case !inHist && legacy:
+			u.Freshness = FreshIncomparable
+		case !inHist:
+			u.Freshness = FreshNoHistory
+		case zero[k] || histZero[k] || u.NewestNs == 0 || h == 0:
+			u.Freshness = FreshIncomparable
+		case u.NewestNs < h:
+			u.Freshness = FreshOlder
+		default:
+			u.Freshness = FreshNotOlder
+		}
+		out = append(out, u)
+	}
+	return out, nil
 }
