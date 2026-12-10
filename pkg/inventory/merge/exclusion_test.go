@@ -626,7 +626,8 @@ func TestExclusionRolesOnPostgres(t *testing.T) {
 }
 
 // IC-MG85 — 제외 표만 없는 저장소(앞 판이 만든 것)를 「제외 0건」으로 읽지 않는다. 조회 전용 열기는 ErrSchemaNotReady이고, 만들 권한이 없는
-// 쓰기 롤은 소유자가 돌릴 문장을 받는다. 소유자가 열면 표가 생기고 앞의 기록은 그대로다.
+// 쓰기 롤은 소유자가 돌릴 문장을 받는다. 소유자가 열기만 하면(prepare-store) 표가 생기고 앞의 기록은 그대로이며, 흡수하지 않은 채 있던 재현할 수
+// 없는 관측을 그 뒤에 제외할 수 있다.
 func TestUpgradingWithoutTheExclusionTableOnPostgres(t *testing.T) {
 	super := superDSN(t)
 	prepareRoles(t, super)
@@ -650,18 +651,25 @@ func TestUpgradingWithoutTheExclusionTableOnPostgres(t *testing.T) {
 	o := uniqOrg("mg85up")
 	led := ledgerIn(t, o)
 	absorbResult(t, led, openPg(t, in(super), o), "a", opensslResult("web-01", 1700000100, "libcrypto"))
+	seq := excludable(t, led, "lost", opensslResult("web-01", 1700000200, "libcrypto"))
+	before := rows(t, openPg(t, in(super), o))
 	if _, err := admin.Exec(ctx, `DROP TABLE `+schema+`.pqcaton_merge_absorb_exclusions`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := merge.OpenPgStoreReadOnly(ctx, in(super), o); !errors.Is(err, merge.ErrSchemaNotReady) {
+	if _, err := merge.OpenPgStoreReadOnly(ctx, in(super), o); !errors.Is(err, merge.ErrSchemaNotReady) ||
+		!strings.Contains(err.Error(), "prepare-store") {
 		t.Fatalf("read-only: %v", err)
 	}
 	if _, err := merge.NewPgStore(ctx, in(roleDSN(t, super, writerRole)), o); !errors.Is(err, merge.ErrSchemaNeedsOwner) ||
 		!strings.Contains(err.Error(), "CREATE TABLE IF NOT EXISTS pqcaton_merge_absorb_exclusions") || strings.Contains(err.Error(), rolePass) {
 		t.Fatalf("writer: %v", err)
 	}
-	if r := rows(t, openPg(t, in(super), o)); len(r.Absorptions) != 1 || len(r.AbsorbExclusions) != 0 {
+	s := openPg(t, in(super), o)
+	if r := rows(t, s); !reflect.DeepEqual(r, before) || len(r.Absorptions) != 1 || len(r.AbsorbExclusions) != 0 {
 		t.Fatalf("after the owner opened it: %+v", r)
+	}
+	if x := mustExclude(t, &merge.Excluder{Store: s, Ledger: led}, seq); x.ObservationSeq != seq {
+		t.Fatalf("excluding after the upgrade: %+v", x)
 	}
 }
 

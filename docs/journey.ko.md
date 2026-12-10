@@ -442,7 +442,7 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
 - `delta -merged`는 새 세션을 원장에 확정한 뒤에 견줄 수 있습니다.
 
 옛 규칙 판으로 적재했거나 그때의 정책 파일을 찾을 수 없어 재현하지 못하는 관측은 확정을 계속 막습니다. 사람이 그 관측을 머지에
-쓰지 않기로 정하면 **반영에서 제외**합니다(v0.36.0 다음 판부터). 관측 번호는 `pqcaton-report -merged`가 알려 줍니다.
+쓰지 않기로 정하면 **흡수하기 전에** 반영에서 제외합니다(v0.36.0 다음 판부터). 관측 번호는 `pqcaton-report -merged`가 알려 줍니다.
 
 ```bash
 ./bin/pqcaton-decide exclude-observation 12 -dry-run -scope-assets scope-assets.csv -org acme
@@ -458,6 +458,8 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
 
 - `-dry-run`은 아무것도 쓰지 않고, 그 관측의 결과마다 이미 흡수한 결과가 대신하는지와 확인 지문을 보여 줍니다. `-confirm`은 지문이
   그대로일 때만 기록합니다. 그 사이에 판단이 바뀌었으면 다시 미리 봅니다.
+- **제외를 먼저 하고 `absorb`를 돌립니다.** `absorb`는 재현하지 못하는 관측도 「재현하지 못함」으로 기록합니다. 그렇게 흡수한 관측은
+  제외할 수 없고, 나중에 정책 파일을 찾아도 다시 처리하지 않습니다.
 - 지금 흡수할 수 있는 관측은 제외할 수 없습니다. 찾은 정책 파일이 있으면 관측 번호 뒤에 함께 적습니다. 처리 조건이 맞으면
   흡수하라고 알립니다.
 - 같은 노드 · 단위의 더 늦은 결과를 흡수했어도 수집기가 일부에 접근하지 못했는지는 기록에 없습니다. 그래서 감수할 범위로
@@ -469,8 +471,16 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
   나옵니다. 흡수한 관측으로 세지 않습니다.
 - 취소해도 기록은 남습니다. 관측이 pqcota 이력에 있으면 흡수할 때까지 다시 확정을 막습니다.
 
-**이 판으로 올릴 때**는 제외를 쓰지 않아도 표 하나(`pqcaton_merge_absorb_exclusions`)를 먼저 만들어야 합니다. 표 소유자의 연결로
-`absorb`를 한 번 돌리면 생깁니다. 소유자가 아닌 롤로 쓰면 그 롤에 권한을 줍니다.
+**이 판으로 올릴 때**는 제외를 쓰지 않아도 표 하나(`pqcaton_merge_absorb_exclusions`)를 먼저 만들어야 합니다. `PQCATON_DSN`에
+표 소유자의 연결을 두고 아래 명령을 한 번 돌립니다. 표만 갖추고 아무것도 흡수하지 않습니다. `absorb`로 대신하지 않습니다: 제외하려던
+관측까지 흡수합니다.
+
+```bash
+./bin/pqcaton-decide prepare-store -org acme
+```
+
+소유자의 연결로 명령을 돌릴 수 없으면 쓰기 롤로 같은 명령을 돌립니다. 소유자가 실행할 SQL을 알려 주고 멈춥니다. 소유자가 아닌 롤로
+쓰면 그 롤에 권한을 줍니다.
 
 ```sql
 GRANT SELECT, INSERT ON pqcaton_merge_absorb_exclusions TO pqcaton_app;

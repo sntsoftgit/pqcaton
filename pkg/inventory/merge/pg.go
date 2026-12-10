@@ -247,7 +247,7 @@ func openPg(ctx context.Context, dsn string, o org.ID, readOnly bool) (*PgStore,
 	if readOnly {
 		missing, err := schemaMissing(ctx, pool)
 		if err == nil && len(missing) > 0 {
-			err = fmt.Errorf("%w (%v): absorb first (pqcaton-decide absorb), or have the owner create them", ErrSchemaNotReady, missing)
+			err = fmt.Errorf("%w (%v): create them as the owner with pqcaton-decide prepare-store, which absorbs nothing", ErrSchemaNotReady, missing)
 		}
 		if err != nil {
 			pool.Close()

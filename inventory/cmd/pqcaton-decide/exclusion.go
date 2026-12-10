@@ -129,6 +129,21 @@ func excludeObservation(w io.Writer, a excludeArgs) error {
 	return nil
 }
 
+// prepareStore — 기록 저장소의 표만 갖춘다. 흡수하지 않는다: absorb로 표를 만들게 하면 제외하려던 관측이 「재현하지 못함」으로
+// 먼저 흡수되고, 그 관측은 더는 제외할 수 없다.
+func prepareStore(w io.Writer, orgName string) error {
+	if os.Getenv(decision.DSNEnv) == "" {
+		return fmt.Errorf("set %s (the pqcaton record store); nothing was written", decision.DSNEnv)
+	}
+	st, err := openAbsorbStore(context.Background(), os.Getenv(decision.DSNEnv), org.ID(orgName))
+	if err != nil {
+		return fmt.Errorf("preparing the pqcaton record store: %s", recordStoreError(err))
+	}
+	defer st.Close()
+	fmt.Fprintln(w, "the tables of the pqcaton record store are in place; nothing was absorbed")
+	return nil
+}
+
 // cancelExclusion — 반영 제외를 취소한다. 대상 관측이 이력에 있으면 다시 확정을 막는다.
 func cancelExclusion(w io.Writer, seqArg, orgName, operator, reason string) error {
 	seq, err := positiveSeq(seqArg, "the number of an exclusion (pqcaton-report -merged lists them)")

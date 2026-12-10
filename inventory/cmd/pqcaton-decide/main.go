@@ -138,6 +138,12 @@ const usage = `usage:
         With -results, the run record an observation run left in that folder links each result to the run
         that observed it, so the merge can tell a JVM deployment missing from the node's latest run
 
+  pqcaton-decide prepare-store [-org <name>]
+        Create the tables of the pqcaton record store (PQCATON_DSN) that are missing, and absorb nothing. Run
+        it once when installing and after each upgrade. Without the rights to create them it prints the
+        statements for the table owner to run. Do not use absorb for this: it also absorbs, and an
+        observation absorbed without being reproduced can no longer be excluded
+
   pqcaton-decide exclude-observation <observation> [policy.csv ...] -dry-run [-scope-assets <csv>] [-org <name>] [-upstream-org <name>]
   pqcaton-decide exclude-observation <observation> [policy.csv ...] -confirm <fingerprint> -operator <name> -reason <text>
         [-scope-assets <csv>] [-org <name>] [-upstream-org <name>]
@@ -178,7 +184,8 @@ const usage = `usage:
   conclusion, or the signature is missing, close does not finalize and says why.`
 
 func main() {
-	if len(os.Args) < 3 {
+	// prepare-store만 위치 인자 없이 쓴다. 나머지 명령의 모자란 인자는 아래 need가 본다.
+	if len(os.Args) < 2 || (len(os.Args) < 3 && os.Args[1] != "prepare-store") {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -269,6 +276,8 @@ func main() {
 	case "absorb":
 		need(1)
 		err = absorbWith(os.Stdout, pos[0], pos[1:], *orgName, *upstreamOrg, *results)
+	case "prepare-store":
+		err = prepareStore(os.Stdout, *orgName)
 	case "exclude-observation":
 		need(1)
 		err = excludeObservation(os.Stdout, excludeArgs{seq: pos[0], policies: pos[1:], scopeAssets: *scopeAssets, orgName: *orgName,

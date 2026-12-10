@@ -110,7 +110,7 @@ Absorb first, then:
 - `delta -merged` can compare after the new session is finalized into the ledger.
 
 An observation that cannot be reproduced, because it was ingested under an older ruleset or its policy file is lost, keeps blocking
-finalizing. When a person decides that the merge will not use it, **exclude it from absorbing** (after v0.36.0).
+finalizing. When a person decides that the merge will not use it, exclude it from absorbing, **before running `absorb`** (after v0.36.0).
 `pqcaton-report -merged` lists the observation numbers.
 
 ```bash
@@ -127,6 +127,8 @@ finalizing. When a person decides that the merge will not use it, **exclude it f
 
 - `-dry-run` writes nothing. For each result of the observation it shows whether a result already absorbed covers it, and a fingerprint.
   `-confirm` records the exclusion only while the fingerprint is the same; if the judgment changed in between, preview it again.
+- **Exclude first, then run `absorb`.** `absorb` also records an observation it cannot reproduce, as not reproduced. Such an observation
+  can no longer be excluded, and is not processed again when its policy file turns up.
 - An observation that can be absorbed now cannot be excluded. Policy files you found go after the observation number; if one matches its
   processing conditions, the command says to absorb instead.
 - A later result of the same node and unit does not settle it: whether the collector could access everything is not on record, so it is
@@ -140,7 +142,15 @@ finalizing. When a person decides that the merge will not use it, **exclude it f
 - A cancellation keeps the record. If the observation is still in the pqcota history, it blocks finalizing again until it is absorbed.
 
 **When upgrading to this version**, one table (`pqcaton_merge_absorb_exclusions`) must be created first, even if you exclude nothing.
-Running `absorb` once over the table owner's connection creates it. A role that is not the owner needs these rights:
+Put the table owner's connection in `PQCATON_DSN` and run this once. It only creates the missing tables and absorbs nothing. Do not use
+`absorb` instead: it would also absorb the observations you want to exclude.
+
+```bash
+./bin/pqcaton-decide prepare-store -org acme
+```
+
+If you cannot run commands as the owner, run the same command as the writing role: it prints the SQL for the owner to run and stops. A
+role that is not the owner needs these rights:
 
 ```sql
 GRANT SELECT, INSERT ON pqcaton_merge_absorb_exclusions TO pqcaton_app;

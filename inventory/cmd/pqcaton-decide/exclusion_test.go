@@ -78,6 +78,15 @@ func TestExclusionCommands(t *testing.T) {
 		t.Fatalf("an unabsorbed observation should block: %v", err)
 	}
 
+	// 표를 준비하는 명령은 흡수하지 않는다. 막고 있던 관측은 그대로 제외할 수 있다.
+	var ps bytes.Buffer
+	if err := prepareStore(&ps, "local"); err != nil || !strings.Contains(ps.String(), "nothing was absorbed") {
+		t.Fatalf("%v\n%s", err, ps.String())
+	}
+	if rows, _ := st.Rows(context.Background()); len(rows.Absorptions) != 1 {
+		t.Fatalf("prepare-store absorbed: %d", len(rows.Absorptions))
+	}
+
 	base := excludeArgs{seq: seq, orgName: "local", operator: "보안팀", reason: "정책 파일이 없다"}
 	run := func(edit func(*excludeArgs)) (string, error) {
 		a := base
@@ -157,6 +166,9 @@ func TestExclusionCommands(t *testing.T) {
 	const secret = "postgres://w:s3cret@db.internal/x"
 	t.Setenv(decision.DSNEnv, secret)
 	openAbsorbStore = func(context.Context, string, org.ID) (absorbStore, error) { return nil, errors.New("dial " + secret) }
+	if err := prepareStore(&bytes.Buffer{}, "local"); err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Fatalf("prepare-store leaked the connection string or lost the failure: %v", err)
+	}
 	if err := cancelExclusion(&bytes.Buffer{}, "1", "local", "o", "r"); err == nil || strings.Contains(err.Error(), "s3cret") {
 		t.Fatalf("the connection string leaked or the failure was lost: %v", err)
 	}
