@@ -664,3 +664,42 @@ func TestUpgradingWithoutTheExclusionTableOnPostgres(t *testing.T) {
 		t.Fatalf("after the owner opened it: %+v", r)
 	}
 }
+
+// IC-MG79 — 미반영 관측 둘 가운데 하나를 제외하면 미반영 1 · 제외 1이다. 나머지를 흡수하면 미반영이 0이 된다. 제외한 관측에만 있던
+// 항목은 머지에 나오지 않는다.
+func TestExcludingOneOfTwoUnabsorbed(t *testing.T) {
+	for _, p := range pairs() {
+		t.Run(p.name, func(t *testing.T) {
+			led, s := p.open(t, "mg79b")
+			seq := excludable(t, led, "x", opensslResult("web-01", 1700000100, "libonly"))
+			ingestUnder(t, led, "y", merge.Policy{}, opensslResult("web-01", 1700000200, "libcrypto"))
+			other := lastSeq(t, led, "web-01")
+			mustExclude(t, &merge.Excluder{Store: s, Ledger: led}, seq)
+			if u := build(t, s, led).Upstream[0]; !slices.Equal(u.Unabsorbed, []int64{other}) || len(u.AbsorbExclusions) != 1 {
+				t.Fatalf("one of two excluded: %+v", u)
+			}
+			absorbAll(t, s, led)
+			v := build(t, s, led)
+			if u := v.Upstream[0]; len(u.Unabsorbed) != 0 || len(u.AbsorbExclusions) != 1 {
+				t.Fatalf("after absorbing the other: %+v", u)
+			}
+			if len(v.Merged.Items) != 1 || v.Merged.Items[0].ItemKey != "web-01\x1fopenssl\x1flibcrypto" {
+				t.Fatalf("items %+v", v.Merged.Items)
+			}
+		})
+	}
+}
+
+// IC-MG79 — 제외 기록이 없는 조직의 머지 버전은 이 기능을 넣기 전과 같다. 값은 v0.36.0의 코드로 구했다.
+func TestVersionWithoutExclusionsIsUnchanged(t *testing.T) {
+	led := ledgerIn(t, "golden")
+	s, err := merge.NewMemStore("golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	twoResults(t, led)
+	absorbAll(t, s, led)
+	if v := build(t, s, led).Version; v != "pqcaton-merge/v1:b0beeaee0be6fbb72d9f1ecb2340890d2a312cecb25d97ce06d7de39a0fb18a1" {
+		t.Fatalf("the merge version changed: %s", v)
+	}
+}
