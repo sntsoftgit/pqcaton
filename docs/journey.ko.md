@@ -427,7 +427,7 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
 - **`delta -merged`:** 머지 세션에서 확정한 판정은 `-merged`로 견줍니다. 판정 원장은 판정마다 근거를 센 계산식을 남기므로, 입력이
   다르면 올바른 입력을 알리며 멈춥니다.
 
-결과 폴더로 이미 연 세션의 입력은 사람이 새 회차를 열 때만 머지로 바뀝니다(v0.36.0 다음 판부터). 먼저 흡수한 뒤 엽니다.
+결과 폴더로 이미 연 세션의 입력은 사람이 새 회차를 열 때만 머지로 바뀝니다(v0.37.0부터). 먼저 흡수한 뒤 엽니다.
 
 ```bash
 ./bin/pqcaton-decide new-round session.json -decl declaration.json -merged -scope-assets scope-assets.csv -o merged.json -org acme
@@ -442,7 +442,7 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
 - `delta -merged`는 새 세션을 원장에 확정한 뒤에 견줄 수 있습니다.
 
 옛 규칙 판으로 적재했거나 그때의 정책 파일을 찾을 수 없어 재현하지 못하는 관측은 확정을 계속 막습니다. 사람이 그 관측을 머지에
-쓰지 않기로 정하면 **흡수하기 전에** 반영에서 제외합니다(v0.36.0 다음 판부터). 관측 번호는 `pqcaton-report -merged`가 알려 줍니다.
+쓰지 않기로 정하면 **흡수하기 전에** 반영에서 제외합니다(v0.37.0부터). 관측 번호는 `pqcaton-report -merged`가 알려 줍니다.
 
 ```bash
 ./bin/pqcaton-decide exclude-observation 12 -dry-run -scope-assets scope-assets.csv -org acme
@@ -471,7 +471,7 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
   나옵니다. 흡수한 관측으로 세지 않습니다.
 - 취소해도 기록은 남습니다. 관측이 pqcota 이력에 있으면 흡수할 때까지 다시 확정을 막습니다.
 
-**이 판으로 올릴 때**는 제외를 쓰지 않아도 표 하나(`pqcaton_merge_absorb_exclusions`)를 먼저 만들어야 합니다. `PQCATON_DSN`에
+**v0.37.0으로 올릴 때**는 제외를 쓰지 않아도 표 하나(`pqcaton_merge_absorb_exclusions`)를 먼저 만들어야 합니다. `PQCATON_DSN`에
 표 소유자의 연결을 두고 아래 명령을 한 번 돌립니다. 표만 갖추고 아무것도 흡수하지 않습니다. `absorb`로 대신하지 않습니다: 제외하려던
 관측까지 흡수합니다.
 

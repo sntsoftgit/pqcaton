@@ -74,6 +74,86 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
+## v0.37.0: Excluding observations that cannot be reproduced, and a new round that hands a results-folder session over to the merge, with upstream pqcota v0.21.0 (2026-12-10)
+
+**Apache-2.0 conversion: 2030-12-10** (four years from the release date)
+
+**Goal**: open two places that blocked judging on the merge. One observation that cannot be reproduced no longer blocks finalizing for
+good once a person records the decision ([issue #7](https://github.com/sntsoftgit/pqcaton/issues/7)), and a session opened from a results
+folder is handed over to the merge ([issue #6](https://github.com/sntsoftgit/pqcaton/issues/6)).
+
+### What changes for the receiving side
+
+- **pqcota: v0.21.0** ([version table](docs/compatibility.md)), the same as v0.36.0. The ruleset, contract and fingerprint rules are
+  unchanged, so the workspace, sessions, plans and the pqcota history are used as they are.
+- **An installation that uses the merge creates one table in the record store before upgrading**, even if it excludes nothing. Without
+  the table (`pqcaton_merge_absorb_exclusions`) the commands that read the merge stop instead of reading "no exclusions". Put the table
+  owner's connection in `PQCATON_DSN` and run the command of this version once. It creates only the missing tables and absorbs nothing.
+
+  ```bash
+  pqcaton-decide prepare-store -org <organization>
+  ```
+
+  If you cannot run commands as the owner, run the same command as the writing role: it prints the SQL for the owner to run and stops. An
+  installation that writes as another role grants rights on the new table and sequence only (adjust the role name). A read-only role gets
+  `SELECT` only.
+
+  ```sql
+  GRANT SELECT, INSERT ON pqcaton_merge_absorb_exclusions TO pqcaton_app;
+  GRANT USAGE ON SEQUENCE pqcaton_merge_absorb_exclusions_seq_seq TO pqcaton_app;
+  ```
+
+- **Do not run `absorb` to create the table.** It goes on to absorb. It also records an observation it cannot reproduce, as not
+  reproduced; such an observation can no longer be excluded, and is not processed again when its policy file turns up. If there is an
+  observation to exclude, exclude it first and then run `absorb`.
+- **Upgrade every installation that shares the record store together.** Commands of v0.36.0 and earlier, and tools built on that core
+  (screens included), do not know exclusions: they count an excluded observation as unabsorbed and may absorb it. The new table does not
+  change how v0.36.0 works, so it can be created ahead of time.
+- Without any exclusion the merge version is the same as in v0.36.0, and merged sessions opened on v0.36.0 stay valid. Excluding or
+  cancelling changes the version, so merged sessions opened before it go to `rereview`.
+- **Library**: the `merge.Store` interface has two more methods (`ExcludeObservation`, `CancelExclusion`). Code that implements the
+  interface itself has to follow. Everything else is additions; nothing was renamed or removed.
+
+### What was built
+
+- **Excluding an observation from absorbing** (`exclude-observation`, `cancel-exclusion`, issue #7): a person takes an observation that
+  cannot be reproduced, because it was ingested under an older ruleset or its policy file is lost, out of the merge's input, with a reason.
+  No absorption is recorded.
+  - `-dry-run` writes nothing and shows, for each source result of the observation, whether a result already absorbed stands in for it, and
+    a fingerprint. `-confirm` records the exclusion only if the fingerprint is still the same right before writing. An observation that can
+    be absorbed, is already absorbed, or was ingested without a source is refused.
+  - To stand in, one absorbed result must have observed the same node and unit at a later time, be processed under the current conditions and
+    cover every layer to keep. Whether the collector could access everything is still not in the result, so it is shown as a range to accept.
+  - Items of a unit that nothing stands in for are not "detected" but "not confirmed" (`newer-result-excluded`). This is recounted for every
+    merge; the judgment at the time of recording stays on record.
+  - The report and the output of `close` show excluded observations apart from unabsorbed ones, with the reason and the judgment.
+    Observations pruned from the history after they were excluded are counted separately. A cancellation keeps the record and the
+    observation blocks finalizing again.
+- **A round that hands a results-folder session over to the merge** (`new-round -merged`, issue #6): opens a new session on the merge under
+  the same upstream ruleset, asset-scope policy and organization. Earlier conclusions are carried only as reference values, also where the
+  evidence looks the same. The archive of the old session, the change report and the round marker are one transaction. The session's
+  `merge_change` and the report's `to_merge_version` record it. In the library, pass the merge version confirmed with
+  `rulesetround.PreviewMerge` in `Request.Merge`.
+- **Preparing the tables** (`prepare-store`): creates only the missing tables of the record store and absorbs nothing. The message for
+  missing tables now points to this command instead of `absorb`.
+- New cases IC-MG74 ~ IC-MG87.
+
+### What to know
+
+- For a unit with a weak deployment key (such as a jar name), or a result that does not say what it covered, observing again does not clear
+  `newer-result-excluded`. Only cancelling the exclusion does.
+- An undeclared item that becomes "not confirmed" moves to the past list and is no longer a required judgment.
+- A session opened by scanning this machine cannot be handed over to the merge, because it records the label given to the machine, not an
+  organization. Open a new one with `open -merged`.
+
+### What was checked
+
+- All tests and the Postgres tests (`make test-pg`, nothing skipped) passed. The merge version without exclusions was compared with the
+  value computed by the code of v0.36.0.
+- The results are reported with the release gate (`make release-check`) summary when the release is approved.
+
+---
+
 ## v0.36.0: The rest of issue #5, load state of the work folder, run sources, and per-side and per-unit states, with upstream pqcota v0.21.0 (2026-12-10)
 
 **Apache-2.0 conversion: 2030-12-10** (four years from the release date)

@@ -88,7 +88,7 @@ flowchart LR
 
 ```bash
 mkdir pqcaton-demo && cd pqcaton-demo
-git clone --branch v0.36.0 https://github.com/sntsoftgit/pqcaton
+git clone --branch v0.37.0 https://github.com/sntsoftgit/pqcaton
 for r in pqcota pqcota-common pqcota-inventory pqcota-discovery pqcota-provisioning; do git clone --branch v0.21.0 https://github.com/randyinthedev-hash/$r; done
 cd pqcaton/demo
 ```
@@ -102,7 +102,7 @@ cd pqcaton/demo
 pqcota 저장소를 별도로 받아 빌드할 필요는 없습니다. 아래 명령은 pqcaton을 받아 빌드하고 도움말을 확인합니다.
 
 ```bash
-git clone --branch v0.36.0 https://github.com/sntsoftgit/pqcaton
+git clone --branch v0.37.0 https://github.com/sntsoftgit/pqcaton
 cd pqcaton
 go build -o bin/ ./inventory/cmd/...
 ./bin/pqcaton-report -h
@@ -116,10 +116,10 @@ go build -o bin/ ./inventory/cmd/...
 `go env GOBIN`(비어 있으면 `$(go env GOPATH)/bin`)에 설치합니다.
 
 ```bash
-go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-report@v0.36.0
-go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-decide@v0.36.0
-go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-scope@v0.36.0
-go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-collectors@v0.36.0
+go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-report@v0.37.0
+go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-decide@v0.37.0
+go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-scope@v0.37.0
+go install github.com/sntsoftgit/pqcaton/inventory/cmd/pqcaton-collectors@v0.37.0
 ```
 
 **빌드한 명령.** 검토 화면 `pqcaton-ui`는 v0.34.0부터 이 리포에 없습니다. v0.33.0까지의 화면은

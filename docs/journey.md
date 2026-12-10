@@ -94,7 +94,7 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
 - **`delta -merged`:** judgments finalized from a merged session are compared with `-merged`. The judgment ledger records the rule each
   judgment's basis was counted with, so a mismatched input stops with the right one named.
 
-A session already opened from a results folder changes its input to the merge only in a new round, opened by a person (after v0.36.0).
+A session already opened from a results folder changes its input to the merge only in a new round, opened by a person (from v0.37.0).
 Absorb first, then:
 
 ```bash
@@ -110,7 +110,7 @@ Absorb first, then:
 - `delta -merged` can compare after the new session is finalized into the ledger.
 
 An observation that cannot be reproduced, because it was ingested under an older ruleset or its policy file is lost, keeps blocking
-finalizing. When a person decides that the merge will not use it, exclude it from absorbing, **before running `absorb`** (after v0.36.0).
+finalizing. When a person decides that the merge will not use it, exclude it from absorbing, **before running `absorb`** (from v0.37.0).
 `pqcaton-report -merged` lists the observation numbers.
 
 ```bash
@@ -141,7 +141,7 @@ finalizing. When a person decides that the merge will not use it, exclude it fro
   reports and in the output of `close`. It is not counted as absorbed.
 - A cancellation keeps the record. If the observation is still in the pqcota history, it blocks finalizing again until it is absorbed.
 
-**When upgrading to this version**, one table (`pqcaton_merge_absorb_exclusions`) must be created first, even if you exclude nothing.
+**When upgrading to v0.37.0**, one table (`pqcaton_merge_absorb_exclusions`) must be created first, even if you exclude nothing.
 Put the table owner's connection in `PQCATON_DSN` and run this once. It only creates the missing tables and absorbs nothing. Do not use
 `absorb` instead: it would also absorb the observations you want to exclude.
 
