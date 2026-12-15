@@ -90,6 +90,8 @@ organization starts again ([issue #8](https://github.com/sntsoftgit/pqcaton/issu
   belong together`, and write nothing. They went on before. This also appears if the history was replaced on an earlier version. First check
   that `PQCOTA_DSN` and `PQCATON_DSN` are the two databases used together; if the history was really replaced, follow
   [the steps to restart](docs/journey.md#restarting-an-organization-whose-history-was-replaced).
+- **Go 1.26.12 is required** (1.26.11 before). With the default setting (`GOTOOLCHAIN=auto`) the go command fetches it by itself;
+  otherwise install it first. This is a security update, described under "What was fixed".
 - If the history was not replaced, the merge version is the same as in v0.37.0 and open merged sessions stay valid. A copy restored from a
   backup and observations removed by retention are not a mismatch.
 - Commands of v0.37.0 and earlier, and tools built on that core (screens included), do not detect a replaced history.
@@ -117,6 +119,13 @@ organization starts again ([issue #8](https://github.com/sntsoftgit/pqcaton/issu
 - **A missing right on the record store was reported as a missing right on the pqcota history** (from v0.35.0). It happened in `absorb`,
   the merged sessions and the merged report, and from v0.37.0 in the exclusion commands. The commands did stop; only the advice named the
   wrong store. The error now names the store whose rights are missing.
+
+- **Security: three advisories in Go 1.26.11 `net/http`, two of them also in `golang.org/x/net`** (published 2026-12-08):
+  [GO-2026-7049](https://pkg.go.dev/vuln/GO-2026-7049) (connections through an HTTPS proxy),
+  [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051) and [GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052) (excessive CPU use).
+  Two places make HTTP calls: `pqcaton-collectors`, which downloads the collectors, and the runner (`saas/runner`). `govulncheck` found
+  paths from both. Go 1.26.12 is now required and `golang.org/x/net` goes from v0.62.0 to v0.64.0. Versions up to v0.37.0 built with
+  Go 1.26.11 or earlier are affected.
 
 ### What to know
 

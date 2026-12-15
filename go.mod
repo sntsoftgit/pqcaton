@@ -1,6 +1,6 @@
 module github.com/sntsoftgit/pqcaton
 
-go 1.26.11
+go 1.26.12
 
 // pqcota — 관측·정규화·전환물 생성. 이 리포는 그 가운데 네 모듈을 소비한다: 계약과 공통
 // 코드(common), 인벤토리 단계(inventory), 로컬 스캔이 부르는 수집기(discovery), 04 화면의 승인과
@@ -20,16 +20,16 @@ require (
 )
 
 require (
-	golang.org/x/net v0.62.0
-	golang.org/x/sys v0.49.0
+	golang.org/x/net v0.64.0
+	golang.org/x/sys v0.50.0
 )
 
 require (
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.2 // indirect
-	golang.org/x/sync v0.24.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260526163538-3dc84a4a5aaa // indirect
 	google.golang.org/grpc v1.83.2 // indirect
 )
