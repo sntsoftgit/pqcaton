@@ -169,12 +169,75 @@ observation in the current history (after v0.37.0). The report, sessions, finali
    run the same command again.
 2. If the history should have been restored from a backup but was created anew, restore the backup. A restored copy of the same history is
    used as it is, also at another address.
-3. If the history was really replaced, do not continue with that record store, and do not delete or edit its rows to make them fit. How to
-   continue is not decided yet ([issue #8](https://github.com/sntsoftgit/pqcaton/issues/8)).
+3. If the history was really replaced, do not continue with that record store. Follow "Restarting an organization whose history was
+   replaced" below. Do not delete or edit its rows to make them fit.
 
 **A replacement whose numbers do not overlap is not detected.** If the new history has no observation with that number, it looks the same as
-one that was pruned. The same holds if another organization used the number. When you replace the history database, do not rely on this
-check; look at the record store as well.
+one that was pruned. The same holds if another organization used the number. So if you replaced the
+history, follow the steps below even when this error does not appear.
+
+### Restarting an organization whose history was replaced
+
+Close the old records as one set and keep them, then start again with an empty database and a new work folder. The set is the merge tables,
+the judgment ledger, the session and plan files, and the state directory (`.pqcaton`). **Do not empty only the merge tables.** If the old
+ledger stays and is compared with the new merge, `delta` may not stop and may answer that nothing changed.
+
+1. Stop the screen, commands and scheduled runs **of the organization whose history was replaced**. Leave the other organizations alone.
+2. Back up the record database and the work folder, restore them into another database and check that they can be read. Run `pg_dump` as a
+   superuser or a `BYPASSRLS` role; as the table owner it fails because of row-level security. Keep a backup of the old pqcota history with
+   them if there is one. Seeing the old merge again with `pqcaton-report -merged` needs that history too.
+3. Stop that organization from writing to the old records (see "Closing the old records" below).
+4. Create a new database and an account for that organization, and change only that organization's `PQCATON_DSN`. Copy **only the declaration
+   and the asset-scope policy file in use** into a new work folder. Do not copy `.pqcaton`, `.pqcaton.lock`, sessions, plans or the judgment
+   ledger.
+5. In the new folder, run `prepare-store` with the table owner's connection and grant the rights. Then absorb and open a session with the
+   organization's account. Exclude an observation, if needed, before absorbing.
+
+```bash
+./bin/pqcaton-decide prepare-store -org acme
+```
+
+```sql
+GRANT USAGE ON SCHEMA public TO pqcaton_acme;
+GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO pqcaton_acme;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO pqcaton_acme;
+```
+
+```bash
+./bin/pqcaton-decide absorb declaration.json scope-assets.csv -org acme
+./bin/pqcaton-decide open declaration.json -merged -scope-assets scope-assets.csv -org acme > session.json
+```
+
+Every item is judged again. Earlier conclusions are not carried over; use the kept copy for reference. If the policy file in use was copied as
+it is, the policy does not need to be activated again.
+
+#### Closing the old records
+
+| Deployment | How to close |
+|---|---|
+| Only that organization uses the database | Revoke `INSERT` from the writing account. The database may be renamed |
+| The database is shared, the accounts are separate | Revoke `INSERT` only from that organization's writing account. Leave the database name and the other accounts as they are |
+| Both the database and the account are shared | Rights cannot stop only that organization. Cut its use as described below |
+
+```sql
+REVOKE INSERT ON pqcaton_merge_absorb_exclusions, pqcaton_merge_absorbed_sources,
+  pqcaton_merge_absorptions, pqcaton_merge_detections, pqcaton_merge_processing,
+  pqcaton_merge_removals, pqcaton_merge_results, pqcaton_merge_run_sources
+  FROM pqcaton_acme_old;
+REVOKE INSERT ON pqcota_judgments FROM pqcaton_acme_old;  -- only if this table is in use
+```
+
+With a shared account, row-level security does not stop it either, because that account can connect as any organization. Replace the old
+`PQCATON_DSN` everywhere in that organization's screen, commands and scheduled runs, and use a separate account in the new database. Note the
+row counts of the old records and count them again later. If they grew, something still uses the old connection. To stop it with rights, first
+give each organization its own account.
+
+```sql
+SELECT set_config('pqcaton.org', 'acme', false);
+SELECT count(*) FROM pqcaton_merge_absorptions WHERE org = 'acme';
+SELECT count(*) FROM pqcaton_merge_absorb_exclusions WHERE org = 'acme';
+SELECT count(*) FROM pqcota_judgments WHERE org = 'acme';  -- only if this table is in use
+```
 
 ## Where it stands
 

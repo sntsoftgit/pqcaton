@@ -497,11 +497,72 @@ v0.36.0 이하의 명령은 제외 기록을 모릅니다. 같은 기록 저장�
 
 1. `PQCOTA_DSN`과 `PQCATON_DSN`이 전부터 함께 쓰던 두 데이터베이스인지 봅니다. 잘못 연결했으면 바로잡고 같은 명령을 다시 돌립니다.
 2. 이력을 백업에서 되살렸어야 하는데 새로 만들었으면, 백업을 되살립니다. 같은 이력의 복원본이면 주소가 달라도 그대로 씁니다.
-3. 이력을 정말로 교체했으면 그 기록 저장소를 이어 쓰지 않습니다. 표의 행을 지우거나 고쳐 맞추지도 않습니다. 이어 쓰는 절차는 아직
-   정하지 않았습니다([이슈 #8](https://github.com/sntsoftgit/pqcaton/issues/8)).
+3. 이력을 정말로 교체했으면 그 기록 저장소를 이어 쓰지 않고, 아래 「이력을 교체한 조직의 재시작」을 따릅니다. 표의 행을 지우거나
+   고쳐 맞추지 않습니다.
 
 **번호가 겹치지 않는 교체는 알아내지 못합니다.** 새 이력에 그 번호의 관측이 없으면 보존 정리로 사라진 것과 구별할 수 없습니다. 다른
-조직이 그 번호를 썼을 때도 그렇습니다. 이력 데이터베이스를 교체할 때는 이 검사에 기대지 말고 기록 저장소를 함께 살핍니다.
+조직이 그 번호를 썼을 때도 그렇습니다. 그래서 이력을 교체했으면 이 오류가 나지 않아도 아래 절차를 따릅니다.
+
+### 이력을 교체한 조직의 재시작
+
+옛 기록을 한 벌로 닫아 보관하고, 빈 데이터베이스와 새 작업 폴더에서 다시 시작합니다. 머지 표 · 판정 원장 · 세션과 계획 파일 · 상태
+디렉토리(`.pqcaton`)가 한 벌입니다. **머지 표만 비우지 않습니다.** 옛 원장을 남기고 새 머지와 견주면 `delta`가 멈추지 않고 「바뀐 것이
+없다」고 답할 수 있습니다.
+
+1. **이력을 교체한 조직의** 화면 · 명령 · 예약 실행을 멈춥니다. 다른 조직의 것은 그대로 둡니다.
+2. 기록 데이터베이스와 작업 폴더를 백업하고, 다른 데이터베이스에 되살려 읽히는지 봅니다. `pg_dump`는 슈퍼유저나 `BYPASSRLS` 롤로
+   돌립니다. 표 소유자로 돌리면 행 수준 보안 때문에 실패합니다. 옛 pqcota 이력의 백업이 있으면 함께 둡니다. `pqcaton-report
+   -merged`로 옛 머지를 다시 보려면 그 이력도 있어야 합니다.
+3. 옛 기록에 그 조직이 쓰지 못하게 합니다(아래 「옛 기록 닫기」).
+4. 새 데이터베이스와 그 조직의 계정을 만들고, 그 조직의 `PQCATON_DSN`만 바꿉니다. 새 작업 폴더에는 **선언과 지금 쓰는 자산 스코프 정책
+   파일만** 복사합니다. `.pqcaton` · `.pqcaton.lock` · 세션 · 계획 · 판정 원장은 복사하지 않습니다.
+5. 새 폴더에서 표 소유자의 연결로 `prepare-store`를 돌리고 권한을 줍니다. 그 뒤 그 조직의 계정으로 흡수하고 세션을 엽니다. 제외할 관측이
+   있으면 흡수하기 전에 제외합니다.
+
+```bash
+./bin/pqcaton-decide prepare-store -org acme
+```
+
+```sql
+GRANT USAGE ON SCHEMA public TO pqcaton_acme;
+GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO pqcaton_acme;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO pqcaton_acme;
+```
+
+```bash
+./bin/pqcaton-decide absorb declaration.json scope-assets.csv -org acme
+./bin/pqcaton-decide open declaration.json -merged -scope-assets scope-assets.csv -org acme > session.json
+```
+
+판정은 처음부터 다시 합니다. 옛 결론은 자동으로 옮기지 않으므로 보관본을 보며 정합니다. 지금 쓰는 정책 파일을 그대로 복사했으면 정책을
+다시 활성화하지 않아도 됩니다.
+
+#### 옛 기록 닫기
+
+| 배포 | 닫는 방법 |
+|---|---|
+| 그 조직만 쓰는 데이터베이스 | 쓰기 계정의 `INSERT`를 거둡니다. 데이터베이스 이름을 바꿔도 됩니다 |
+| 데이터베이스는 함께 쓰고 계정은 조직마다 다름 | 그 조직의 쓰기 계정에서만 `INSERT`를 거둡니다. 데이터베이스 이름과 다른 조직의 계정은 그대로 둡니다 |
+| 데이터베이스와 계정을 모두 함께 씀 | 권한으로 그 조직만 막을 수 없습니다. 아래처럼 옛 연결을 쓰는 자리를 모두 바꿉니다 |
+
+```sql
+REVOKE INSERT ON pqcaton_merge_absorb_exclusions, pqcaton_merge_absorbed_sources,
+  pqcaton_merge_absorptions, pqcaton_merge_detections, pqcaton_merge_processing,
+  pqcaton_merge_removals, pqcaton_merge_results, pqcaton_merge_run_sources
+  FROM pqcaton_acme_old;
+REVOKE INSERT ON pqcota_judgments FROM pqcaton_acme_old;  -- 이 표를 쓰는 설치만
+```
+
+계정까지 함께 쓰면 행 수준 보안도 막아 주지 않습니다. 공유 계정은 어느 조직으로든 접속할 수 있기 때문입니다. 그 조직의 화면 · 명령 · 예약
+실행에서 옛 `PQCATON_DSN`을 모두 바꾸고, 새 데이터베이스에는 전용 계정을 씁니다. 옛 기록의 행 수를 적어 두었다가 나중에 다시 세어 늘지
+않았는지 봅니다. 늘었으면 옛 연결을 쓰는 자리가 남은 것입니다. 권한으로 막으려면 먼저 계정을 조직마다 나눕니다.
+
+```sql
+SELECT set_config('pqcaton.org', 'acme', false);
+SELECT count(*) FROM pqcaton_merge_absorptions WHERE org = 'acme';
+SELECT count(*) FROM pqcaton_merge_absorb_exclusions WHERE org = 'acme';
+SELECT count(*) FROM pqcota_judgments WHERE org = 'acme';  -- 이 표를 쓰는 설치만
+```
 
 ## 지금 어디까지 됐나
 
