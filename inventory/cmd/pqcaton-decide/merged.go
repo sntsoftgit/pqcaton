@@ -88,7 +88,7 @@ func mergedError(err error) error {
 	if errors.Is(err, merge.ErrQueryFailed) {
 		return fmt.Errorf("%w: %s", merge.ErrQueryFailed, upstream.Classify(err))
 	}
-	return errors.New(upstream.Classify(err))
+	return errors.New(merge.ClassifyStore(err))
 }
 
 // mergedInputs — 머지 기반 세션의 입력: 선언 · 정책 · 그것으로 만든 보고서.

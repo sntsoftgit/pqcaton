@@ -190,8 +190,10 @@ func recordStoreError(err error) string {
 		errors.Is(err, merge.ErrHistoryMismatch), errors.Is(err, merge.ErrHistoryChanged),
 		errors.Is(err, decision.ErrRLSInert), errors.Is(err, org.ErrEmpty):
 		return err.Error()
+	case errors.Is(err, merge.ErrQueryFailed): // 흡수 · 제외는 이력도 읽는다. 어느 저장소의 오류인지 가려 적는다
+		return merge.ErrQueryFailed.Error() + ": " + upstream.Classify(err)
 	}
-	return upstream.Classify(err)
+	return merge.ClassifyStore(err)
 }
 
 // absorbCount — 한 노드(또는 전체)의 흡수 결과.

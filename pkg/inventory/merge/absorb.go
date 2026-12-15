@@ -122,7 +122,7 @@ func (a *Absorber) AbsorbNode(ctx context.Context, node string) ([]Outcome, erro
 	}
 	obs, err := a.Ledger.Observations(node)
 	if err != nil {
-		return nil, err
+		return nil, queryFailed(err)
 	}
 	rows, err := a.Store.Rows(ctx)
 	if err != nil {
@@ -155,7 +155,7 @@ func (a *Absorber) Absorb(ctx context.Context, seq int64) (Outcome, error) {
 	}
 	obs, err := a.Ledger.Observation(seq)
 	if err != nil {
-		return Outcome{}, err
+		return Outcome{}, queryFailed(err)
 	}
 	if obs == nil {
 		return Outcome{}, fmt.Errorf("%w: observation %d is not in the history", ErrLedgerChanged, seq)
@@ -193,7 +193,7 @@ func (a *Absorber) input(obs *history.Observation) (*AbsorbInput, error) {
 	if obs.ObservationKey == "" && obs.Sources == 0 {
 		snap, err := a.Ledger.ByID(obs.SnapshotID)
 		if err != nil {
-			return nil, err
+			return nil, queryFailed(err)
 		}
 		abs.Reason = ReasonLegacy
 		if snap == nil { // 흡수하기 전에 정리됐다: 보존할 것이 없다
@@ -247,7 +247,7 @@ func (a *Absorber) input(obs *history.Observation) (*AbsorbInput, error) {
 func (a *Absorber) sources(obs *history.Observation) (ids []SourceID, recs []ResultRecord, results []*discoveryv1.CollectionResult, err error) {
 	refs, err := a.Ledger.ObservationSources(obs.Seq)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, queryFailed(err)
 	}
 	if len(refs) != obs.Sources {
 		return nil, nil, nil, fmt.Errorf("%w: observation %d lists %d sources but %d were read", ErrLedgerChanged, obs.Seq, obs.Sources, len(refs))
@@ -255,7 +255,7 @@ func (a *Absorber) sources(obs *history.Observation) (ids []SourceID, recs []Res
 	for _, ref := range refs {
 		full, err := a.Ledger.SourceResult(ref.HashRule, ref.Hash)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, queryFailed(err)
 		}
 		if full == nil || full.Result == nil {
 			return nil, nil, nil, fmt.Errorf("%w: source %s:%s of observation %d is gone", ErrLedgerChanged, ref.HashRule, ref.Hash, obs.Seq)

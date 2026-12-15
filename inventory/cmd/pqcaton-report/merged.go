@@ -109,7 +109,7 @@ func storeError(err error) error {
 	if errors.Is(err, merge.ErrQueryFailed) {
 		return fmt.Errorf("%w: %s", merge.ErrQueryFailed, upstream.Classify(err))
 	}
-	return errors.New(upstream.Classify(err))
+	return errors.New(merge.ClassifyStore(err))
 }
 
 // printMerged — 머지 기반 보고서에만 있는 절: 확인 못 함의 나눔, 과거 검출 · 미선언, 흡수 안내.

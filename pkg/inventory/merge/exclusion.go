@@ -391,7 +391,7 @@ func (e *Excluder) prepare(ctx context.Context, seq int64) (AbsorbExclusion, err
 	}
 	obs, err := e.Ledger.Observation(seq)
 	if err != nil {
-		return none, err
+		return none, queryFailed(err)
 	}
 	if obs == nil {
 		return none, fmt.Errorf("%w: observation %d is not in the history of organization %s", ErrExclusionTarget, seq, e.Store.Org())
