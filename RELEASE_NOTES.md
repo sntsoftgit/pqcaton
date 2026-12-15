@@ -74,6 +74,67 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
+## v0.38.0: Stopping when the pqcota history was replaced, and steps to restart such an organization, with upstream pqcota v0.21.0 (2026-12-15)
+
+**Apache-2.0 conversion: 2030-12-15** (four years from the release date)
+
+**Goal**: not to count an observation that was never absorbed as absorbed after the pqcota history was created anew, and to say how such an
+organization starts again ([issue #8](https://github.com/sntsoftgit/pqcaton/issues/8)).
+
+### What changes for the receiving side
+
+- **pqcota: v0.21.0** ([version table](docs/compatibility.md)), the same as v0.37.0. The ruleset, contract, fingerprint rules and the
+  tables of the record store are unchanged. An installation on v0.37.0 has nothing to prepare. One that uses the merge and comes from
+  v0.35.0 or v0.36.0 first creates the table that v0.37.0 added, with `pqcaton-decide prepare-store`.
+- **If the history was replaced, the commands that use the merge now stop** with `the pqcaton record store and the pqcota history do not
+  belong together`, and write nothing. They went on before. This also appears if the history was replaced on an earlier version. First check
+  that `PQCOTA_DSN` and `PQCATON_DSN` are the two databases used together; if the history was really replaced, follow
+  [the steps to restart](docs/journey.md#restarting-an-organization-whose-history-was-replaced).
+- If the history was not replaced, the merge version is the same as in v0.37.0 and open merged sessions stay valid. A copy restored from a
+  backup and observations removed by retention are not a mismatch.
+- Commands of v0.37.0 and earlier, and tools built on that core (screens included), do not detect a replaced history.
+- **Library**: additions only. `merge.Build`, `AbsorbNode`, `Absorb` and the exclusion calls can now return `merge.ErrHistoryMismatch`.
+  Failed history reads while absorbing or excluding now carry `merge.ErrQueryFailed`.
+
+### What was built
+
+- **Detecting a replaced history**: for every number that an absorption or an effective exclusion points to, the node, observation key,
+  processing conditions and ruleset are compared with the observation that has this number now. An observation ingested without a source
+  is compared by the content digest of its snapshot. This comes before "already absorbed" and "excluded", and the store compares again
+  inside the writing transaction. `absorb` checks every target node before it writes anything.
+  - `merge.HistoryMismatchError` names the organization, the observation number, the recorded node and the current node.
+    `merge.CheckHistory` runs only the check.
+- **Steps to restart an organization whose history was replaced** ([journey](docs/journey.md#restarting-an-organization-whose-history-was-replaced)):
+  keep the merge tables, judgment ledger, sessions, plans and state directory as one set, and start again with an empty database and a new
+  work folder. How to close the old records depends on whether the database and the account are shared with other organizations.
+- New cases IC-MG88 ~ IC-MG92.
+
+### What was fixed
+
+- **An observation that was never absorbed was counted as absorbed** (from v0.35.0). Absorptions were matched by observation number only,
+  and a history created anew numbers from 1 again. `absorb` skipped such an observation as already absorbed and the report did not list it
+  as unabsorbed, so a session could be finalized without it. From v0.37.0 an exclusion could apply to another observation in the same way.
+- **A missing right on the record store was reported as a missing right on the pqcota history** (from v0.35.0). It happened in `absorb`,
+  the merged sessions and the merged report, and from v0.37.0 in the exclusion commands. The commands did stop; only the advice named the
+  wrong store. The error now names the store whose rights are missing.
+
+### What to know
+
+- **A replacement whose numbers do not overlap is not detected.** If the new history has no observation with that number, it looks the same
+  as one removed by retention. After replacing a history, follow the steps to restart even when no error appears.
+- Do not empty only the merge tables. If the old judgment ledger stays, `delta` may answer that nothing changed.
+- An absorbed observation that is no longer in the history takes one more query each time a merge is made. How much this adds when many were
+  removed was not measured.
+
+### What was checked
+
+- All tests and the Postgres tests (`make test-pg`, nothing skipped) passed.
+- The steps to restart were run with the commands on an isolated Postgres where two organizations share the databases. Restarting on the
+  screen, and restarting with an observation to exclude, were not checked.
+- The results are reported with the release gate (`make release-check`) summary when the release is approved.
+
+---
+
 ## v0.37.0: Excluding observations that cannot be reproduced, and a new round that hands a results-folder session over to the merge, with upstream pqcota v0.21.0 (2026-12-10)
 
 **Apache-2.0 conversion: 2030-12-10** (four years from the release date)

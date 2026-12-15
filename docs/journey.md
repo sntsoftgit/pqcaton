@@ -163,7 +163,7 @@ Commands of v0.36.0 and earlier do not know exclusions. Upgrade every installati
 ### When the record store and the pqcota history do not belong together
 
 `the pqcaton record store and the pqcota history do not belong together` means that a number the record store points to is another
-observation in the current history (after v0.37.0). The report, sessions, finalizing, absorbing and excluding stop without writing anything.
+observation in the current history (from v0.38.0). The report, sessions, finalizing, absorbing and excluding stop without writing anything.
 
 1. Check that `PQCOTA_DSN` and `PQCATON_DSN` are the two databases that were used together before. If a connection was wrong, correct it and
    run the same command again.
