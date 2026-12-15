@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -290,7 +291,7 @@ func (v *View) LocationOf(d DetectionRecord) (Location, bool) {
 }
 
 // Build — 대상 노드(관측 쪽 이름)의 머지를 만든다. 선언 노드와 그 observed_as를 관측 쪽 이름으로 펴는 것은 호출하는
-// 쪽의 일이다.
+// 쪽의 일이다. 기록이 가리키는 번호가 이 이력에서 다른 관측의 것이면 머지를 돌려주지 않는다([ErrHistoryMismatch]).
 func Build(ctx context.Context, store Store, hist History, nodes []string, pk string) (*View, error) {
 	if l, s := hist.Org(), store.Org(); l != s {
 		return nil, fmt.Errorf("%w (history: %s, merge store: %s)", ErrOrgMismatch, l, s)
@@ -298,11 +299,18 @@ func Build(ctx context.Context, store Store, hist History, nodes []string, pk st
 	nodes = slices.Clone(nodes)
 	slices.Sort(nodes)
 	nodes = slices.Compact(nodes)
+	// 기록을 상류보다 먼저 읽는다: 기록이 가리키는 관측은 그때 이미 이력에 있었으므로, 그 번호가 이력에 없으면 정리된 것이다. 기록의
+	// 번호로 하는 조회도 상류를 처음과 끝에 두 번 읽는 사이에 든다.
 	var up *upstreamRead
+	var all *Rows
 	attempts := 0
 	for attempts < ReadAttempts {
 		attempts++
-		r, err := readUpstream(hist, nodes)
+		var err error
+		if all, err = store.Rows(ctx); err != nil {
+			return nil, err
+		}
+		r, err := readUpstream(hist, nodes, all)
 		if errors.Is(err, errChanged) {
 			continue
 		}
@@ -315,8 +323,7 @@ func Build(ctx context.Context, store Store, hist History, nodes []string, pk st
 	if up == nil {
 		return nil, fmt.Errorf("%w (%d attempts)", ErrHistoryChanged, attempts)
 	}
-	all, err := store.Rows(ctx)
-	if err != nil {
+	if err := up.match(store.Org(), all); err != nil {
 		return nil, err
 	}
 	rows := restrict(all, nodes)
@@ -325,6 +332,7 @@ func Build(ctx context.Context, store Store, hist History, nodes []string, pk st
 	v := &View{Org: store.Org(), Nodes: nodes, ProcessingKey: pk, Attempts: attempts, Merged: Compute(rows, pk)}
 	v.annotate(up, rows)
 	v.Version = version(v, up, rows)
+	var err error
 	if v.Locations, err = locate(hist, up, rows, pk); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrQueryFailed, err)
 	}
@@ -423,14 +431,31 @@ var errChanged = errors.New("changed while reading")
 type upstreamRead struct {
 	obs     map[string][]history.Observation
 	events  map[string][]history.RetentionEvent
-	sources map[int64][]SourceID        // 출처 있는 관측의 원천 결과
-	legacy  map[int64]*history.Snapshot // 옛 관측의 스냅샷
+	sources map[int64][]SourceID          // 출처 있는 관측의 원천 결과
+	legacy  map[int64]*history.Snapshot   // 옛 관측의 스냅샷
+	moved   map[int64]history.Observation // 대상 노드의 기록이 가리키는 번호인데 지금은 다른 노드의 관측인 것
+}
+
+// match — 기록이 가리키는 관측이 방금 읽은 이력의 그 관측인가([ErrHistoryMismatch]).
+func (u *upstreamRead) match(o org.ID, all *Rows) error {
+	obs := maps.Clone(u.moved)
+	for _, list := range u.obs {
+		for _, x := range list {
+			obs[x.Seq] = x
+		}
+	}
+	return matchRecords(o, all, obs, func(x history.Observation) (string, error) {
+		if snap := u.legacy[x.Seq]; snap != nil {
+			return history.ContentHashV1(snap), nil
+		}
+		return "", nil
+	})
 }
 
 func isLegacy(o history.Observation) bool { return o.ObservationKey == "" && o.Sources == 0 }
 
 // readUpstream — 한 번 읽는다. 사이에 바뀐 것이 보이면 errChanged.
-func readUpstream(hist History, nodes []string) (*upstreamRead, error) {
+func readUpstream(hist History, nodes []string, all *Rows) (*upstreamRead, error) {
 	r := &upstreamRead{obs: map[string][]history.Observation{}, events: map[string][]history.RetentionEvent{},
 		sources: map[int64][]SourceID{}, legacy: map[int64]*history.Snapshot{}}
 	for _, n := range nodes {
@@ -476,6 +501,19 @@ func readUpstream(hist History, nodes []string) (*upstreamRead, error) {
 				r.sources[o.Seq] = append(r.sources[o.Seq], SourceID{HashRule: ref.HashRule, Hash: ref.Hash})
 			}
 		}
+	}
+	listed := map[int64]history.Observation{}
+	for _, list := range r.obs {
+		for _, o := range list {
+			listed[o.Seq] = o
+		}
+	}
+	var err error
+	if r.moved, err = movedObservations(hist, all, nodes, listed); err != nil {
+		return nil, err
+	}
+	if err := sameObservations(hist, r.moved); err != nil {
+		return nil, err
 	}
 	for _, n := range nodes {
 		obs, err := hist.Observations(n)

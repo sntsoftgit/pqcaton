@@ -79,7 +79,7 @@ func mergedReport(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstre
 
 // mergedError — 이 리포의 패키지가 만든 문장은 그대로, 드라이버 오류는 연결 정보 없는 분류로.
 func mergedError(err error) error {
-	for _, known := range []error{merge.ErrSchemaNotReady, merge.ErrOrgMismatch, merge.ErrHistoryChanged,
+	for _, known := range []error{merge.ErrSchemaNotReady, merge.ErrOrgMismatch, merge.ErrHistoryChanged, merge.ErrHistoryMismatch,
 		report.ErrMergeOrg, decision.ErrRLSInert, org.ErrEmpty} {
 		if errors.Is(err, known) {
 			return err
@@ -322,6 +322,9 @@ func checkMergedClose(sf review.Session, declPath, orgName, upstreamOrg, scopeAs
 		return fmt.Errorf("%w: a session opened from the merge needs -decl <declaration.json> to be finalized", review.ErrMergeStale)
 	}
 	in, err := loadMerged(declPath, scopeAssets, orgName, upstreamOrg)
+	if errors.Is(err, merge.ErrHistoryMismatch) { // 재검토로 풀리지 않는다
+		return fmt.Errorf("%w; nothing was finalized", err)
+	}
 	if err != nil {
 		return fmt.Errorf("%w: rebuilding the merge failed, so the session cannot be checked: %v", review.ErrMergeStale, err)
 	}

@@ -250,3 +250,47 @@ func TestMergedReportPrintsExclusions(t *testing.T) {
 		t.Fatalf("an excluded observation is shown as unabsorbed:\n%s", got)
 	}
 }
+
+// IC-MG91 — 이력이 교체되면 보고서도 저장소 불일치로 멈추고, 번호와 노드를 알리며 연결 문자열은 내지 않는다(이슈 #8).
+func TestMergedReportStopsOnAReplacedHistory(t *testing.T) {
+	const secret = "postgres://reader:s3cret-pass@db.internal:5432/pqcaton"
+	t.Setenv(upstream.DSNEnv, secret)
+	t.Setenv(decision.DSNEnv, secret)
+	st, err := merge.NewMemStore(org.ID("local"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	history1 := func(sec int64) *history.MemStore {
+		h, err := history.NewMemStoreIn("local")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := &discoveryv1.CollectionResult{Envelope: &commonv1.Envelope{TargetNodeId: "web-01", CollectorId: "openssl-collector",
+			CollectedAt: timestamppb.New(time.Unix(sec, 0).UTC())},
+			CbomCyclonedx: []byte(`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}`), CyclonedxSpecVersion: "1.6"}
+		if _, err := ingest.IngestWith([]*discoveryv1.CollectionResult{res}, ingest.IngestOptions{SnapshotPrefix: "a",
+			RulesetVersion: normalize.RulesetVersion, Store: h}); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	first := history1(1700000100)
+	if _, err := (&merge.Absorber{Store: st, Ledger: first}).AbsorbNode(context.Background(), "web-01"); err != nil {
+		t.Fatal(err)
+	}
+	oh, os_ := openMergedHistory, openMergedStore
+	t.Cleanup(func() { openMergedHistory, openMergedStore = oh, os_ })
+	use := first
+	openMergedHistory = func(_, _ string) (mergedHistory, error) { return memHistory{use}, nil }
+	openMergedStore = func(context.Context, string, org.ID) (mergedStore, error) { return memMerge{st}, nil }
+	d := decl.Declaration{Scope: []string{"web-01"}, Nodes: []decl.Node{{Name: "web-01"}}}
+	if _, err := buildMerged(d, nil, "local", ""); err != nil {
+		t.Fatalf("the history it was absorbed from: %v", err)
+	}
+	use = history1(1700000900)
+	r, err := buildMerged(d, nil, "local", "")
+	if r != nil || !errors.Is(err, merge.ErrHistoryMismatch) || !strings.Contains(err.Error(), "observation 1 is recorded for node web-01") ||
+		strings.Contains(err.Error(), "s3cret") {
+		t.Fatalf("a replaced history: %v", err)
+	}
+}

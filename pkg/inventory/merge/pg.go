@@ -356,19 +356,32 @@ func (p *PgStore) Absorb(ctx context.Context, in *AbsorbInput) (bool, error) {
 		p.org, a.Seq, a.NodeID, a.ObservationKey, a.ProcessingKey, a.Ruleset, a.Reproduced, a.Reason, a.PolicySHA256,
 		a.SnapshotDigest).Scan(&got)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		// 이미 있는 기록이 이 관측의 것일 때만 「이미 흡수됨」이다. 흡수 기록은 고치지 않으므로 커밋된 값을 그대로 견준다.
+		var was identity
+		if err := tx.QueryRow(ctx, `SELECT node_id, observation_key, processing_key, ruleset, snapshot_digest
+			FROM pqcaton_merge_absorptions WHERE org=$1 AND seq=$2`, p.org, a.Seq).Scan(&was.node, &was.key, &was.processing,
+			&was.ruleset, &was.digest); err != nil {
+			return false, fmt.Errorf("absorbing observation %d: %w", a.Seq, err)
+		}
+		return false, mismatch(p.org, a.Seq, MismatchAbsorption, was, a.identity())
 	}
 	if err != nil {
 		return false, fmt.Errorf("absorbing observation %d: %w", a.Seq, err)
 	}
 	// 반영 제외와 흡수는 함께 남지 않는다. 노드 잠금 안이므로 제외는 이 앞이나 뒤에 통째로 있다.
-	var excluded bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pqcaton_merge_absorb_exclusions x
+	var was identity
+	err = tx.QueryRow(ctx, `SELECT x.node_id, x.observation_key, x.observed_processing_key, x.observed_ruleset
+		FROM pqcaton_merge_absorb_exclusions x
 		WHERE x.org=$1 AND x.observation_seq=$2 AND x.action='exclude' AND NOT EXISTS (
-			SELECT 1 FROM pqcaton_merge_absorb_exclusions c WHERE c.org=x.org AND c.cancel_of=x.seq))`, p.org, a.Seq).Scan(&excluded); err != nil {
+			SELECT 1 FROM pqcaton_merge_absorb_exclusions c WHERE c.org=x.org AND c.cancel_of=x.seq)
+		ORDER BY x.seq LIMIT 1`, p.org, a.Seq).Scan(&was.node, &was.key, &was.processing, &was.ruleset)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return false, fmt.Errorf("absorbing observation %d: %w", a.Seq, err)
 	}
-	if excluded {
+	if err == nil {
+		if err := mismatch(p.org, a.Seq, MismatchExclusion, was, a.identity()); err != nil {
+			return false, err
+		}
 		return false, fmt.Errorf("%w (observation %d)", ErrObservationExcluded, a.Seq)
 	}
 	for _, r := range rs.Results {
@@ -543,7 +556,7 @@ func (p *PgStore) ExcludeObservation(ctx context.Context, node string, judge fun
 	if err != nil {
 		return AbsorbExclusion{}, err
 	}
-	if err := checkExclusion(&x, node, rows); err != nil {
+	if err := checkExclusion(p.org, &x, node, rows); err != nil {
 		return AbsorbExclusion{}, err
 	}
 	return p.insertExclusion(ctx, tx, x)

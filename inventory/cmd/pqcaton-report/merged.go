@@ -100,7 +100,7 @@ func buildMerged(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstrea
 
 // storeError — 이 리포의 패키지가 만든 문장은 그대로, 드라이버 오류는 연결 정보 없는 분류로.
 func storeError(err error) error {
-	for _, known := range []error{merge.ErrSchemaNotReady, merge.ErrOrgMismatch, merge.ErrHistoryChanged,
+	for _, known := range []error{merge.ErrSchemaNotReady, merge.ErrOrgMismatch, merge.ErrHistoryChanged, merge.ErrHistoryMismatch,
 		report.ErrMergeOrg, decision.ErrRLSInert, org.ErrEmpty} {
 		if errors.Is(err, known) {
 			return err

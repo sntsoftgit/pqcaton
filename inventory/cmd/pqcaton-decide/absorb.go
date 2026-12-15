@@ -118,6 +118,13 @@ func absorbWith(w io.Writer, declPath string, policyPaths []string, orgName, ups
 	if err != nil {
 		return fmt.Errorf("%w: %s; nothing was written", upstream.ErrUnreachable, upstream.Classify(err))
 	}
+	// 기록이 이 이력의 것인지 모든 대상 노드를 먼저 본다. 노드마다 흡수하다 멈추면 앞 노드의 기록이 섞인다. 상류에 없는 이름도 넣는다:
+	// 그 노드의 번호가 다른 노드의 것이 되었을 수 있다.
+	if err := merge.CheckHistory(ctx, st, hist, targets); errors.Is(err, merge.ErrHistoryMismatch) {
+		return fmt.Errorf("%w; nothing was written", err)
+	} else if err != nil {
+		return fmt.Errorf("%s; nothing was written", recordStoreError(err))
+	}
 	// 선언 이름 가운데 상류에 없는 것은 흡수할 것이 없다. 상류에 있는 것만 센다.
 	ids, err := hist.Nodes()
 	if err != nil {
@@ -180,6 +187,7 @@ func absorbWith(w io.Writer, declPath string, policyPaths []string, orgName, ups
 func recordStoreError(err error) string {
 	switch {
 	case errors.Is(err, merge.ErrSchemaNeedsOwner), errors.Is(err, merge.ErrSchemaNotReady), errors.Is(err, merge.ErrOrgMismatch), errors.Is(err, merge.ErrLedgerChanged),
+		errors.Is(err, merge.ErrHistoryMismatch), errors.Is(err, merge.ErrHistoryChanged),
 		errors.Is(err, decision.ErrRLSInert), errors.Is(err, org.ErrEmpty):
 		return err.Error()
 	}

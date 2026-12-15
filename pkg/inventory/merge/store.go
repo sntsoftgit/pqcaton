@@ -19,7 +19,8 @@ import (
 type Store interface {
 	Org() org.ID
 	// Absorb — 관측 하나의 행을 **한 트랜잭션으로** 쓴다. 흡수 기록이 이미 있으면 아무것도 쓰지 않고
-	// false를 돌려준다(이미 흡수됨). 반영 제외가 유효하면 ErrObservationExcluded이고 아무것도 쓰지 않는다. 공유 행(결과 · 처리 · 검출 · 흡수한 원천 결과)은 있으면 그대로 둔다.
+	// false를 돌려준다(이미 흡수됨). 그보다 먼저, 같은 번호의 흡수 기록이나 유효한 제외가 다른 관측의 것이면
+	// ErrHistoryMismatch이고 아무것도 쓰지 않는다. 반영 제외가 유효하면 ErrObservationExcluded이고 아무것도 쓰지 않는다. 공유 행(결과 · 처리 · 검출 · 흡수한 원천 결과)은 있으면 그대로 둔다.
 	// 실패하면 이 흡수의 행은 하나도 남지 않는다.
 	Absorb(ctx context.Context, in *AbsorbInput) (bool, error)
 	// LinkRunSources — 실행 출처를 쓴다. 이미 있는 (실행, 원천 결과)는 그대로 두고, 새로 쓴 수를 돌려준다.
@@ -62,6 +63,9 @@ func (m *MemStore) Absorb(_ context.Context, in *AbsorbInput) (bool, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := matchSeq(m.org, &m.rows, in.Absorption.Seq, in.Absorption.identity()); err != nil {
+		return false, err
+	}
 	for _, a := range m.rows.Absorptions {
 		if a.Seq == in.Absorption.Seq {
 			return false, nil
@@ -199,7 +203,7 @@ func (m *MemStore) ExcludeObservation(_ context.Context, node string, judge func
 	if err != nil {
 		return AbsorbExclusion{}, err
 	}
-	if err := checkExclusion(&x, node, &m.rows); err != nil {
+	if err := checkExclusion(m.org, &x, node, &m.rows); err != nil {
 		return AbsorbExclusion{}, err
 	}
 	return m.appendExclusion(x), nil
@@ -232,14 +236,14 @@ func (m *MemStore) appendExclusion(x AbsorbExclusion) AbsorbExclusion {
 }
 
 // checkExclusion — judge가 만든 제외를 쓰기 직전에 본다. judge가 무엇을 보았든 저장소가 한 번 더 본다.
-func checkExclusion(x *AbsorbExclusion, node string, rows *Rows) error {
+func checkExclusion(o org.ID, x *AbsorbExclusion, node string, rows *Rows) error {
 	if x.Action != ExclusionExclude || x.NodeID != node {
 		return invalid("an exclusion of node %s was written under the lock of node %s", x.NodeID, node)
 	}
 	if err := validateExclusion(x); err != nil {
 		return err
 	}
-	return checkExcludable(rows, x.ObservationSeq)
+	return checkExcludable(o, rows, x)
 }
 
 func (m *MemStore) Rows(_ context.Context) (*Rows, error) {

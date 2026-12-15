@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
 )
 
@@ -230,7 +231,12 @@ func excludedSeq(r *Rows, seq int64) bool {
 }
 
 // checkExcludable — 저장소가 잠금 안에서 보는 조건: 흡수하지 않았고 유효한 제외가 없다.
-func checkExcludable(r *Rows, seq int64) error {
+// 그보다 먼저, 같은 번호의 기록이 이 관측의 것인지 본다.
+func checkExcludable(o org.ID, r *Rows, x *AbsorbExclusion) error {
+	seq := x.ObservationSeq
+	if err := matchSeq(o, r, seq, x.identity()); err != nil {
+		return err
+	}
 	if slices.ContainsFunc(r.Absorptions, func(a Absorption) bool { return a.Seq == seq }) {
 		return fmt.Errorf("%w (observation %d)", ErrExclusionAbsorbed, seq)
 	}
@@ -377,7 +383,7 @@ type Excluder struct {
 
 // prepare — 상류에서 대상 관측을 읽어 판단을 뺀 기록을 만든다. 관측과 원천 결과는 내용으로 식별되어 바뀌지 않으므로 잠금 밖에서
 // 읽어도 된다.
-func (e *Excluder) prepare(seq int64) (AbsorbExclusion, error) {
+func (e *Excluder) prepare(ctx context.Context, seq int64) (AbsorbExclusion, error) {
 	var none AbsorbExclusion
 	a := &Absorber{Store: e.Store, Ledger: e.Ledger, Policies: append([]Policy{e.Current}, e.Policies...)}
 	if err := a.sameOrg(); err != nil {
@@ -389,6 +395,10 @@ func (e *Excluder) prepare(seq int64) (AbsorbExclusion, error) {
 	}
 	if obs == nil {
 		return none, fmt.Errorf("%w: observation %d is not in the history of organization %s", ErrExclusionTarget, seq, e.Store.Org())
+	}
+	// 기록이 이 이력의 것인지부터 본다. 아니면 흡수 · 재현 여부를 말할 수 없다.
+	if err := CheckHistory(ctx, e.Store, e.Ledger, []string{obs.NodeID}); err != nil {
+		return none, err
 	}
 	if isLegacy(*obs) {
 		return none, fmt.Errorf("%w (observation %d was ingested without a source and needs no policy)", ErrExclusionReproducible, seq)
@@ -430,7 +440,7 @@ func (e *Excluder) prepare(seq int64) (AbsorbExclusion, error) {
 
 // judged — 지금 기록으로 판단과 지문을 채운다.
 func (e *Excluder) judged(x AbsorbExclusion, rows *Rows) (AbsorbExclusion, error) {
-	if err := checkExcludable(rows, x.ObservationSeq); err != nil {
+	if err := checkExcludable(e.Store.Org(), rows, &x); err != nil {
 		return AbsorbExclusion{}, err
 	}
 	x = cloneExclusion(x)
@@ -447,7 +457,7 @@ func (e *Excluder) judged(x AbsorbExclusion, rows *Rows) (AbsorbExclusion, error
 
 // Preview — 제외하면 남을 기록을 판단 · 지문과 함께 돌려준다. 아무것도 쓰지 않는다. 확인한 Fingerprint를 [Excluder.Exclude]에 준다.
 func (e *Excluder) Preview(ctx context.Context, seq int64) (AbsorbExclusion, error) {
-	x, err := e.prepare(seq)
+	x, err := e.prepare(ctx, seq)
 	if err != nil {
 		return AbsorbExclusion{}, err
 	}
@@ -460,7 +470,7 @@ func (e *Excluder) Preview(ctx context.Context, seq int64) (AbsorbExclusion, err
 
 // Exclude — 관측 seq를 반영에서 제외한다. 노드의 잠금 안에서 판단을 다시 세어 confirmed와 다르면 아무것도 쓰지 않는다.
 func (e *Excluder) Exclude(ctx context.Context, seq int64, confirmed, operator, reason string) (AbsorbExclusion, error) {
-	x, err := e.prepare(seq)
+	x, err := e.prepare(ctx, seq)
 	if err != nil {
 		return AbsorbExclusion{}, err
 	}

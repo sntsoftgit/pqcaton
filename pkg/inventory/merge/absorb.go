@@ -112,9 +112,12 @@ func (a *Absorber) sameOrg() error {
 	return nil
 }
 
-// AbsorbNode — 노드의 관측을 seq 차례로 흡수한다. 반영 제외가 유효한 관측은 건너뛰고 Outcome.Excluded로 알린다.
+// AbsorbNode — 노드의 관측을 seq 차례로 흡수한다. 노드의 기록이 이 이력의 것이 아니면 쓰기 전에 ErrHistoryMismatch로 멈춘다. 반영 제외가 유효한 관측은 건너뛰고 Outcome.Excluded로 알린다.
 func (a *Absorber) AbsorbNode(ctx context.Context, node string) ([]Outcome, error) {
 	if err := a.sameOrg(); err != nil {
+		return nil, err
+	}
+	if err := CheckHistory(ctx, a.Store, a.Ledger, []string{node}); err != nil {
 		return nil, err
 	}
 	obs, err := a.Ledger.Observations(node)
@@ -144,7 +147,8 @@ func (a *Absorber) AbsorbNode(ctx context.Context, node string) ([]Outcome, erro
 	return out, nil
 }
 
-// Absorb — 관측 하나를 흡수한다. 이미 흡수돼 있으면 아무것도 쓰지 않는다. 반영 제외가 유효하면 ErrObservationExcluded다.
+// Absorb — 관측 하나를 흡수한다. 이미 흡수돼 있으면 아무것도 쓰지 않는다. 같은 번호의 기록이 다른 관측의 것이면
+// ErrHistoryMismatch다(저장소가 노드 잠금 안에서 본다). 반영 제외가 유효하면 ErrObservationExcluded다.
 func (a *Absorber) Absorb(ctx context.Context, seq int64) (Outcome, error) {
 	if err := a.sameOrg(); err != nil {
 		return Outcome{}, err

@@ -22,7 +22,7 @@ import (
 
 // exclusionErrors — 관측 반영 제외가 낸 문장. 연결 정보가 없으므로 그대로 보인다.
 var exclusionErrors = []error{merge.ErrExclusionTarget, merge.ErrExclusionChanged, merge.ErrExclusionCancelTarget,
-	merge.ErrExclusionCancelled, merge.ErrInvalid}
+	merge.ErrExclusionCancelled, merge.ErrInvalid, merge.ErrHistoryMismatch}
 
 func exclusionError(err error) error {
 	for _, known := range exclusionErrors {

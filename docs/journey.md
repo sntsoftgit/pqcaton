@@ -160,6 +160,22 @@ GRANT USAGE ON SEQUENCE pqcaton_merge_absorb_exclusions_seq_seq TO pqcaton_app;
 
 Commands of v0.36.0 and earlier do not know exclusions. Upgrade every installation that shares the record store together.
 
+### When the record store and the pqcota history do not belong together
+
+`the pqcaton record store and the pqcota history do not belong together` means that a number the record store points to is another
+observation in the current history (after v0.37.0). The report, sessions, finalizing, absorbing and excluding stop without writing anything.
+
+1. Check that `PQCOTA_DSN` and `PQCATON_DSN` are the two databases that were used together before. If a connection was wrong, correct it and
+   run the same command again.
+2. If the history should have been restored from a backup but was created anew, restore the backup. A restored copy of the same history is
+   used as it is, also at another address.
+3. If the history was really replaced, do not continue with that record store, and do not delete or edit its rows to make them fit. How to
+   continue is not decided yet ([issue #8](https://github.com/sntsoftgit/pqcaton/issues/8)).
+
+**A replacement whose numbers do not overlap is not detected.** If the new history has no observation with that number, it looks the same as
+one that was pruned. The same holds if another organization used the number. When you replace the history database, do not rely on this
+check; look at the record store as well.
+
 ## Where it stands
 
 The engine and the screen both work: reconciliation, the review–finalize state machine and persisted judgments, asset-scope governance,
