@@ -74,9 +74,9 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
-## v0.38.0: Stopping when the pqcota history was replaced, and steps to restart such an organization, with upstream pqcota v0.21.0 (2026-12-15)
+## v0.38.0: Stopping when the pqcota history was replaced, and steps to restart such an organization, with upstream pqcota v0.21.0 (2026-12-16)
 
-**Apache-2.0 conversion: 2030-12-15** (four years from the release date)
+**Apache-2.0 conversion: 2030-12-16** (four years from the release date)
 
 **Goal**: not to count an observation that was never absorbed as absorbed after the pqcota history was created anew, and to say how such an
 organization starts again ([issue #8](https://github.com/sntsoftgit/pqcaton/issues/8)).
@@ -119,13 +119,19 @@ organization starts again ([issue #8](https://github.com/sntsoftgit/pqcaton/issu
 - **A missing right on the record store was reported as a missing right on the pqcota history** (from v0.35.0). It happened in `absorb`,
   the merged sessions and the merged report, and from v0.37.0 in the exclusion commands. The commands did stop; only the advice named the
   wrong store. The error now names the store whose rights are missing.
-
-- **Security: three advisories in Go 1.26.11 `net/http`, two of them also in `golang.org/x/net`** (published 2026-12-08):
-  [GO-2026-7049](https://pkg.go.dev/vuln/GO-2026-7049) (connections through an HTTPS proxy),
-  [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051) and [GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052) (excessive CPU use).
-  Two places make HTTP calls: `pqcaton-collectors`, which downloads the collectors, and the runner (`saas/runner`). `govulncheck` found
-  paths from both. Go 1.26.12 is now required and `golang.org/x/net` goes from v0.62.0 to v0.64.0. Versions up to v0.37.0 built with
-  Go 1.26.11 or earlier are affected.
+- **Security: Go 1.26.12, which fixes three `net/http` advisories, is now required, and `golang.org/x/net` goes from v0.62.0 to v0.64.0**
+  (advisories published 2026-12-08). `govulncheck` reported call paths to all three from `pqcaton-collectors` and the runner
+  (`saas/runner`), whose code is the same as in v0.37.0. The tool finds paths the code could reach; it does not judge whether the conditions
+  for the problem are met. Reading the code against those conditions gave the following. We did not try to reproduce any of them.
+  - [GO-2026-7049](https://pkg.go.dev/vuln/GO-2026-7049): if a client sends an unencrypted request to a server through an `https://` proxy and
+    then an HTTPS request to the same server, the proxy can see its content. `pqcaton-collectors` sends HTTPS requests only, so it does not
+    meet this condition. The runner could, when it uses an `https://` proxy, `PQCATON_API` is an `http://` address and the server redirects
+    to HTTPS.
+  - [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051): processing a very long, invalid host name uses excessive CPU. The names these two
+    programs handle come from a fixed or configured address and from redirects sent by the server. It applies only when such a name arrives.
+  - [GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052): this happens when an HTTP server or `ReverseProxy` handles a very large number of
+    trailers. Both programs are HTTP clients, and neither the commands nor the runner in this repository contain an HTTP server or a
+    `ReverseProxy`, so we found no place that is actually affected.
 
 ### What to know
 
