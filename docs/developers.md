@@ -42,7 +42,7 @@ Once finalized, what remains is the output (`asset-scope.csv`, `plan.json`) and 
 
 ### Asset-scope rules are edited on the screen
 
-The five columns of a layer CSV (`action,runtime,lib,app_key,note`) are **pqcota's format as it is**. Asking people to write it by hand
+The five columns of a layer CSV (`action,runtime,lib,app_key,note`), and the sixth column `node` that limits a rule to one node, are **pqcota's format as it is**. Asking people to write it by hand
 means teaching the columns' meaning, glob and layer precedence in a document, and making that document costs more than making an editing
 screen. **So the explanation is folded into the "How to write rules" help, and the table is edited on the screen.**
 

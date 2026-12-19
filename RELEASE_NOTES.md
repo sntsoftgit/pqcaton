@@ -74,6 +74,85 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
+## v0.39.0: Asset-scope rules that apply to one node, and the new identity of source results, with upstream pqcota v0.27.0 (2026-12-19)
+
+**Apache-2.0 conversion: 2030-12-19** (four years from the release date)
+
+**Goal**: take upstream pqcota v0.27.0. An asset-scope rule can apply to one node only
+([pqcota#10](https://github.com/randyinthedev-hash/pqcota/issues/10)), and the merge, absorption and reconciliation follow the identity of
+source results changed in upstream v0.26.1 and the loading behavior changed in v0.27.0.
+
+### What changes for the receiving side
+
+- **pqcota: v0.27.0** ([version table](docs/compatibility.md)). The ruleset (`pqcota-enrich/v4`), contract and fingerprint rules are the
+  same as v0.38.0. Take the five repositories at the same tag.
+- **Upgrade in order.**
+  1. Upgrade every upstream `pqcota-ingest` that loads results, on every host and in every scheduled job. Upstream v0.26.1 adds a column to
+     the refusal table, so with `PQCOTA_AUTO_DDL=0` run upstream `pqcota-inventory -init-schema` first. After that, do not go back to an
+     earlier ingest on the same database.
+  2. Then upgrade the collectors on the nodes (the v0.27.0 collectors that `pqcaton-collectors` fetches). An earlier ingest does not accept
+     their signatures.
+  3. Upgrade pqcaton to v0.39.0. **v0.38.0 cannot absorb results loaded under the new identity, so between finishing 1 and finishing 3 stop
+     absorbing with v0.38.0 (`absorb`, opening and rereviewing merged sessions, exclusions).** If it is not stopped it fails and writes
+     nothing, but the observations loaded meanwhile pile up unabsorbed.
+  4. Deploy a policy with a `node` column only after everything that reads the policy file (`pqcota-ingest`, pqcaton and screens built on its
+     core) is upgraded.
+- **A policy without `node` rules gives the values of v0.38.0.** The policy digest, processing conditions, merge version, the session's
+  merge record and the exclusion fingerprint are unchanged, so open sessions and merge records are used as they are. This was tested with
+  values computed by the v0.38.0 code from fixed inputs and with a session file written by v0.38.0.
+- **A policy with `node` rules gives other values.** Its digest starts with `scope-policy-v2:`, the representative of the processing
+  conditions starts with `pqcaton-processing-nodes/v1:`, and the session's merge record carries the processing conditions per node
+  (`node_processing_keys`). Using such a policy for the first time changes the processing conditions: load and absorb under it again, then
+  open a new session. A session opened under the earlier policy stops at the close check.
+- **Commands of v0.38.0 and earlier, and tools built on that core (screens included), do not know the `node` column.** Reading it, they
+  apply the rule to every node; saving the policy, they drop the column.
+- **Loading the same results again under another policy makes a new observation** (upstream v0.27.0). The advice after a policy was
+  reverted is therefore split three ways (see "What was built").
+- **Library**: some signatures changed.
+  - `merge.Compute` and `merge.Build` take `merge.Keys` instead of a processing-conditions string. Wrap one with `merge.SingleKey`, or get
+    them from a policy with `merge.CurrentKeys` or `merge.KeysOf`.
+  - `observerun.RunSources` takes a ledger lookup (`resultid.Lookup`). A failed lookup ends with `observerun.ErrSourceLookup` and a different
+    stored content with `resultid.ErrConflict`, and nothing is returned.
+  - Added: `resultid.Resolve`, `OfRule` and `OfV1`, `scope.HasNodeRules`, the `Reload` and `Newer` fields of `upstream.MissingError` and
+    `Unknown()`.
+
+### What was built
+
+- **Rules for one node (the `node` column)**: a policy with `node` rules is written with the six-column header, one without keeps five
+  columns. Only an empty value means every node; `*` is a real node ID. The value is the source node ID (the node of the collected result),
+  not the display name in the declaration. A `node` rule has an identity of its own form, so it never matches an old rule whatever the
+  fields hold. It is kept through a review session.
+- **Processing conditions per node**: the merge, absorption, work folder and exclusions judge each observation under the processing
+  conditions of its node. In the reconciliation report an asset excluded by a `node` rule is excluded by policy (`EXCLUDED_BY_POLICY`) on
+  that node only.
+- **The identity of source results**: each result is linked to the row with the new identity (v2) in the ledger, or, if there is none, to
+  the row with the old identity (v1). Once a row is chosen, the stored and the received result are compared by content, and a difference
+  stops instead of linking. Absorption, the work folder and linking run sources all use this one rule. When `absorb -results` cannot read
+  the ledger while linking run sources, it stops and says the observations counted above were written and no run source was linked.
+- **Three kinds of advice after a policy revert**: when a node's latest observation is not under the current policy, whether loading the
+  results of the reconciled folder again fixes it is judged by upstream's rule. If it does, the advice is to load these results again; if
+  they were already loaded under this policy and sending them again does not help, to load the results of the latest observation or collect
+  again; if it cannot be told, to collect again.
+- New cases IC-S32 ~ IC-S34, IC-MG93 ~ IC-MG101.
+
+### What to know
+
+- **A baseline archive whose policy digest is `scope-policy-v2:` gets `v2-` in its name.** Policies without `node` rules are unchanged.
+- Rows with the old identity (v1) cannot be made with upstream now, so the tests used a ledger stand-in that stores the v1 identity.
+  Upgrading on a real history written by upstream v0.21.0 was not run.
+- **The demo was not run to the end with upstream v0.27.0** (the end-to-end column of the version table says "not run"). Only the upstream
+  version in the demo guide was changed.
+
+### What was checked
+
+- All tests and the Postgres tests (`PQCOTA_TEST_DSN`, nothing skipped) passed.
+- For a policy without `node` rules, the five values (policy digest, processing conditions, merge version, the session's merge record and
+  the exclusion fingerprint) equal the values computed by the v0.38.0 code. This is compatibility for the tested inputs, not a claim that
+  all of upstream's normalization is unchanged.
+- The results are reported with the release gate (`make release-check`) summary when the release is approved.
+
+---
+
 ## v0.38.0: Stopping when the pqcota history was replaced, and steps to restart such an organization, with upstream pqcota v0.21.0 (2026-12-16)
 
 **Apache-2.0 conversion: 2030-12-16** (four years from the release date)
