@@ -87,15 +87,17 @@ source results changed in upstream v0.26.1 and the loading behavior changed in v
 - **pqcota: v0.27.0** ([version table](docs/compatibility.md)). The ruleset (`pqcota-enrich/v4`), contract and fingerprint rules are the
   same as v0.38.0. Take the five repositories at the same tag.
 - **Upgrade in order.**
-  1. Upgrade every upstream `pqcota-ingest` that loads results, on every host and in every scheduled job. Upstream v0.26.1 adds a column to
+  1. **Before upgrading the first ingest**, stop the commands, screens and scheduled jobs of pqcaton v0.38.0 that absorb (`absorb`, opening
+     and rereviewing merged sessions, exclusions). v0.38.0 cannot absorb results loaded under the new identity, and such results can be
+     loaded while the hosts are upgraded one by one. If they are not stopped, an absorption can fail partway, and the absorptions finished
+     before the failure stay recorded.
+  2. Upgrade every upstream `pqcota-ingest` that loads results, on every host and in every scheduled job. Upstream v0.26.1 adds a column to
      the refusal table, so with `PQCOTA_AUTO_DDL=0` run upstream `pqcota-inventory -init-schema` first. After that, do not go back to an
      earlier ingest on the same database.
-  2. Then upgrade the collectors on the nodes (the v0.27.0 collectors that `pqcaton-collectors` fetches). An earlier ingest does not accept
+  3. Then upgrade the collectors on the nodes (the v0.27.0 collectors that `pqcaton-collectors` fetches). An earlier ingest does not accept
      their signatures.
-  3. Upgrade pqcaton to v0.39.0. **v0.38.0 cannot absorb results loaded under the new identity, so between finishing 1 and finishing 3 stop
-     absorbing with v0.38.0 (`absorb`, opening and rereviewing merged sessions, exclusions).** If it is not stopped it fails and writes
-     nothing, but the observations loaded meanwhile pile up unabsorbed.
-  4. Deploy a policy with a `node` column only after everything that reads the policy file (`pqcota-ingest`, pqcaton and screens built on its
+  4. Upgrade pqcaton to v0.39.0, then resume what was stopped in 1.
+  5. Deploy a policy with a `node` column only after everything that reads the policy file (`pqcota-ingest`, pqcaton and screens built on its
      core) is upgraded.
 - **A policy without `node` rules gives the values of v0.38.0.** The policy digest, processing conditions, merge version, the session's
   merge record and the exclusion fingerprint are unchanged, so open sessions and merge records are used as they are. This was tested with
