@@ -14,6 +14,11 @@
 # The supervisor creates the record file and writes line 0. This plugin only appends to that file (it never creates
 # one), writes "ready", and then waits for the supervisor's go-ahead. Without it nothing remote starts.
 #
+# A failed or unreachable result also gets a "reason": one code from a closed list (REASONS), chosen from fixed sentences
+# ansible-core and the controller's ssh client write, and from which fields the result has. The message is read in memory
+# only and never written; nothing the node printed widens the choice. The sentences are the ones ansible-core 2.16.3 gave
+# (provrun/testdata/ansible-core-2.16.3-failures.jsonl). A sentence not listed there gives "other".
+#
 # The go-ahead is not "something exists at that path". It is a regular file whose content names this run and carries
 # the token the supervisor handed this process. A directory, an empty file or another run's file is not a go-ahead.
 from __future__ import annotations
@@ -33,10 +38,43 @@ DOCUMENTATION = """
     description:
       - Appends one JSON line per event to the file named by PQCATON_EVENTS, which must already exist.
       - Waits for the file named by PQCATON_GO before the run may start.
-      - Never records variables, file contents, diffs or module messages.
+      - Never records variables, file contents, diffs or module messages. A failure gets one code from a closed list.
 """
 
 GO_WAIT_SECONDS = 30
+
+REASONS = ("become-password", "become-failed", "sshpass-missing", "auth", "host-key", "connect", "timeout", "module", "other")
+
+# Fields a module result has when the module itself ran on the node.
+MODULE_FIELDS = ("rc", "failed_modules", "module_stderr", "module_stdout")
+
+
+def reason(result, status):
+    """The reason code for a failed or unreachable result. Reads the message, keeps nothing of it."""
+    msg = result.get("msg")
+    msg = msg if isinstance(msg, str) else ""
+    if status == "unreachable":
+        if "Host key verification failed." in msg:
+            return "host-key"
+        if "Permission denied" in msg or msg.startswith("Invalid/incorrect password:"):
+            return "auth"
+        if "Connection timed out" in msg:
+            return "timeout"
+        if "Connection refused" in msg or "Could not resolve hostname" in msg:
+            return "connect"
+        return "other"
+    if msg == "Missing sudo password":
+        return "become-password"
+    if msg == "Incorrect sudo password" or msg.startswith(
+            "Failed to set permissions on the temporary files Ansible needs to create when becoming an unprivileged user"):
+        return "become-failed"
+    if "you must install the sshpass program" in msg:
+        return "sshpass-missing"
+    if "failed to execute in the expected time frame" in msg:
+        return "timeout"
+    if any(k in result for k in MODULE_FIELDS):
+        return "module"
+    return "other"
 
 
 class CallbackModule(CallbackBase):
@@ -109,10 +147,10 @@ class CallbackModule(CallbackBase):
         self._result(result, "changed" if result._result.get("changed") else "ok")
 
     def v2_runner_on_failed(self, result, ignore_errors=False):
-        self._result(result, "failed")
+        self._result(result, "failed", reason=reason(result._result, "failed"))
 
     def v2_runner_on_unreachable(self, result):
-        self._result(result, "unreachable")
+        self._result(result, "unreachable", reason=reason(result._result, "unreachable"))
 
     def v2_runner_on_skipped(self, result):
         r = result._result

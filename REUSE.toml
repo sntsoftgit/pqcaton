@@ -58,3 +58,10 @@ path = ["inventory/cmd/pqcaton-decide/testdata/*.json"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 S&T Soft Co., Ltd."
 SPDX-License-Identifier = "BUSL-1.1"
+
+# ansible-core 2.16.3이 격리 노드에서 낸 실패 결과(실패 까닭 분류 시험의 입력). 한 줄이 결과 하나라 머리말을 넣지 않는다.
+[[annotations]]
+path = ["pkg/inventory/provrun/testdata/*.jsonl"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 S&T Soft Co., Ltd."
+SPDX-License-Identifier = "BUSL-1.1"

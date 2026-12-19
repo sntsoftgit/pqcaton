@@ -57,6 +57,37 @@ const (
 	TaskNotStarted  = "not-started" // 시작이 기록되지 않았다
 )
 
+// 실패한 까닭(이슈 #12). callback이 failed · unreachable 결과에 붙이는 닫힌 목록이다. Ansible과 컨트롤러의 ssh가 내는 정해진 문장과
+// 결과의 칸 구조로만 고르고, 메시지는 기록하지 않는다. 문장은 ansible-core 2.16.3으로 실측했다(testdata/ansible-core-2.16.3-failures.jsonl).
+const (
+	ReasonBecomePassword = "become-password" // 권한 상승(sudo)이 비밀번호를 요구함. 노드의 sudoers(NOPASSWD)
+	ReasonBecomeFailed   = "become-failed"   // 그 밖의 권한 상승 실패(틀린 sudo 비밀번호 등). 노드의 sudo 설정
+	ReasonSSHPassMissing = "sshpass-missing" // 비밀번호 접속인데 컨트롤러에 sshpass가 없음
+	ReasonAuth           = "auth"            // SSH 인증 거부(비밀번호 · 키 · 계정)
+	ReasonHostKey        = "host-key"        // 호스트 키 검증 실패(모름 · 바뀜). 컨트롤러의 known_hosts
+	ReasonConnect        = "connect"         // 연결 거부 · 이름 풀이 실패
+	ReasonTimeout        = "timeout"         // 접속이나 작업이 시간 안에 끝나지 않음
+	ReasonModule         = "module"          // 접속과 권한 상승은 됐고 모듈이 노드에서 실패함
+	ReasonOther          = "other"           // 위에 들지 않음. Ansible을 직접 돌려 확인한다
+)
+
+// Reasons — 실패 까닭의 닫힌 목록.
+var Reasons = []string{ReasonBecomePassword, ReasonBecomeFailed, ReasonSSHPassMissing, ReasonAuth, ReasonHostKey, ReasonConnect,
+	ReasonTimeout, ReasonModule, ReasonOther}
+
+// readReason — 기록의 까닭 칸을 읽는다. 없으면(옛 기록) 빈 값, 목록에 없는 값은 other다.
+func readReason(s string) string {
+	if s == "" {
+		return ""
+	}
+	for _, r := range Reasons {
+		if s == r {
+			return s
+		}
+	}
+	return ReasonOther
+}
+
 // NodeState — 실행 기록이 말하는 노드의 상태. 재확인 결과로는 바뀌지 않는다.
 type NodeState string
 
@@ -97,13 +128,17 @@ const (
 type TaskVerdict struct {
 	Name   string
 	Status string
+	// Reason — Status가 failed · unreachable일 때 callback이 붙인 까닭([Reasons]). 옛 기록이면 비고, 모르는 값은 other다.
+	Reason string
 }
 
 type NodeVerdict struct {
 	Node  string
 	State NodeState
 	Why   string
-	Tasks []TaskVerdict
+	// Reason — 이 노드에서 처음 failed · unreachable로 끝난 작업의 까닭. 그런 작업이 없거나 옛 기록이면 비었다.
+	Reason string
+	Tasks  []TaskVerdict
 }
 
 type Verdict struct {
@@ -128,6 +163,7 @@ type event struct {
 	Name   string   `json:"name"`
 	Host   string   `json:"host"`
 	Status string   `json:"status"`
+	Reason string   `json:"reason"`
 }
 
 // Header — 감독이 기록 파일을 만들며 쓰는 첫 줄. callback은 이 파일에 덧붙이기만 한다.
@@ -189,8 +225,10 @@ func Evaluate(run string, check bool, plays []Play, record []byte, res *Result) 
 	v.End = res.Reason
 
 	status := make([][]string, len(plays))
+	reasons := make([][]string, len(plays))
 	for i, p := range plays {
 		status[i] = make([]string, len(p.Tasks)+1)
+		reasons[i] = make([]string, len(p.Tasks)+1)
 		for j := range status[i] {
 			status[i][j] = TaskNotStarted
 		}
@@ -249,8 +287,10 @@ func Evaluate(run string, check bool, plays []Play, record []byte, res *Result) 
 			bad = pi < 0 || ti < 0 || e.Host != plays[pi].Node || status[pi][ti] != TaskNoResult
 			if !bad {
 				switch e.Status {
-				case TaskOK, TaskChanged, TaskFailed, TaskSkipped, TaskUnreachable:
+				case TaskOK, TaskChanged, TaskSkipped:
 					status[pi][ti] = e.Status
+				case TaskFailed, TaskUnreachable:
+					status[pi][ti], reasons[pi][ti] = e.Status, readReason(e.Reason)
 				default:
 					bad = true
 				}
@@ -279,7 +319,10 @@ func Evaluate(run string, check bool, plays []Play, record []byte, res *Result) 
 		has := map[string]bool{}
 		doneChange := false
 		for j, st := range status[i] {
-			nv.Tasks = append(nv.Tasks, TaskVerdict{Name: name(i, j), Status: st})
+			nv.Tasks = append(nv.Tasks, TaskVerdict{Name: name(i, j), Status: st, Reason: reasons[i][j]})
+			if nv.Reason == "" && (st == TaskFailed || st == TaskUnreachable) {
+				nv.Reason = reasons[i][j]
+			}
 			has[st] = true
 			if j > 0 && (st == TaskOK || st == TaskChanged) {
 				doneChange = true
