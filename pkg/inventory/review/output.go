@@ -31,7 +31,11 @@ type Output struct {
 //
 // now는 판정 행의 시각이다. 같은 세션 · 같은 now면 같은 바이트가 나온다.
 func Outputs(sf Session, orgName string, withJudgments bool, now int64) (Output, error) {
-	res, err := Finalize(sf)
+	return outputs(sf, orgName, withJudgments, now, true)
+}
+
+func outputs(sf Session, orgName string, withJudgments bool, now int64, strict bool) (Output, error) {
+	res, err := finalize(sf, strict)
 	if err != nil {
 		return Output{}, err
 	}
@@ -71,10 +75,13 @@ func PlanJSON(res *Result) ([]byte, error) {
 // **판정 행의 시각은 넣지 않는다.** 확인과 확정 사이에 시각이 흐르므로, 시각까지 넣으면 늘 다르다.
 // 그래서 now를 0으로 둔 출력으로 잰다. 시각 말고 무엇이든 다르면 지문이 다르다.
 //
+// **지문은 앞 판의 관문으로 만든다**(서명이 비어 있지 않은지만 본다, 이슈 #11). 앞 판이 빈 승인자로 확정한 세션도 지문이 나와야
+// 영수증과 견줄 수 있다. 쓰는 내용은 [Outputs]가 다시 만들고, 그때 승인자 · 서명을 엄격하게 본다.
+//
 // **계획은 JSON 글이 아니라 결정적 바이너리로 잰다.** protojson은 바이트 비교를 막으려고 실행 파일마다
 // 공백을 흔든다. 글로 재면 화면과 명령(서로 다른 실행 파일)이 같은 확정을 다른 내용으로 본다.
 func PayloadSHA256(sf Session, orgName string, withJudgments bool) (string, error) {
-	o, err := Outputs(sf, orgName, withJudgments, 0)
+	o, err := outputs(sf, orgName, withJudgments, 0, false)
 	if err != nil {
 		return "", err
 	}

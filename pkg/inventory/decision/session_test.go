@@ -97,3 +97,31 @@ func TestDecidePolicy(t *testing.T) {
 		t.Fatalf("정책 일괄 판정 후 finalize 실패: %v", err)
 	}
 }
+
+// IC-F8: 승인자가 비었거나 공백뿐이면, 또는 서명이 공백뿐이면 finalize 거부. 둘 다 채우면 확정.
+func TestFinalize_needsReviewer(t *testing.T) {
+	for _, c := range []struct {
+		reviewer, signature string
+		want                error
+	}{
+		{"", "sig", ErrNoReviewer},
+		{" \t", "sig", ErrNoReviewer},
+		{"r", "  ", ErrNoSignature},
+		{"", "", ErrNoSignature},
+		{"r", "sig", nil},
+	} {
+		s := NewSession("r", []Item{{ID: "a", Mandatory: true}})
+		_ = s.StartReview()
+		s.Decide("a", "승인")
+		s.Sign(c.reviewer, c.signature)
+		if err := s.Finalize(); !errors.Is(err, c.want) || (c.want == nil && err != nil) {
+			t.Errorf("reviewer %q signature %q: err = %v, want %v", c.reviewer, c.signature, err, c.want)
+		}
+	}
+	if m := Approval(" ", "sig"); len(m) != 1 || m[0].Code != MissingReviewer {
+		t.Errorf("Approval(blank reviewer) = %+v, want only the reviewer", m)
+	}
+	if m := Approval("r", ""); len(m) != 1 || m[0].Code != MissingSignature || EnglishMissing(m[0]) != "the signature is not filled in" {
+		t.Errorf("Approval(blank signature) = %+v, want only the signature", m)
+	}
+}

@@ -133,6 +133,9 @@ type Absorption struct {
 	Reason         string // 재현했으면 빈 값
 	PolicySHA256   string // 재현에 쓴 정책 파일의 내용 해시. 정책 없이 재현했으면 빈 값
 	SnapshotDigest string // 옛 관측일 때 스냅샷의 v1 지문
+	// AbsorbedAt — 저장소가 이 기록을 처음 쓴 시각(Postgres는 created_at). 같은 관측을 다시 흡수해도 바뀌지 않는다. 흡수하는 쪽이
+	// 넣은 값은 쓰지 않는다. 머지 버전에는 들어가지 않는다.
+	AbsorbedAt time.Time
 }
 
 // AbsorbedSource — 관측 하나가 담은 원천 결과.

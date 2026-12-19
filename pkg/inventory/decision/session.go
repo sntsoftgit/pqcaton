@@ -8,7 +8,10 @@
 // "인벤토리 확정은 기계적 머지가 아니라 리뷰-계획-확정"(§3.1).
 package decision
 
-import "errors"
+import (
+	"errors"
+	"strings"
+)
 
 // Status — 이 리포 안의 판정 세션 상태.
 //
@@ -31,6 +34,8 @@ var (
 	// [NotFinalized]가 들고 있는 값을 보는 사람의 말로 다시 그린다.
 	ErrMandatoryPending = errors.New("cannot finalize: mandatory items are still unjudged — every mandatory item must be judged")
 	ErrNoSignature      = errors.New("cannot finalize: there is no reviewer's signature")
+	// ErrNoReviewer — 서명은 있는데 승인자가 비었다(공백뿐인 이름 포함). 판정 원장에 빈 승인자를 남기지 않는다.
+	ErrNoReviewer = errors.New("cannot finalize: there is no reviewer")
 )
 
 // Item — 리뷰 대상(자산/엣지). 같은 Policy는 정책 단위로 일괄 판정된다(§3.4).
@@ -101,7 +106,14 @@ func (s *Session) Sign(reviewer, signature string) {
 
 // Finalize — in-review → finalized. 전 필수 항목 판정 + 승인 서명이 있어야만 성공한다(§3.3③).
 // 이 관문은 우회할 수 없다 — 확정되지 않은 계획으로는 프로비저닝이 돌지 않는다.
-func (s *Session) Finalize() error {
+func (s *Session) Finalize() error { return s.finalize(true) }
+
+// FinalizeForDigest — 확정 내용의 지문을 만들 때만 쓴다. v0.39.0까지의 관문대로 서명이 비어 있지 않은지만 보고 승인자는 보지 않는다.
+// 앞 판이 빈 승인자로 확정한 세션도 같은 지문이 나와야, 다시 확정할 때 영수증과 견주어 「이미 확정함」으로 답할 수 있다(이슈 #11).
+// 실제로 쓰는 확정은 언제나 [Session.Finalize]를 지난다.
+func (s *Session) FinalizeForDigest() error { return s.finalize(false) }
+
+func (s *Session) finalize(strict bool) error {
 	if s.Status != InReview {
 		return ErrNotInReview
 	}
@@ -110,8 +122,19 @@ func (s *Session) Finalize() error {
 			return ErrMandatoryPending // IC-F4
 		}
 	}
-	if s.Signature == "" {
+	if !strict {
+		if s.Signature == "" {
+			return ErrNoSignature
+		}
+		s.Status = Finalized
+		return nil
+	}
+	// 공백뿐인 서명 · 승인자는 빈 것이다. 서명을 먼저 본다(앞 판과 같은 오류).
+	if strings.TrimSpace(s.Signature) == "" {
 		return ErrNoSignature // IC-F5
+	}
+	if strings.TrimSpace(s.Reviewer) == "" {
+		return ErrNoReviewer // IC-F8
 	}
 	s.Status = Finalized // IC-F3
 	return nil

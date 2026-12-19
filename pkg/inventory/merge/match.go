@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 
@@ -20,8 +21,10 @@ import (
 //
 //   - 상류는 적재한 관측의 노드 · 관측 키 · 처리 조건 · 규칙 판을 고치지 않는다. 하나라도 다르면 다른 관측이다.
 //   - 관측 키가 없는 옛 관측은 흡수 때 남긴 스냅샷 지문을 지금 스냅샷의 지문과 견준다.
-//   - 이력에 없는 번호와 읽을 수 없는 스냅샷은 불일치가 아니다. 보존 정리와 구별할 수 없다. 그래서 **번호가 겹치지 않는 교체는
-//     여기서 알아내지 못한다.**
+//   - 이력에 없는 번호와 읽을 수 없는 스냅샷은 불일치가 아니다. 보존 정리와 구별할 수 없다.
+//   - 다만 **노드의 최신 번호는 정리로 줄지 않는다**(상류의 최신 불가침: 가장 최근 관측이 가리키는 스냅샷은 지우지 않는다). 그래서 기록이
+//     가리키는 노드의 가장 큰 번호가 이력의 그 노드 가장 큰 번호보다 크면, 이력이 기록보다 뒤처진 것이다(백업에서 되돌린 이력 등, 이슈 #9).
+//     번호가 겹치지 않는 교체 가운데 이것만 알아낸다. 기록을 이력보다 먼저 읽어야 한다: 거꾸로 읽으면 그 사이의 흡수를 뒤처짐으로 본다.
 
 // ErrHistoryMismatch — 기록 저장소의 번호가 지금 이력에서는 다른 관측의 것이다. 결과를 내지 않았고 아무것도 쓰지 않았다.
 // 어느 관측인지는 errors.As로 [HistoryMismatchError]를 꺼내 본다.
@@ -44,6 +47,8 @@ const (
 	MismatchProcessingKey  MismatchField = "processing-key"
 	MismatchRuleset        MismatchField = "ruleset"
 	MismatchSnapshot       MismatchField = "snapshot"
+	// MismatchBehind — 번호가 이력에 없는데, 그 노드에 관해 이력이 가진 가장 큰 번호보다 크다. 이력이 기록보다 뒤처졌다.
+	MismatchBehind MismatchField = "history-behind"
 )
 
 // HistoryMismatchError — 이력과 맞지 않은 기록 하나. 여럿이면 번호가 가장 작은 것이다. [ErrHistoryMismatch]로 가린다.
@@ -54,9 +59,17 @@ type HistoryMismatchError struct {
 	HistoryNode  string // 지금 이력에서 그 번호의 노드
 	Record       MismatchRecord
 	Field        MismatchField
+	// HistoryLatest — Field가 [MismatchBehind]일 때, 이력이 그 노드에 관해 가진 가장 큰 관측 번호(없으면 0).
+	HistoryLatest int64
 }
 
 func (e *HistoryMismatchError) Error() string {
+	if e.Field == MismatchBehind {
+		return fmt.Sprintf("%v: in organization %s, observation %d of node %s is recorded (%s), but this history has no observation "+
+			"of that node after %d - the history is behind the record store (restored from an older backup, or another database). "+
+			"Check that PQCOTA_DSN and PQCATON_DSN point to the databases used together before",
+			ErrHistoryMismatch, e.Org, e.Seq, e.RecordedNode, e.Record, e.HistoryLatest)
+	}
 	return fmt.Sprintf("%v: in organization %s, observation %d is recorded for node %s (%s), but in this history it is another observation, "+
 		"of node %s (the %s differs). Check that PQCOTA_DSN and PQCATON_DSN point to the databases used together before",
 		ErrHistoryMismatch, e.Org, e.Seq, e.RecordedNode, e.Record, e.HistoryNode, e.Field)
@@ -192,6 +205,33 @@ func matchRecords(o org.ID, all *Rows, obs map[int64]history.Observation, digest
 	return nil
 }
 
+// checkBehind — 노드마다, 기록(흡수와 유효한 반영 제외)이 가리키는 가장 큰 번호가 이력의 그 노드 가장 큰 번호(latest, 없으면 0)보다
+// 크면 [MismatchBehind]다. 노드 이름이 같은 짝이면 다른 검사가 먼저 잡으므로, 이것은 이력에 없는 번호만 본다. 여러 노드가 걸리면 이름 순
+// 첫 노드다.
+func checkBehind(o org.ID, all *Rows, nodes []string, latest map[string]int64) error {
+	top := map[string]recorded{}
+	for _, r := range recordedIn(all) {
+		if slices.Contains(nodes, r.id.node) && r.seq > top[r.id.node].seq {
+			top[r.id.node] = r
+		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(top)) {
+		if r := top[n]; r.seq > latest[n] {
+			return &HistoryMismatchError{Org: o, Seq: r.seq, RecordedNode: n, Record: r.kind, Field: MismatchBehind, HistoryLatest: latest[n]}
+		}
+	}
+	return nil
+}
+
+// latestOf — 관측 목록의 가장 큰 번호.
+func latestOf(list []history.Observation) int64 {
+	var m int64
+	for _, x := range list {
+		m = max(m, x.Seq)
+	}
+	return m
+}
+
 // CheckHistory — 노드 nodes(관측 쪽 이름)에 관한 기록이 지금 이력의 관측을 가리키는가. 아니면 [ErrHistoryMismatch]다. 아무것도 쓰지
 // 않는다. [Build] · [Absorber.AbsorbNode] · [Excluder]는 스스로 확인한다. 여러 노드를 차례로 흡수하기 전에, 앞 노드만 쓰고 멈추지
 // 않으려면 이 함수로 한 번에 먼저 본다.
@@ -215,6 +255,7 @@ func CheckHistory(ctx context.Context, store Store, l Ledger, nodes []string) er
 
 func checkNodes(o org.ID, l Ledger, all *Rows, nodes []string) error {
 	obs := map[int64]history.Observation{}
+	latest := map[string]int64{}
 	for _, n := range nodes {
 		list, err := l.Observations(n)
 		if err != nil {
@@ -223,6 +264,7 @@ func checkNodes(o org.ID, l Ledger, all *Rows, nodes []string) error {
 		for _, x := range list {
 			obs[x.Seq] = x
 		}
+		latest[n] = latestOf(list)
 	}
 	moved, err := movedObservations(l, all, nodes, obs)
 	if err == nil {
@@ -237,7 +279,10 @@ func checkNodes(o org.ID, l Ledger, all *Rows, nodes []string) error {
 	for seq, x := range moved {
 		obs[seq] = x
 	}
-	return matchRecords(o, all, obs, func(x history.Observation) (string, error) { return snapshotDigest(l, x) })
+	if err := matchRecords(o, all, obs, func(x history.Observation) (string, error) { return snapshotDigest(l, x) }); err != nil {
+		return err
+	}
+	return checkBehind(o, all, nodes, latest)
 }
 
 // snapshotDigest — 관측의 지금 스냅샷 지문. 정리되어 없으면 빈 값.

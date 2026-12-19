@@ -14,7 +14,7 @@ import (
 // **문장이 아니라 값이다.** 같은 거절을 명령은 영어로 내고 화면은 보는 사람의 말로
 // 내야 한다 — 여기에 문장을 담으면 그 둘 중 하나는 남의 말로 뜬다.
 type Missing struct {
-	// Code — [MissingSignature] | [MissingConclusion] | [MissingPlanField].
+	// Code — [MissingReviewer] | [MissingSignature] | [MissingConclusion] | [MissingPlanField].
 	Code string
 	// Subject · Detail — 무엇이 빠졌나. 항목 id와, 그 항목을 알아볼 곁말(상태·계층).
 	Subject, Detail string
@@ -41,11 +41,14 @@ const (
 )
 
 const (
-	// MissingSignature — 서명만 본다(리뷰 큐). MissingApproval — 승인자까지 본다(자산 스코프).
+	// MissingSignature · MissingReviewer — 서명 · 승인자가 비었다. 확정은 둘 다 요구하고([Approval]), 빈 칸만 알린다.
 	//
-	// **거절문은 실제로 검사한 것만 말해야 한다.** 서명만 보면서 「승인자와 서명」이라고
-	// 하면, 승인자를 채운 사람이 왜 여전히 막히는지 알 수 없다.
-	MissingSignature  = "signature"
+	// **거절문은 실제로 빈 칸만 말해야 한다.** 승인자를 채웠는데 「승인자와 서명」이라고 하면, 그 사람은
+	// 무엇을 더 채워야 하는지 알 수 없다.
+	MissingSignature = "signature"
+	MissingReviewer  = "reviewer"
+	// MissingApproval — 앞 판(v0.39.0까지)의 자산 스코프 세션이 「승인자와 서명」을 한데 알리던 코드. 더는 내지 않는다.
+	// 그 코드를 읽는 쪽이 남아 있을 수 있어 값과 문장은 둔다.
 	MissingApproval   = "approval"
 	MissingConclusion = "conclusion"
 	// MissingPlanField — 계획에 고른 항목의 계획 칸이 비었거나 고를 수 없는 항목을 골랐다. 결론과
@@ -79,6 +82,8 @@ func EnglishMissing(m Missing) string {
 	switch m.Code {
 	case MissingSignature:
 		return "the signature is not filled in"
+	case MissingReviewer:
+		return "the reviewer is not filled in"
 	case MissingApproval:
 		return "the approver and signature are not filled in"
 	case MissingConclusion:
@@ -90,6 +95,18 @@ func EnglishMissing(m Missing) string {
 		return fmt.Sprintf("cannot be planned as selected: %s", m.Detail)
 	}
 	return m.Code
+}
+
+// Approval — 승인자 · 서명 가운데 빈 것(공백뿐인 값 포함). 판정 세션과 자산 스코프 세션이 같은 함수를 쓴다.
+func Approval(reviewer, signature string) []Missing {
+	var out []Missing
+	if strings.TrimSpace(reviewer) == "" {
+		out = append(out, Missing{Code: MissingReviewer})
+	}
+	if strings.TrimSpace(signature) == "" {
+		out = append(out, Missing{Code: MissingSignature})
+	}
+	return out
 }
 
 // MissingOf — 오류에서 빠진 것들을 꺼낸다. 화면이 그 말로 다시 그리는 자리다.

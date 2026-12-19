@@ -25,7 +25,11 @@ type Output struct {
 
 // Outputs — 세션을 확정하고 쓸 바이트를 만든다. 관문은 Finalize 하나다.
 func Outputs(sf Session, orgName string, withJudgments bool, now int64) (Output, error) {
-	res, err := Finalize(sf, orgName)
+	return outputs(sf, orgName, withJudgments, now, true)
+}
+
+func outputs(sf Session, orgName string, withJudgments bool, now int64, strict bool) (Output, error) {
+	res, err := finalize(sf, orgName, strict)
 	if err != nil {
 		return Output{}, err
 	}
@@ -51,9 +55,9 @@ func Outputs(sf Session, orgName string, withJudgments bool, now int64) (Output,
 	return out, nil
 }
 
-// PayloadSHA256 — 확정 내용의 지문. 판정 행의 시각은 넣지 않는다(review.PayloadSHA256과 같은 규칙).
+// PayloadSHA256 — 확정 내용의 지문. 판정 행의 시각은 넣지 않고, 앞 판의 관문으로 만든다(review.PayloadSHA256과 같은 규칙).
 func PayloadSHA256(sf Session, orgName string, withJudgments bool) (string, error) {
-	o, err := Outputs(sf, orgName, withJudgments, 0)
+	o, err := outputs(sf, orgName, withJudgments, 0, false)
 	if err != nil {
 		return "", err
 	}

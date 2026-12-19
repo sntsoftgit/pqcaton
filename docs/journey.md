@@ -44,7 +44,8 @@ printf 'node,runtime,component\nlocal,openssl,libssl\nlocal,jca,jca-provider-cha
 
 `umask 022` is needed because `close` refuses a session file other users can write (Ubuntu's default umask 002 makes it 0664).
 Between `open` and `close` a person fills in `session.json`: one conclusion per policy under `policy_decisions`, and `reviewer` and
-`signature`. Until every mandatory item is judged, `close` refuses and lists what is left. For a trial run you can fill them like this:
+`signature`. Both are required, and one with only spaces counts as empty. Until every mandatory item is judged, and while the
+reviewer or the signature is empty, `close` refuses and lists what is left. For a trial run you can fill them like this:
 
 ```bash
 python3 - <<'PY'

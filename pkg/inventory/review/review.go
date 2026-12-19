@@ -467,7 +467,7 @@ func NewSessionID() string { return decision.NewSessionID() }
 // Note — 세션 파일 첫 줄에 적히는 사용법.
 const Note = "Write one conclusion per policy under policy_decisions and every item in that " +
 	"policy is judged at once (recommended). Use an item's own conclusion only for exceptions. " +
-	"Fill in reviewer and signature, then feed this to `pqcaton-decide close`. " +
+	"Fill in reviewer and signature (both are required; blank or spaces only is empty), then feed this to `pqcaton-decide close`. " +
 	"Set include_in_plan to true for items that go into the finalized plan — each of those also needs " +
 	"deploy_level and remediation_kind chosen, target_algorithm when the kind delivers through config, " +
 	"and the activation hooks when the level is L3. New items start at deploy_level L2 for you to confirm " +
@@ -560,7 +560,10 @@ type Result struct {
 // [Pending]이 알린다 — 무엇을 더 채워야 하는지 모르면 사람은 파일도 화면도 고칠 수 없다.
 //
 // **명령과 화면이 이 함수 하나를 쓴다.** 관문이 둘이면 언젠가 한쪽만 고쳐진다.
-func Finalize(sf Session) (*Result, error) {
+func Finalize(sf Session) (*Result, error) { return finalize(sf, true) }
+
+// finalize — strict가 거짓이면 지문용 관문([decision.Session.FinalizeForDigest])을 지난다.
+func finalize(sf Session, strict bool) (*Result, error) {
 	items := make([]decision.Item, 0, len(sf.Items))
 	for _, it := range sf.Items {
 		items = append(items, decision.Item{ID: it.ID, Policy: it.Policy, Mandatory: it.Mandatory})
@@ -587,7 +590,11 @@ func Finalize(sf Session) (*Result, error) {
 	if sf.Reviewer != "" || sf.Signature != "" {
 		s.Sign(sf.Reviewer, sf.Signature)
 	}
-	if err := s.Finalize(); err != nil {
+	gate := s.Finalize
+	if !strict {
+		gate = s.FinalizeForDigest
+	}
+	if err := gate(); err != nil {
 		return nil, &decision.NotFinalized{Err: err, Missing: Pending(sf)}
 	}
 
@@ -669,10 +676,7 @@ func Finalize(sf Session) (*Result, error) {
 
 // Pending — 무엇이 남았는지. 「안 된다」만 말하면 사람은 고칠 수 없다.
 func Pending(sf Session) []decision.Missing {
-	var out []decision.Missing
-	if sf.Signature == "" {
-		out = append(out, decision.Missing{Code: decision.MissingSignature})
-	}
+	out := decision.Approval(sf.Reviewer, sf.Signature)
 	for _, it := range sf.Items {
 		if it.Mandatory && strings.TrimSpace(it.Conclusion) == "" &&
 			strings.TrimSpace(sf.PolicyDecisions[it.Policy]) == "" {

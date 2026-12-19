@@ -711,12 +711,13 @@ func readRows(ctx context.Context, tx pgx.Tx, o org.ID) (*Rows, error) {
 		return nil, err
 	}
 	if err := scanAll(ctx, tx, `SELECT seq, node_id, observation_key, processing_key, ruleset, reproduced, reason, policy_sha256,
-		snapshot_digest FROM pqcaton_merge_absorptions WHERE org=$1`, o, func(row pgx.Rows) error {
+		snapshot_digest, created_at FROM pqcaton_merge_absorptions WHERE org=$1`, o, func(row pgx.Rows) error {
 		var a Absorption
 		if err := row.Scan(&a.Seq, &a.NodeID, &a.ObservationKey, &a.ProcessingKey, &a.Ruleset, &a.Reproduced, &a.Reason,
-			&a.PolicySHA256, &a.SnapshotDigest); err != nil {
+			&a.PolicySHA256, &a.SnapshotDigest, &a.AbsorbedAt); err != nil {
 			return err
 		}
+		a.AbsorbedAt = a.AbsorbedAt.UTC()
 		out.Absorptions = append(out.Absorptions, a)
 		return nil
 	}); err != nil {

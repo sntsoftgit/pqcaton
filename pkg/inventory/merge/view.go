@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
@@ -94,6 +95,25 @@ type View struct {
 	Locations map[EvidenceRef]Location
 	// rows — 이 머지를 계산한 기록(대상 노드로 좁힌 것). Lookup이 제거 기록과 흡수한 관측을 찾는 데 쓴다.
 	rows *Rows
+}
+
+// Absorbed — 이 머지가 계산에 쓴 흡수 기록(대상 노드로 좁힌 것)의 수, 그 가운데 재현한 수, 가장 늦은 반영 시각(이슈 #10).
+// **재현하지 못한 기록도 센다.** 출처 없이 적재된 옛 관측은 재현 실패로 기록되지만, 그 스냅샷의 관리 자산과 통신은 머지 근거로
+// 남는다. 시각이 없는 기록은 last에 들지 않는다. 흡수 기록이 없으면 0, 0, 영 시각이다.
+func (v *View) Absorbed() (n, reproduced int, last time.Time) {
+	if v == nil || v.rows == nil {
+		return 0, 0, time.Time{}
+	}
+	for _, a := range v.rows.Absorptions {
+		n++
+		if a.Reproduced {
+			reproduced++
+		}
+		if a.AbsorbedAt.After(last) {
+			last = a.AbsorbedAt
+		}
+	}
+	return n, reproduced, last
 }
 
 // RemovalView — 제거 기록 하나와 그 대상 관측 번호 · 상류에서 원문을 더 읽을 수 없는 원천 결과(이슈 #5 요구 6-b).
@@ -324,7 +344,7 @@ func Build(ctx context.Context, store Store, hist History, nodes []string, keys 
 	if up == nil {
 		return nil, fmt.Errorf("%w (%d attempts)", ErrHistoryChanged, attempts)
 	}
-	if err := up.match(store.Org(), all); err != nil {
+	if err := up.match(store.Org(), all, nodes); err != nil {
 		return nil, err
 	}
 	rows := restrict(all, nodes)
@@ -439,20 +459,25 @@ type upstreamRead struct {
 	moved   map[int64]history.Observation // 대상 노드의 기록이 가리키는 번호인데 지금은 다른 노드의 관측인 것
 }
 
-// match — 기록이 가리키는 관측이 방금 읽은 이력의 그 관측인가([ErrHistoryMismatch]).
-func (u *upstreamRead) match(o org.ID, all *Rows) error {
+// match — 기록이 가리키는 관측이 방금 읽은 이력의 그 관측인가, 이력이 기록보다 뒤처지지 않았나([ErrHistoryMismatch]).
+func (u *upstreamRead) match(o org.ID, all *Rows, nodes []string) error {
 	obs := maps.Clone(u.moved)
-	for _, list := range u.obs {
+	latest := map[string]int64{}
+	for n, list := range u.obs {
 		for _, x := range list {
 			obs[x.Seq] = x
 		}
+		latest[n] = latestOf(list)
 	}
-	return matchRecords(o, all, obs, func(x history.Observation) (string, error) {
+	if err := matchRecords(o, all, obs, func(x history.Observation) (string, error) {
 		if snap := u.legacy[x.Seq]; snap != nil {
 			return history.ContentHashV1(snap), nil
 		}
 		return "", nil
-	})
+	}); err != nil {
+		return err
+	}
+	return checkBehind(o, all, nodes, latest)
 }
 
 func isLegacy(o history.Observation) bool { return o.ObservationKey == "" && o.Sources == 0 }

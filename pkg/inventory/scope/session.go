@@ -76,7 +76,7 @@ const (
 // SessionNote — 세션 파일 첫 줄에 적히는 사용법.
 const SessionNote = "Write one conclusion per layer under layer_decisions and every rule in " +
 	"that layer is judged at once (recommended). Use a change's own conclusion only for " +
-	"exceptions. Fill in reviewer and signature, then feed this to `pqcaton-scope close`. " +
+	"exceptions. Fill in reviewer and signature (both are required; blank or spaces only is empty), then feed this to `pqcaton-scope close`. " +
 	"A change marked reason_required is not finalized without a conclusion."
 
 // NewSession — 계층을 겹치고 지금 정책과 견줘 리뷰 세션을 만든다.
@@ -174,6 +174,11 @@ type FinalizeResult struct {
 //
 // 명령과 화면이 이 함수 하나를 쓴다.
 func Finalize(sf Session, orgName string) (*FinalizeResult, error) {
+	return finalize(sf, orgName, true)
+}
+
+// finalize — strict가 거짓이면 지문용 관문([decision.Session.FinalizeForDigest])을 지난다.
+func finalize(sf Session, orgName string, strict bool) (*FinalizeResult, error) {
 	// **세션에 적힌 조직과 지금 준 조직이 다르면 중단한다.** 남의 조직 정책을 확정하는 것은
 	// 사고다 — 대조 엔진·판정 원장과 같은 규칙이다.
 	if sf.Org != "" && orgName != "" && sf.Org != orgName {
@@ -204,7 +209,11 @@ func Finalize(sf Session, orgName string) (*FinalizeResult, error) {
 	if sf.Reviewer != "" || sf.Signature != "" {
 		s.Sign(sf.Reviewer, sf.Signature)
 	}
-	if err := s.Finalize(); err != nil {
+	gate := s.Finalize
+	if !strict {
+		gate = s.FinalizeForDigest
+	}
+	if err := gate(); err != nil {
 		return nil, &decision.NotFinalized{Err: err, Missing: Pending(sf)}
 	}
 	decided := map[string]string{}
@@ -218,10 +227,7 @@ func Finalize(sf Session, orgName string) (*FinalizeResult, error) {
 
 // Pending — 무엇이 남았는지. 모르면 사람은 파일도 화면도 고칠 수 없다.
 func Pending(sf Session) []decision.Missing {
-	var out []decision.Missing
-	if sf.Reviewer == "" || sf.Signature == "" {
-		out = append(out, decision.Missing{Code: decision.MissingApproval})
-	}
+	out := decision.Approval(sf.Reviewer, sf.Signature)
 	for _, c := range sf.Changes {
 		if c.Audited && strings.TrimSpace(c.Conclusion) == "" &&
 			strings.TrimSpace(sf.LayerDecisions[c.Layer]) == "" {

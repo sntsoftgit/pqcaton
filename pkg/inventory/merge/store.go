@@ -37,6 +37,12 @@ type Store interface {
 	Rows(ctx context.Context) (*Rows, error)
 }
 
+// stamped — 메모리 저장소가 매기는 반영 시각(Postgres의 created_at에 해당). 흡수하는 쪽이 넣은 값은 덮는다.
+func stamped(a Absorption) Absorption {
+	a.AbsorbedAt = time.Now().UTC()
+	return a
+}
+
 // MemStore — 메모리 구현. 단위 시험에 쓴다. 파일 구현은 두지 않는다(설계안 5.9).
 type MemStore struct {
 	mu        sync.Mutex
@@ -79,7 +85,7 @@ func (m *MemStore) Absorb(_ context.Context, in *AbsorbInput) (bool, error) {
 		Results:         slices.Clone(m.rows.Results),
 		Processing:      slices.Clone(m.rows.Processing),
 		Detections:      slices.Clone(m.rows.Detections),
-		Absorptions:     append(slices.Clone(m.rows.Absorptions), in.Absorption),
+		Absorptions:     append(slices.Clone(m.rows.Absorptions), stamped(in.Absorption)),
 		AbsorbedSources: slices.Clone(m.rows.AbsorbedSources),
 		RunSources:      m.rows.RunSources,
 		Removals:        m.rows.Removals,

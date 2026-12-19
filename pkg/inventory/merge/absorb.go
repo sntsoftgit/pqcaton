@@ -134,7 +134,7 @@ func (a *Absorber) AbsorbNode(ctx context.Context, node string) ([]Outcome, erro
 			out = append(out, Outcome{Seq: o.Seq, Excluded: true})
 			continue
 		}
-		oc, err := a.Absorb(ctx, o.Seq)
+		oc, err := a.absorb(ctx, o.Seq)             // 이력은 위에서 이 노드로 한 번 견줬다
 		if errors.Is(err, ErrObservationExcluded) { // 위에서 읽은 뒤에 제외됐다
 			out = append(out, Outcome{Seq: o.Seq, Excluded: true})
 			continue
@@ -149,10 +149,28 @@ func (a *Absorber) AbsorbNode(ctx context.Context, node string) ([]Outcome, erro
 
 // Absorb — 관측 하나를 흡수한다. 이미 흡수돼 있으면 아무것도 쓰지 않는다. 같은 번호의 기록이 다른 관측의 것이면
 // ErrHistoryMismatch다(저장소가 노드 잠금 안에서 본다). 반영 제외가 유효하면 ErrObservationExcluded다.
+//
+// 「이미 흡수됨」을 판단하거나 쓰기 전에 그 관측의 노드로 [CheckHistory]를 부른다. 이력이 기록보다 뒤처졌으면(이슈 #9) 남아 있는
+// 관측 하나를 직접 불러도 ErrHistoryMismatch다. 번호 하나만 견주면 되돌린 이력에 남은 관측은 모두 맞아 보인다.
 func (a *Absorber) Absorb(ctx context.Context, seq int64) (Outcome, error) {
 	if err := a.sameOrg(); err != nil {
 		return Outcome{}, err
 	}
+	obs, err := a.Ledger.Observation(seq)
+	if err != nil {
+		return Outcome{}, queryFailed(err)
+	}
+	if obs == nil {
+		return Outcome{}, fmt.Errorf("%w: observation %d is not in the history", ErrLedgerChanged, seq)
+	}
+	if err := CheckHistory(ctx, a.Store, a.Ledger, []string{obs.NodeID}); err != nil {
+		return Outcome{}, err
+	}
+	return a.absorb(ctx, seq)
+}
+
+// absorb — [Absorber.Absorb]에서 이력 검사를 뺀 것. 부르는 쪽이 그 노드로 [CheckHistory]를 먼저 불렀어야 한다.
+func (a *Absorber) absorb(ctx context.Context, seq int64) (Outcome, error) {
 	obs, err := a.Ledger.Observation(seq)
 	if err != nil {
 		return Outcome{}, queryFailed(err)
