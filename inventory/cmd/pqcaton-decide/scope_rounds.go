@@ -63,8 +63,8 @@ func reconcileUpstream(sessPath, declPath, resultsDir, policyPath, upstreamOrg, 
 	}
 	res, err := upstream.Reconcile(l, orgName, d, resultsDir, policyPath, time.Now())
 	if err != nil {
-		// 빠진 노드를 되돌림(새로 관측해야 함)과 미적재(지금 결과를 적재하면 됨)로 갈라 둘 다 안내한다. ErrRevert만 보고
-		// 고르면 섞인 경우에 한쪽 안내가 빠진다.
+		// 빠진 노드를 되돌림(같은 결과 · 더 최신 결과 · 판별 불가)과 미적재로 갈라 모두 안내한다. ErrRevert만 보고 고르면
+		// 섞인 경우에 한쪽 안내가 빠진다.
 		var me *upstream.MissingError
 		if errors.As(err, &me) {
 			return nil, fmt.Errorf("%w; before going on, %s; nothing was written", err, me.Remedy())

@@ -138,7 +138,10 @@ func lastSeq(t *testing.T, led history.ObservationLedger, node string) int64 {
 	return obs[len(obs)-1].Seq
 }
 
-func pkOf(p merge.Policy) string { return normalize.ProcessingKey(normalize.RulesetVersion, p.Policy) }
+// pkOf — node 규칙이 없는 정책의 처리 조건(모든 노드가 같다).
+func pkOf(p merge.Policy) string {
+	return normalize.ProcessingKey(normalize.RulesetVersion, "", p.Policy)
+}
 
 func idOf(r *discoveryv1.CollectionResult) merge.SourceID {
 	s := upstream.SourceOf(r)
@@ -239,4 +242,17 @@ func appendLegacy(t *testing.T, led history.Store, res *discoveryv1.CollectionRe
 	if err := led.Append(snap); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// v1Ledger — pqcota v0.26.0까지의 원장처럼 원천 결과를 v1 규칙으로 저장하는 메모리 원장. 상류 적재가 넘기는 v1 해시(HashV1)를
+// 식별로 쓴다. 옛 판이 남긴 원장으로 기준값을 잴 때 쓴다.
+type v1Ledger struct{ *history.MemStore }
+
+func (l v1Ledger) AppendObservation(s *history.Snapshot, in history.ObservationInput) (history.ObservationRef, error) {
+	for i := range in.Sources {
+		src := &in.Sources[i]
+		src.HashRule, src.Hash, src.HashV1 = history.ResultHashRuleV1, src.HashV1, ""
+	}
+	in.Sources, _ = history.NormalizeSources(in.Sources) // 식별이 바뀌었으니 상류가 요구하는 순서로 다시 정렬한다
+	return l.MemStore.AppendObservation(s, in)
 }

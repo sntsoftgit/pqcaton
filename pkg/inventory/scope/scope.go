@@ -18,6 +18,7 @@ package scope
 
 import (
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"io"
 	"sort"
@@ -131,13 +132,28 @@ const LayerRemoved = "(removed)"
 //
 // **note는 넣지 않는다.** 사람이 읽으라고 붙인 설명이라, 문구를 다듬었다고 같은 규칙이
 // 다른 규칙으로 보여서는 안 된다. 빈 칸은 pqcota와 같이 `*`로 읽는다.
+//
+// **node 칸이 있는 규칙은 다른 형식이다**(pqcota v0.27.0). 옛 형식은 늘 `include:` · `exclude:`로 시작하므로, node 규칙은
+// [NodeRuleIDPrefix]로 시작하는 JSON 배열 `[동작, 런타임, 라이브러리, 앱 키, node]`로 쓴다. 옛 형식 뒤에 덧붙이면 앱 키에 그
+// 글자가 든 옛 규칙과 같은 문자열이 될 수 있다. JSON은 칸 경계가 섞이지 않는다. node는 빈 값만 「모든 노드」이고 `*`는 실제 노드
+// ID라 `*`로 바꾸지 않는다. node가 없는 규칙의 동일성은 그 전과 같아 판정 원장의 대상 키가 이어진다.
 func RuleID(r kscope.AssetRule) string {
 	act := "include"
 	if r.Exclude {
 		act = "exclude"
 	}
+	if r.Node != "" {
+		b, err := json.Marshal([5]string{act, star(r.Runtime), star(r.Lib), star(r.AppKey), r.Node})
+		if err != nil {
+			panic(err) // 문자열 배열은 실패하지 않는다
+		}
+		return NodeRuleIDPrefix + string(b)
+	}
 	return fmt.Sprintf("%s:%s/%s/%s", act, star(r.Runtime), star(r.Lib), star(r.AppKey))
 }
+
+// NodeRuleIDPrefix — node 칸이 있는 규칙의 동일성 표지. 옛 형식의 첫머리(`include:` · `exclude:`)와 겹치지 않는다.
+const NodeRuleIDPrefix = "node-rule/v1:"
 
 func star(s string) string {
 	if strings.TrimSpace(s) == "" {
@@ -150,23 +166,50 @@ func star(s string) string {
 //
 // `pqcota-ingest -scope-assets`의 입력이다. 우리 형식을 따로 만들면 「거버넌스가 확정한
 // 정책을 pqcota가 집행한다」가 코드로는 거짓이 된다.
+//
+// node 칸이 있는 규칙이 하나라도 있으면 여섯 칸 헤더(`action,runtime,lib,app_key,note,node`)로 쓴다. pqcota는 그 헤더일 때만
+// node를 읽는다. 없으면 그 전처럼 다섯 칸이다. 쉼표가 든 note는 CSV 규칙대로 따옴표로 감싼다(pqcota v0.27.0은 다섯째 칸 뒤의
+// 값을 거절한다).
 func WriteCSV(w io.Writer, p *kscope.AssetPolicy) error {
-	cw := csv.NewWriter(w)
-	if err := cw.Write([]string{"action", "runtime", "lib", "app_key", "note"}); err != nil {
-		return err
-	}
 	if p == nil {
 		p = &kscope.AssetPolicy{}
+	}
+	withNode := HasNodeRules(p)
+	cw := csv.NewWriter(w)
+	header := []string{"action", "runtime", "lib", "app_key", "note"}
+	if withNode {
+		header = append(header, "node")
+	}
+	if err := cw.Write(header); err != nil {
+		return err
 	}
 	for _, r := range p.Rules {
 		act := "include"
 		if r.Exclude {
 			act = "exclude"
 		}
-		if err := cw.Write([]string{act, r.Runtime, r.Lib, r.AppKey, r.Note}); err != nil {
+		row := []string{act, r.Runtime, r.Lib, r.AppKey, r.Note}
+		if withNode {
+			row = append(row, r.Node)
+		}
+		if err := cw.Write(row); err != nil {
 			return err
 		}
 	}
 	cw.Flush()
 	return cw.Error()
+}
+
+// HasNodeRules — 정책에 node 칸이 있는 규칙이 있는가. 이런 정책은 읽는 쪽(pqcota-ingest · pqcaton)이 모두 pqcota v0.27.0 이상이어야
+// 뜻대로 집행된다. 그 전 판은 node 칸을 버리고 그 규칙을 모든 노드에 건다.
+func HasNodeRules(p *kscope.AssetPolicy) bool {
+	if p == nil {
+		return false
+	}
+	for _, r := range p.Rules {
+		if r.Node != "" {
+			return true
+		}
+	}
+	return false
 }

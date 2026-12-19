@@ -17,9 +17,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
+	kscope "github.com/randyinthedev-hash/pqcota-common/pkg/kernel/scope"
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/resultio"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
@@ -27,6 +33,7 @@ import (
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/resultid"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
 )
 
@@ -40,12 +47,16 @@ var Timeout = 10 * time.Second
 // 있어 싣지 않고 분류만 싣는다.
 var ErrUnreachable = errors.New("pqcota history: unreachable")
 
-// ErrRevert — 빠진 스냅샷 가운데 pqcota 이력에 **있지만 최신이 아닌** 것이 있다. 과거에 같은 결과를 적재한 적은 있지만 지금 노드의
-// 최신은 다른 정책의 결과라는 뜻이다. 다른 정책으로 적재한 뒤 이전 정책으로 되돌린 경우가 이렇다. 대조가 통과하지 않으므로
-// 활성화하지 않는다. **같은 결과를 그 정책으로 다시 적재해도 풀리지 않는다**: pqcota v0.21.0부터 같은 원천 결과 · 같은 처리
-// 조건의 적재는 처음 관측을 돌려주고 노드의 최신을 옮기지 않는다. 문구에 적힌 노드를 **모두 새로 관측해** 그 결과를 이 정책으로
-// 적재해야 최신이 된다. 이어 받은 옛 결과는 같은 결과다(IC-S26). 이력에 없는 노드와 섞일 수 있으므로 노드와 안내는
-// *MissingError에서 읽는다(IC-S31). ErrMissing을 함께 감싼다.
+// ErrRevert — 빠진 스냅샷 가운데 pqcota 이력에 **있지만 최신이 아닌** 것이 있다. 과거에 그 정책으로 적재한 적은 있지만 지금 노드의
+// 최신은 다른 관측이라는 뜻이다. 대조가 통과하지 않으므로 활성화하지 않는다. 푸는 길은 경우마다 다르다(pqcota v0.27.0 기준).
+//
+//   - 다시 적재하면 풀린다(Reload): 대조한 결과 폴더의 결과가 노드의 가장 최근 관측의 원천 결과이거나(X → Y → X), 그 결과를
+//     이 정책으로 적재한 관측이 아직 없다. 그 결과를 이 정책으로 **다시 적재하면** pqcota가 새 관측을 만들어 최신을 옮긴다.
+//   - 다시 보내도 풀리지 않는다(Newer): 그 결과를 이 정책으로 적재한 관측이 이미 있고 가장 최근 관측은 다른 결과에서 왔다. pqcota는
+//     그 관측을 재사용하고 최신을 옮기지 않는다. 가장 최근 관측의 결과를 이 정책으로 적재하거나, 새로 관측해 적재한다.
+//   - 판별할 수 없다: 결과 폴더를 읽지 못했거나, 저장된 결과와 내용이 다르거나, 관측 목록을 주지 않는 저장소다. 새로 관측해 적재한다.
+//
+// 이력에 없는 노드와 섞일 수 있으므로 노드와 안내는 *MissingError에서 읽는다(IC-S31). ErrMissing을 함께 감싼다.
 var ErrRevert = errors.New("the snapshots exist but are not the latest for their node")
 
 // ErrOrg — pqcota 이력의 조직이 판정 조직이나 판정 세션의 조직과 다르다. 조회하기 전에 멈춘다. 다른 조직의 이력으로 정책
@@ -103,12 +114,23 @@ func Reconcile(l Lookup, org string, d decl.Declaration, resultsDir string, poli
 	if len(refs) == 0 {
 		return Result{}, ErrNothingToVerify
 	}
+	// 되돌림을 가르는 기준은 이 결과 폴더의 원천 결과다. 상류가 다시 적재할 때 보는 것이 이 묶음이기 때문이다. 결과를 읽지
+	// 못하면 판별하지 않는다(판별 불가로 안내한다).
+	work := &revertBasis{policy: policy, byNode: map[string][]*discoveryv1.CollectionResult{}}
+	if loaded, flaws := resultio.LoadDir(resultsDir); len(flaws) == 0 {
+		for _, res := range loaded {
+			n := res.GetEnvelope().GetTargetNodeId()
+			work.byNode[n] = append(work.byNode[n], res)
+		}
+	} else {
+		work = nil
+	}
 	var (
 		missing []Ref
 		vErr    error
 	)
 	if err := Within(Timeout, func() error {
-		missing, vErr = verify(l, refs)
+		missing, vErr = verify(l, refs, work)
 		return nil
 	}); err != nil {
 		return Result{}, err
@@ -122,18 +144,30 @@ func Reconcile(l Lookup, org string, d decl.Declaration, resultsDir string, poli
 	return Result{At: now, Org: org, Refs: refs}, nil
 }
 
-// MissingError — 대조에서 빠진 스냅샷을 노드로 가른 것. 복구하는 길이 둘이라 노드를 나눠 싣는다.
+// MissingError — 대조에서 빠진 스냅샷을 노드로 가른 것. 복구하는 길이 다르므로 노드를 나눠 싣는다.
 //
-//   - Stale: 이 정책의 같은 내용이 이력에 있지만 노드의 최신이 아니다(되돌림). 같은 결과를 다시 적재해도 풀리지 않는다(pqcota
-//     v0.21.0부터 처음 관측을 돌려주고 최신을 옮기지 않는다). 새로 관측해 그 결과를 이 정책으로 적재해야 한다.
+//   - Stale: 이 정책의 같은 내용이 이력에 있지만 노드의 최신이 아니다(되돌림). [ErrRevert]의 세 경우를 모두 담는다. 그 가운데
+//     Reload는 대조한 결과 폴더의 결과를 이 정책으로 다시 적재하면 최신이 되는 경우이고, Newer는 그 결과가 이 정책으로 이미
+//     적재돼 있어 다시 보내도 최신이 옮겨지지 않는 경우다. 둘 다 아닌 Stale은 판별할 수 없는 경우다.
 //   - Absent: 이 정책의 그 내용이 이력에 없다. 지금 결과를 이 정책으로 적재하면 풀린다.
 //
-// 한 노드가 둘에 다 걸리면 Stale에만 둔다(새로 관측해 적재하면 둘 다 풀린다). 둘이 섞여도 각각 싣는다. ErrMissing을 감싸고,
-// Stale이 있으면 ErrRevert도 감싼다.
+// 한 노드가 둘에 다 걸리면 Stale에만 둔다. 섞여도 각각 싣는다. ErrMissing을 감싸고, Stale이 있으면 ErrRevert도 감싼다.
 type MissingError struct {
 	Missing, Total int // 빠진 지문 수 / 대조한 지문 수
 	First          Ref // 빠진 것 가운데 처음
 	Stale, Absent  []string
+	Reload, Newer  []string // Stale의 부분: 다시 적재하면 풀림 · 다시 보내도 풀리지 않음
+}
+
+// Unknown — Stale 가운데 판별할 수 없는 노드.
+func (e *MissingError) Unknown() []string {
+	var out []string
+	for _, n := range e.Stale {
+		if !slices.Contains(e.Reload, n) && !slices.Contains(e.Newer, n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func (e *MissingError) Error() string {
@@ -157,9 +191,17 @@ func (e *MissingError) Unwrap() []error {
 // Remedy — 운영자가 할 일. 화면과 명령이 같은 문장을 쓴다. 섞이면 두 안내를 함께 낸다.
 func (e *MissingError) Remedy() string {
 	var todo []string
-	if len(e.Stale) > 0 {
-		todo = append(todo, "collect "+strings.Join(e.Stale, ", ")+" again and ingest the new results with this policy (pqcota-ingest -scope-assets): "+
-			"loading the same results again keeps the earlier observation and does not make it the latest, and results carried over from an earlier observation are the same results")
+	if len(e.Reload) > 0 {
+		todo = append(todo, "ingest these results of "+strings.Join(e.Reload, ", ")+" again with this policy (pqcota-ingest -scope-assets): "+
+			"pqcota v0.27.0 or later then makes a new observation from them and it becomes the latest")
+	}
+	if len(e.Newer) > 0 {
+		todo = append(todo, "ingest the results of the latest observation of "+strings.Join(e.Newer, ", ")+" with this policy, or collect them again and ingest the new results (pqcota-ingest -scope-assets): "+
+			"these results were already loaded under this policy and the latest observation came from other results, so sending these again keeps the earlier observation and does not make it the latest")
+	}
+	if u := e.Unknown(); len(u) > 0 {
+		todo = append(todo, "collect "+strings.Join(u, ", ")+" again and ingest the new results with this policy (pqcota-ingest -scope-assets): "+
+			"whether loading these results again makes them the latest cannot be told (results that could not be read or match no stored copy, an observation ingested without its sources, or a history that does not list its observations)")
 	}
 	if len(e.Absent) > 0 {
 		todo = append(todo, "ingest the results of "+strings.Join(e.Absent, ", ")+" with this policy (pqcota-ingest -scope-assets)")
@@ -168,8 +210,8 @@ func (e *MissingError) Remedy() string {
 }
 
 // verify — Verify와 같다. 빠진 것이 있으면 *MissingError다.
-func verify(l Lookup, refs []Ref) ([]Ref, error) {
-	var missing, stale, absent []Ref
+func verify(l Lookup, refs []Ref, work *revertBasis) ([]Ref, error) {
+	var missing, stale, absent, reload, newer []Ref
 	for _, ref := range refs {
 		snap, err := l.ByContentHashV1(ref.Node, ref.Ruleset, ref.Digest)
 		if err != nil {
@@ -183,6 +225,16 @@ func verify(l Lookup, refs []Ref) ([]Ref, error) {
 			missing = append(missing, ref)
 			if snap != nil {
 				stale = append(stale, ref)
+				kind, err := revertOf(l, ref, work)
+				if err != nil {
+					return nil, err
+				}
+				switch kind {
+				case revertReload:
+					reload = append(reload, ref)
+				case revertNewer:
+					newer = append(newer, ref)
+				}
 			} else {
 				absent = append(absent, ref)
 			}
@@ -192,6 +244,24 @@ func verify(l Lookup, refs []Ref) ([]Ref, error) {
 		return nil, nil
 	}
 	e := &MissingError{Missing: len(missing), Total: len(refs), First: missing[0], Stale: refNodes(stale)}
+	// 한 노드의 지문이 여럿이면 경우가 갈릴 수 있다. 더 최신 결과가 하나라도 있으면 그 노드는 Newer다(다시 적재만으로 다 풀리지
+	// 않는다). 판별할 수 없는 지문이 있으면 그 노드는 어느 쪽에도 넣지 않는다.
+	unknown := map[string]bool{}
+	for _, r := range stale {
+		if !slices.ContainsFunc(reload, func(x Ref) bool { return x == r }) && !slices.ContainsFunc(newer, func(x Ref) bool { return x == r }) {
+			unknown[r.Node] = true
+		}
+	}
+	for _, n := range refNodes(newer) {
+		if !unknown[n] {
+			e.Newer = append(e.Newer, n)
+		}
+	}
+	for _, n := range refNodes(reload) {
+		if !unknown[n] && !slices.Contains(e.Newer, n) {
+			e.Reload = append(e.Reload, n)
+		}
+	}
 	isStale := map[string]bool{}
 	for _, n := range e.Stale {
 		isStale[n] = true
@@ -204,7 +274,101 @@ func verify(l Lookup, refs []Ref) ([]Ref, error) {
 	return missing, e
 }
 
-// refNodes — refs의 노드 이름을 중복 없이 정렬해서. 되돌림을 풀려면 이 노드를 모두 새로 관측해야 하므로 문구에 다 싣는다.
+// revertKind — 되돌림의 경우([ErrRevert]).
+type revertKind int
+
+const (
+	revertUnknown revertKind = iota
+	revertReload             // 결과 폴더의 결과를 다시 적재하면 최신이 된다
+	revertNewer              // 이미 적재된 같은 결과라 다시 보내도 최신이 옮겨지지 않는다
+)
+
+// revertBasis — 되돌림을 가르는 기준. 대조한 결과 폴더의 결과(노드별)와 대조한 정책.
+type revertBasis struct {
+	policy *kscope.AssetPolicy
+	byNode map[string][]*discoveryv1.CollectionResult
+}
+
+// obsLedger — 되돌림을 가르는 데 쓰는 원장 조회. 상류의 두 저장소가 구현한다. Lookup에 넣지 않는다: 이것을 못 하는 조회도 대조는
+// 할 수 있고, 그때는 「판별할 수 없음」이다.
+type obsLedger interface {
+	Observations(nodeID string) ([]history.Observation, error)
+	ObservationSources(seq int64) ([]history.SourceResult, error)
+	SourceResult(hashRule, hash string) (*history.SourceResult, error)
+}
+
+// revertOf — 노드 ref.Node의 빠진 스냅샷이 어느 경우인가. 상류가 다시 적재할 때 쓰는 규칙(pqcota v0.27.0의 관측 키 선택)을
+// 결과 폴더의 원천 결과 묶음 D에 그대로 건다.
+//
+//   - 노드의 가장 최근 관측(seq 최대)이 D에서 왔다: 다시 적재하면 처리 전환으로 새 관측이 생기고 최신이 된다(Reload).
+//   - 아니고, D를 이 정책의 처리 조건으로 적재한 관측이 이미 있다: 다시 보내면 그 관측을 재사용하고 최신은 그대로다(Newer).
+//   - 아니고, 그런 관측이 없다: 다시 적재하면 새 관측이 생기고 최신이 된다(Reload).
+//
+// 결과 폴더에 그 노드의 결과가 없거나, 원장에 저장된 같은 해시의 결과와 내용이 다르거나(상류가 그 적재를 거절한다), 원장 조회를
+// 못 하는 저장소면 판별하지 않는다. 원장을 읽다 실패하면 오류다.
+func revertOf(l Lookup, ref Ref, work *revertBasis) (revertKind, error) {
+	ol, ok := l.(obsLedger)
+	if !ok || work == nil || len(work.byNode[ref.Node]) == 0 {
+		return revertUnknown, nil
+	}
+	var d []string
+	for _, r := range work.byNode[ref.Node] {
+		id, _, err := resultid.Resolve(r, ol.SourceResult)
+		if errors.Is(err, resultid.ErrConflict) {
+			return revertUnknown, nil
+		}
+		if err != nil {
+			return revertUnknown, err
+		}
+		d = append(d, id.HashRule+"\x00"+id.Hash)
+	}
+	slices.Sort(d)
+	d = slices.Compact(d)
+	obs, err := ol.Observations(ref.Node)
+	if err != nil {
+		return revertUnknown, err
+	}
+	set := func(o history.Observation) ([]string, error) {
+		if o.ObservationKey == "" {
+			return nil, nil // 출처 없이 쓴 옛 관측: 어느 묶음과도 같지 않다(상류도 그렇게 본다)
+		}
+		srcs, err := ol.ObservationSources(o.Seq)
+		if err != nil {
+			return nil, err
+		}
+		var out []string
+		for _, s := range srcs {
+			out = append(out, s.HashRule+"\x00"+s.Hash)
+		}
+		slices.Sort(out)
+		return slices.Compact(out), nil
+	}
+	if len(obs) > 0 {
+		head, err := set(obs[len(obs)-1])
+		if err != nil {
+			return revertUnknown, err
+		}
+		if slices.Equal(head, d) {
+			return revertReload, nil
+		}
+	}
+	pk := normalize.ProcessingKey(ref.Ruleset, ref.Node, work.policy)
+	for _, o := range obs {
+		if o.ProcessingKey != pk {
+			continue
+		}
+		got, err := set(o)
+		if err != nil {
+			return revertUnknown, err
+		}
+		if slices.Equal(got, d) {
+			return revertNewer, nil
+		}
+	}
+	return revertReload, nil
+}
+
+// refNodes — refs의 노드 이름을 중복 없이 정렬해서. 안내 문구에 다 싣는다.
 func refNodes(refs []Ref) []string {
 	seen := map[string]bool{}
 	var out []string

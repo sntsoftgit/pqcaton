@@ -261,8 +261,8 @@ func (a *Absorber) sources(obs *history.Observation) (ids []SourceID, recs []Res
 			return nil, nil, nil, fmt.Errorf("%w: source %s:%s of observation %d is gone", ErrLedgerChanged, ref.HashRule, ref.Hash, obs.Seq)
 		}
 		id := SourceID{HashRule: ref.HashRule, Hash: ref.Hash}
-		// 원장이 말하는 식별과 원문에서 다시 계산한 식별이 같아야 한다(IC-S30이 고정한 계산).
-		if got := resultid.Of(full.Result); got.HashRule != id.HashRule || got.Hash != id.Hash {
+		// 원장이 말하는 식별과 원문을 그 규칙(v1 · v2)으로 다시 계산한 식별이 같아야 한다(IC-S30이 고정한 계산).
+		if got, err := resultid.OfRule(id.HashRule, full.Result); err != nil || got.HashRule != id.HashRule || got.Hash != id.Hash {
 			return nil, nil, nil, fmt.Errorf("source %s of observation %d does not hash to its identity", id, obs.Seq)
 		}
 		rec, err := resultRecord(id, full.Result)
@@ -283,7 +283,7 @@ func (a *Absorber) reproduce(obs *history.Observation) (Policy, string) {
 		return Policy{}, ReasonRulesetDiffers
 	}
 	for _, p := range append([]Policy{{}}, a.Policies...) {
-		if normalize.ProcessingKey(normalize.RulesetVersion, p.Policy) == obs.ProcessingKey {
+		if normalize.ProcessingKey(normalize.RulesetVersion, obs.NodeID, p.Policy) == obs.ProcessingKey {
 			return p, ""
 		}
 	}

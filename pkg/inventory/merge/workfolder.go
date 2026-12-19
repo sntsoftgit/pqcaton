@@ -120,7 +120,6 @@ func WorkFolder(l WorkLedger, results []*discoveryv1.CollectionResult, pol *scop
 	if err != nil {
 		return nil, nil, err
 	}
-	pk := normalize.ProcessingKey(normalize.RulesetVersion, pol)
 	by := map[string][]*discoveryv1.CollectionResult{}
 	var order []string
 	for _, r := range results {
@@ -136,7 +135,8 @@ func WorkFolder(l WorkLedger, results []*discoveryv1.CollectionResult, pol *scop
 	}
 	slices.Sort(order)
 	for _, node := range order {
-		n, err := workNode(l, eng, node, by[node], pk, pol)
+		// 처리 조건은 노드마다 다르다(정책의 node 칸, pqcota v0.27.0). 상류 적재와 같은 원천 노드 ID로 계산한다.
+		n, err := workNode(l, eng, node, by[node], normalize.ProcessingKey(normalize.RulesetVersion, node, pol), pol)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -158,50 +158,52 @@ func WorkFolderDir(l WorkLedger, dir string, pol *scope.AssetPolicy) (nodes []Wo
 func workNode(l WorkLedger, eng *reconcile.Engine, node string, group []*discoveryv1.CollectionResult, pk string,
 	pol *scope.AssetPolicy) (WorkNode, error) {
 	n := WorkNode{NodeID: node, ProcessingKey: pk}
+	// 결과마다 원장 식별을 상류 적재와 같은 순서로 고른다(v2 행 → v1 행 → 새 v2). 집합 관측 키 · 저장 여부 · 미적재 근거가 모두
+	// 이 식별을 쓴다. 원장 행과 내용이 다르면 상류도 그 노드를 쓰지 않으므로 여기서 멈춘다.
 	var recv []history.ReceivedSource
 	names := []string{node}
+	seen := map[SourceID]bool{}
+	anyStored := false
+	var uniq []*discoveryv1.CollectionResult
 	for _, r := range group {
-		id := resultid.Of(r)
+		rid, stored, err := resultid.Resolve(r, l.SourceResult)
+		if err != nil {
+			return WorkNode{}, err
+		}
+		id := SourceID{HashRule: rid.HashRule, Hash: rid.Hash}
 		recv = append(recv, history.ReceivedSource{SourceResult: history.SourceResult{HashRule: id.HashRule, Hash: id.Hash}})
 		names = append(names, NodeNames(r)...)
+		// 같은 원천 결과는 한 번만 센다.
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		w := WorkResult{Source: id, Collector: r.GetEnvelope().GetCollectorId(), Stored: stored}
+		if t := r.GetEnvelope().GetCollectedAt(); t != nil {
+			w.CollectedAtNs = t.AsTime().UnixNano()
+		}
+		anyStored = anyStored || stored
+		n.Results = append(n.Results, w)
+		uniq = append(uniq, r)
 	}
 	slices.Sort(names)
 	n.Names = slices.Compact(names)
 	norm, _ := history.NormalizeSources(recv)
 	n.ObservationKey = history.ObservationKey(history.SourcesKey(norm), pk)
 
-	// 결과마다: 저장 여부와 시각. 같은 원천 결과는 한 번만 센다.
-	seen := map[SourceID]bool{}
-	anyStored := false
-	var uniq []*discoveryv1.CollectionResult
-	for _, r := range group {
-		rid := resultid.Of(r)
-		id := SourceID{HashRule: rid.HashRule, Hash: rid.Hash}
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		w := WorkResult{Source: id, Collector: r.GetEnvelope().GetCollectorId()}
-		if t := r.GetEnvelope().GetCollectedAt(); t != nil {
-			w.CollectedAtNs = t.AsTime().UnixNano()
-		}
-		sr, err := l.SourceResult(id.HashRule, id.Hash)
-		if err != nil {
-			return WorkNode{}, err
-		}
-		w.Stored = sr != nil
-		anyStored = anyStored || w.Stored
-		n.Results = append(n.Results, w)
-		uniq = append(uniq, r)
-	}
-
 	obs, err := l.Observations(node)
 	if err != nil {
 		return WorkNode{}, err
 	}
 	legacy := false
+	// 같은 집합을 같은 조건으로 처리한 관측: 기본 키의 관측, 그리고 그 조건으로 되돌린 재처리 관측(pqcota v0.27.0,
+	// history.ReturnObservationKey(기본 키, 그때 노드의 가장 최근 관측 번호)). 가장 늦은 것을 고른다.
+	returns := map[string]bool{}
 	for _, o := range obs {
-		if o.ObservationKey == n.ObservationKey {
+		returns[history.ReturnObservationKey(n.ObservationKey, o.Seq)] = true
+	}
+	for _, o := range obs {
+		if o.ObservationKey != "" && (o.ObservationKey == n.ObservationKey || returns[o.ObservationKey]) && o.Seq > n.ObservationSeq {
 			n.Status, n.ObservationSeq = LoadLoaded, o.Seq
 		}
 		if o.ObservationKey == "" && o.Sources == 0 {

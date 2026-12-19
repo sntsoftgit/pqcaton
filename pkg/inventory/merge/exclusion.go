@@ -246,7 +246,7 @@ func checkExcludable(o org.ID, r *Rows, x *AbsorbExclusion) error {
 	return nil
 }
 
-// judgeStandIn — 흡수한 기록 rows와 현재 처리 조건 pk에서 t를 대신하는 결과가 있는가. 기록할 때와 머지를 만들 때 같은 이 함수를
+// judgeStandIn — 흡수한 기록 rows와 t의 노드의 현재 처리 조건 pk에서 t를 대신하는 결과가 있는가. 기록할 때와 머지를 만들 때 같은 이 함수를
 // 쓴다. 여러 결과의 계층을 합쳐서 채우지 않는다.
 func judgeStandIn(t ExclusionTarget, rows *Rows, pk string) StandInJudgment {
 	processed := map[SourceID]bool{}
@@ -358,13 +358,13 @@ type ExclusionStatus struct {
 	Now []StandInJudgment
 }
 
-// statusOf — 유효한 제외들의 지금 판단.
-func statusOf(rows *Rows, pk string) []ExclusionStatus {
+// statusOf — 유효한 제외들의 지금 판단. 대상마다 그 노드의 현재 처리 조건으로 본다.
+func statusOf(rows *Rows, keys Keys) []ExclusionStatus {
 	var out []ExclusionStatus
 	for _, x := range effectiveExclusions(rows) {
 		s := ExclusionStatus{AbsorbExclusion: x}
 		for _, t := range x.Targets {
-			s.Now = append(s.Now, judgeStandIn(t, rows, pk))
+			s.Now = append(s.Now, judgeStandIn(t, rows, keys.For(t.NodeID)))
 		}
 		out = append(out, s)
 	}
@@ -409,7 +409,7 @@ func (e *Excluder) prepare(ctx context.Context, seq int64) (AbsorbExclusion, err
 	}
 	x := AbsorbExclusion{Action: ExclusionExclude, NodeID: obs.NodeID, ObservationSeq: seq, ObservationKey: obs.ObservationKey,
 		ObservedProcessingKey: obs.ProcessingKey, ObservedRuleset: obs.RulesetVersion, NotReproduced: reason,
-		ProcessingKey: normalize.ProcessingKey(normalize.RulesetVersion, e.Current.Policy), Ruleset: normalize.RulesetVersion}
+		ProcessingKey: normalize.ProcessingKey(normalize.RulesetVersion, obs.NodeID, e.Current.Policy), Ruleset: normalize.RulesetVersion}
 	for _, p := range a.Policies {
 		if p.SHA256 != "" {
 			x.PolicySHA256 = append(x.PolicySHA256, p.SHA256)

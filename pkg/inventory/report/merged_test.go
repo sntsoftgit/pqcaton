@@ -117,7 +117,7 @@ func mergedThen(t *testing.T, d decl.Declaration, pol merge.Policy, then func(co
 			t.Fatal(err)
 		}
 	}
-	v, err := merge.Build(ctx, s, led, report.MergeTargets(rows, d.Nodes), normalize.ProcessingKey(normalize.RulesetVersion, pol.Policy))
+	v, err := merge.Build(ctx, s, led, report.MergeTargets(rows, d.Nodes), merge.CurrentKeys(pol.Policy))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,7 +528,7 @@ func TestMergedReportCarriesRemovals(t *testing.T) {
 	var seqs []int64
 	remove := func(comp string) func(context.Context, *merge.MemStore, *merge.Rows) {
 		return func(ctx context.Context, s *merge.MemStore, rows *merge.Rows) {
-			m := merge.Compute(rows, normalize.ProcessingKey(normalize.RulesetVersion, nil))
+			m := merge.Compute(rows, merge.SingleKey(normalize.ProcessingKey(normalize.RulesetVersion, "", nil)))
 			for _, it := range m.Items {
 				if it.Kind == merge.ItemAsset && strings.Contains(it.ItemKey, comp) {
 					r, err := s.AppendRemoval(ctx, merge.RemovalFor(it, "op", "test"))

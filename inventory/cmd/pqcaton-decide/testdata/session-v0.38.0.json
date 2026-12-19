@@ -1,0 +1,56 @@
+{
+  "_how_to_read": "Write one conclusion per policy under policy_decisions and every item in that policy is judged at once (recommended). Use an item's own conclusion only for exceptions. Fill in reviewer and signature, then feed this to `pqcaton-decide close`. Set include_in_plan to true for items that go into the finalized plan — each of those also needs deploy_level and remediation_kind chosen, target_algorithm when the kind delivers through config, and the activation hooks when the level is L3. New items start at deploy_level L2 for you to confirm or change; nothing else is filled in, and nothing empty is corrected at finalize time. Your signature here records who judged; it is not the execution approval. The plan goes out as IN_REVIEW and `pqcota-approve` (upstream, with the approver's own key) raises it to FINALIZED. That approval covers every field, so a silent default would put an approver's name on a decision nobody made.",
+  "scope": "org://local",
+  "reviewer": "",
+  "signature": "",
+  "policy_decisions": {
+    "openssl/libcrypto": ""
+  },
+  "ruleset_version": "pqcota-enrich/v4+pqcaton-plan/v3",
+  "scope_policy_digest_v1": "scope-policy-v1:b7baed5cce6959c9a8dd7d12b57e9bb8e2de1c4c6346ba7251ab87331e7a718a",
+  "session_id": "a15808fc-c784-4d64-aebe-7a6c4d0e6a4b",
+  "items": [
+    {
+      "id": "web-01/openssl/libcrypto",
+      "node": "web-01",
+      "runtime": "openssl",
+      "finding_id": "3dc798492f18419ac7a921b087ba302eae45f92f7b5c4b99c645b44dc612b647",
+      "evidence_fingerprint": "91605009f7c65517cc51d646b5517e4744641afe136fe0e699a3e9d4b19231dd",
+      "evidence_sources": [
+        {
+          "finding_id": "3dc798492f18419ac7a921b087ba302eae45f92f7b5c4b99c645b44dc612b647",
+          "fingerprint": "91605009f7c65517cc51d646b5517e4744641afe136fe0e699a3e9d4b19231dd",
+          "evidence": "confirmed",
+          "source_node_id": "node:ab12",
+          "snapshot_digest": "b1f5d83dd1d3a4f0155458d699faba36c34d4022aa66afbc528ac901f880dd48",
+          "snapshot_ruleset": "pqcota-enrich/v4",
+          "source_result": "pqcota-result-canonical/v1:78ac0aecffd0a11d2992b86a1ba8b0af76c30c58d323bac2bd5c34e82ef99cd1",
+          "processing_key": "edaf8322681c727a54912aeecb7c73096b1d510108d4f7116a35c7a41bcc1270",
+          "observations": [
+            2
+          ]
+        }
+      ],
+      "managed": "MANAGED",
+      "policy": "openssl/libcrypto",
+      "state": "UNDECLARED",
+      "confidence": 0.6,
+      "confidence_evaluated": true,
+      "mandatory": true,
+      "conclusion": "",
+      "include_in_plan": false,
+      "deploy_level": "L2"
+    }
+  ],
+  "autopass_candidates": null,
+  "merge": {
+    "version": "pqcaton-merge/v1:3e17042d90e20c55f3eec750aeec7ac54a71fbdaa7f10075d02cba278953b623",
+    "declaration_digest": "sha256:3258c9740efc8c24af4a6c6774be1739368f874cd30166ecf86ee8c45fb5943a",
+    "processing_key": "edaf8322681c727a54912aeecb7c73096b1d510108d4f7116a35c7a41bcc1270",
+    "nodes": [
+      "node:ab12",
+      "web-01"
+    ],
+    "basis_rule": "pqcaton-basis/merge-v1"
+  }
+}

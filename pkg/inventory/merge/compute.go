@@ -164,7 +164,9 @@ type ResultStatus struct {
 
 // Merged — 머지 계산의 결과.
 type Merged struct {
+	// ProcessingKey — 대표 처리 조건(Keys.Representative). Keys — 노드별 처리 조건.
 	ProcessingKey string
+	Keys          Keys
 	Items         []Item // 보이는 항목
 	Removed       []Item // 제거로 빠진 항목(근거 전부와 효력)
 	Units         []Unit
@@ -179,10 +181,12 @@ type Merged struct {
 
 type unitID struct{ node, key string }
 
-// Compute — 흡수한 기록과 현재 처리 조건 pk로 머지를 계산한다. 같은 입력이면 같은 결과다(정렬까지).
-// 옛 관측의 스냅샷 기록(LegacyProcessingKey)은 현재 처리 조건과 무관하게 들어가고, 단위를 만들지 않는다.
-func Compute(rows *Rows, pk string) *Merged {
-	m := &Merged{ProcessingKey: pk}
+// Compute — 흡수한 기록과 노드별 현재 처리 조건 keys로 머지를 계산한다. 같은 입력이면 같은 결과다(정렬까지). 원천 결과의
+// 처리 조건은 그 결과의 노드(결과 기록의 NodeID) 것으로 견준다. 옛 관측의 스냅샷 기록(LegacyProcessingKey)은 현재 처리 조건과
+// 무관하게 들어가고, 단위를 만들지 않는다.
+func Compute(rows *Rows, keys Keys) *Merged {
+	m := &Merged{ProcessingKey: keys.Representative(), Keys: keys}
+	pkOf := rows.keyOf(keys)
 	results := map[SourceID]ResultRecord{}
 	for _, r := range rows.Results {
 		results[r.Source] = r
@@ -197,7 +201,7 @@ func Compute(rows *Rows, pk string) *Merged {
 	}
 	processed := map[SourceID]bool{}
 	for _, p := range rows.Processing {
-		if p.ProcessingKey == pk {
+		if p.ProcessingKey == pkOf(p.Source) {
 			processed[p.Source] = true
 		}
 	}
@@ -249,7 +253,7 @@ func Compute(rows *Rows, pk string) *Merged {
 			u.Latest = append(u.Latest, r.Source)
 		}
 	}
-	m.AbsorbExclusions = statusOf(rows, pk)
+	m.AbsorbExclusions = statusOf(rows, keys)
 	for _, x := range m.AbsorbExclusions {
 		for i, t := range x.Targets {
 			if u := units[unitID{t.NodeID, t.UnitKey}]; u != nil && x.Now[i].State == StandInNone {
@@ -261,7 +265,7 @@ func Compute(rows *Rows, pk string) *Merged {
 		slices.SortFunc(u.Latest, compareSource)
 		u.Conflict = len(u.Latest) > 1
 		if len(u.Latest) == 1 {
-			u.LatestState = stateOf(rows, u.Latest[0], pk, processed)
+			u.LatestState = stateOf(rows, u.Latest[0], keys.For(u.NodeID), processed)
 		}
 		for _, id := range u.Latest {
 			r := results[id]
@@ -286,7 +290,7 @@ func Compute(rows *Rows, pk string) *Merged {
 		if r.IsGap || processed[r.Source] || r.Source.HashRule == LegacyHashRule {
 			continue
 		}
-		st, _, why := rows.ProcessingOf(r.Source, pk)
+		st, _, why := rows.ProcessingOf(r.Source, keys.For(r.NodeID))
 		m.Unprocessed = append(m.Unprocessed, ResultStatus{Source: r.Source, NodeID: r.NodeID, UnitKey: r.UnitKey, State: st, Reasons: why})
 	}
 	slices.SortFunc(m.Unprocessed, func(a, b ResultStatus) int {
@@ -296,7 +300,7 @@ func Compute(rows *Rows, pk string) *Merged {
 	// 항목별 근거. 현재 처리 조건의 검출 기록만 쓴다.
 	byItem := map[itemID][]Evidence{}
 	for _, d := range rows.Detections {
-		if d.ProcessingKey != pk && d.ProcessingKey != LegacyProcessingKey {
+		if d.ProcessingKey != pkOf(d.Source) && d.ProcessingKey != LegacyProcessingKey {
 			continue
 		}
 		r := results[d.Source]

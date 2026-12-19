@@ -41,12 +41,12 @@ func TestMergeLetsLowerLayerWin(t *testing.T) {
 	노드군 := scope.Layer{Name: "pay", Rules: []kscope.AssetRule{inc("openssl", "libcrypto*", "", "결제는 본다")}}
 
 	p := scope.Merge(조직, 노드군)
-	if !p.Managed(finding("libcrypto.so.3", "/opt/pay")) {
+	if !p.Managed("", finding("libcrypto.so.3", "/opt/pay")) {
 		t.Error("하위 계층의 include 가 상위 exclude 를 되돌리지 못했다")
 	}
 	// 순서를 뒤집으면 결과도 뒤집힌다 — 「마지막 규칙이 결정한다」가 그대로 상속 규칙이라는
 	// 증거다.
-	if scope.Merge(노드군, 조직).Managed(finding("libcrypto.so.3", "/opt/pay")) {
+	if scope.Merge(노드군, 조직).Managed("", finding("libcrypto.so.3", "/opt/pay")) {
 		t.Error("순서를 뒤집었는데도 include 가 이겼다")
 	}
 }

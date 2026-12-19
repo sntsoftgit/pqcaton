@@ -75,5 +75,5 @@ func Verify(l Lookup, refs []Ref) ([]Ref, error) {
 	if len(refs) == 0 {
 		return nil, ErrNothingToVerify
 	}
-	return verify(l, refs)
+	return verify(l, refs, nil) // 결과 폴더가 없으니 되돌림은 판별하지 않는다
 }

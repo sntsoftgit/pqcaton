@@ -58,7 +58,7 @@ func absorbAll(t *testing.T, s merge.Store, led merge.Ledger) {
 
 func build(t *testing.T, s merge.Store, h merge.History) *merge.View {
 	t.Helper()
-	v, err := merge.Build(ctx, s, h, []string{"web-01"}, pkNone)
+	v, err := merge.Build(ctx, s, h, []string{"web-01"}, merge.SingleKey(pkNone))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,10 +103,10 @@ func TestUpstreamReadIsConsistent(t *testing.T) {
 
 			calls = 0
 			always := flakyHistory{upLedger: led, calls: &calls, onSources: func(int) bool { return true }}
-			if _, err := merge.Build(ctx, s, always, []string{"web-01"}, pkNone); !errors.Is(err, merge.ErrHistoryChanged) || calls != merge.ReadAttempts {
+			if _, err := merge.Build(ctx, s, always, []string{"web-01"}, merge.SingleKey(pkNone)); !errors.Is(err, merge.ErrHistoryChanged) || calls != merge.ReadAttempts {
 				t.Fatalf("always changing: %v after %d reads", err, calls)
 			}
-			if _, err := merge.Build(ctx, s, failingHistory{led}, []string{"web-01"}, pkNone); !errors.Is(err, merge.ErrQueryFailed) ||
+			if _, err := merge.Build(ctx, s, failingHistory{led}, []string{"web-01"}, merge.SingleKey(pkNone)); !errors.Is(err, merge.ErrQueryFailed) ||
 				errors.Is(err, merge.ErrHistoryChanged) {
 				t.Fatalf("a failed query: %v", err)
 			}
@@ -236,12 +236,12 @@ func TestMergeVersion(t *testing.T) {
 				t.Fatal("the same state gave two versions")
 			}
 			note("base", base)
-			wide, err := merge.Build(ctx, s, led, []string{"web-01", "db-01"}, pkNone)
+			wide, err := merge.Build(ctx, s, led, []string{"web-01", "db-01"}, merge.SingleKey(pkNone))
 			if err != nil {
 				t.Fatal(err)
 			}
 			note("another node range", wide)
-			other, err := merge.Build(ctx, s, led, []string{"web-01"}, "pk-other")
+			other, err := merge.Build(ctx, s, led, []string{"web-01"}, merge.SingleKey("pk-other"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -288,7 +288,7 @@ func TestNotAbsorbedVersusNotLoaded(t *testing.T) {
 			polB := policyFile(t, ruleSSL)
 			ingestUnder(t, led, "b", polB, res) // 재처리 관측: 흡수하지 않는다
 			for pk, want := range map[string]merge.UpstreamState{pkOf(polB): merge.UpstreamUnabsorbed, "pk-never": merge.UpstreamNotLoaded} {
-				v, err := merge.Build(ctx, s, led, []string{"web-01"}, pk)
+				v, err := merge.Build(ctx, s, led, []string{"web-01"}, merge.SingleKey(pk))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -296,7 +296,7 @@ func TestNotAbsorbedVersusNotLoaded(t *testing.T) {
 					t.Fatalf("%s: %+v", pk, u)
 				}
 			}
-			if u := merge.Compute(rows(t, s), pkOf(polB)).Unprocessed; u[0].Upstream != "" {
+			if u := merge.Compute(rows(t, s), merge.SingleKey(pkOf(polB))).Unprocessed; u[0].Upstream != "" {
 				t.Fatalf("Compute alone does not claim anything about upstream: %+v", u)
 			}
 		})

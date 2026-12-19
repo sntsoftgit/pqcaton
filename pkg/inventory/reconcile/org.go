@@ -65,7 +65,7 @@ func (e *Engine) ExcludedFromSnapshotAs(snapAll *history.Snapshot, node string, 
 	}
 	var kept []*discoveryv1.Finding
 	for _, f := range snapAll.Findings {
-		if !policy.Managed(f) {
+		if !policy.Managed(snapAll.NodeID, f) { // node 칸은 원천 노드 ID로 본다(선언 이름이 아니다)
 			kept = append(kept, f)
 		}
 	}

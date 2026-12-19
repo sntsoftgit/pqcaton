@@ -154,7 +154,7 @@ func TestReplacedHistoryIsAMismatch(t *testing.T) {
 				}
 				oldH, newH := w.history(t), w.history(t)
 				c.old(t, w, oldH)
-				if _, err := merge.Build(ctx, w.store, oldH, []string{"web-01"}, pkNone); err != nil {
+				if _, err := merge.Build(ctx, w.store, oldH, []string{"web-01"}, merge.SingleKey(pkNone)); err != nil {
 					t.Fatalf("the history it was recorded from: %v", err)
 				}
 				c.new(t, w, newH)
@@ -162,7 +162,7 @@ func TestReplacedHistoryIsAMismatch(t *testing.T) {
 				want := c.want
 				want.Org = w.org
 
-				v, err := merge.Build(ctx, w.store, newH, []string{"web-01"}, pkNone)
+				v, err := merge.Build(ctx, w.store, newH, []string{"web-01"}, merge.SingleKey(pkNone))
 				wantMismatch(t, "Build", err, want)
 				if v != nil {
 					t.Error("Build returned a merge beside the mismatch")

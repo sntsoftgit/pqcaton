@@ -591,7 +591,7 @@ func TestFinalizedMergedEvidenceStaysPinned(t *testing.T) {
 	}
 	view := func() *merge.View {
 		t.Helper()
-		v, err := merge.Build(context.Background(), st, led, sf.Merge.Nodes, sf.Merge.ProcessingKey)
+		v, err := merge.Build(context.Background(), st, led, sf.Merge.Nodes, merge.SingleKey(sf.Merge.ProcessingKey))
 		if err != nil {
 			t.Fatal(err)
 		}

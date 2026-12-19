@@ -58,7 +58,7 @@ func TestPolicyDigestKeepsRuleOrder(t *testing.T) {
 		t.Fatal("the rule order changed and the digest did not")
 	}
 	f := finding("libssl.so.3", "/usr/bin/payd")
-	if excludeThenInclude.Managed(f) == includeThenExclude.Managed(f) {
+	if excludeThenInclude.Managed("", f) == includeThenExclude.Managed("", f) {
 		t.Fatal("precondition: upstream should decide differently when the order flips")
 	}
 }

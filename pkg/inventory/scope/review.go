@@ -41,7 +41,7 @@ type Excluded struct {
 func ExcludedFrom(p *kscope.AssetPolicy, node string, findings []*discoveryv1.Finding) []Excluded {
 	var out []Excluded
 	for _, f := range findings {
-		if p.Managed(f) {
+		if p.Managed(node, f) { // node는 결과의 대상 노드 ID다(정책의 node 칸과 같은 기준)
 			continue
 		}
 		rt, asset := name(f)

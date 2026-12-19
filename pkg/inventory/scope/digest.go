@@ -14,6 +14,9 @@ package scope
 //   - 패턴의 대소문자는 그대로 둔다. 상류의 glob이 대소문자를 가린다.
 //   - note는 넣지 않는다. 사람이 읽는 설명이고 판정에 쓰이지 않는다(IC-S4와 같은 선).
 //   - 주석 줄 · 빈 줄 · 머리글 · 칸 앞 공백은 상류 파서가 이미 버리므로 지문에도 남지 않는다.
+//   - node 칸(pqcota v0.27.0)은 빈 값만 「모든 노드」이고 `*`는 실제 노드 ID다. 그래서 `*`로 바꾸지 않는다. node 규칙이 하나라도
+//     있는 정책은 새 판 표지([PolicyDigestPrefixV2])로 규칙마다 node 칸을 더해 계산한다. node 규칙이 없는 정책은 그 전과 같은
+//     값(v1)이라, 이미 영수증 · 세션에 적힌 지문이 그대로 맞는다.
 //
 // **파일이 없는 것과 규칙이 0개인 파일은 같은 지문이다.** 둘 다 상류에서 「전부 관리 대상」인 같은 동작이다.
 // 읽을 수 없는 파일과 형식이 틀린 파일은 빈 정책으로 다루지 않고 오류를 돌려준다. 그것을 빈 정책으로 읽으면
@@ -34,8 +37,14 @@ import (
 // PolicyDigestPrefix: 지문의 판. 정규화 규칙을 바꾸면 판을 올린다. 옛 값과 새 값이 우연히 같아 보이면 안 된다.
 const PolicyDigestPrefix = "scope-policy-v1:"
 
+// PolicyDigestPrefixV2 — node 규칙이 있는 정책의 지문 판.
+const PolicyDigestPrefixV2 = "scope-policy-v2:"
+
 // PolicyDigest — 정책의 지문. nil은 규칙 0개와 같다.
 func PolicyDigest(p *kscope.AssetPolicy) string {
+	if HasNodeRules(p) {
+		return policyDigestV2(p)
+	}
 	rules := [][4]string{}
 	if p != nil {
 		for _, r := range p.Rules {
@@ -53,6 +62,24 @@ func PolicyDigest(p *kscope.AssetPolicy) string {
 	}
 	sum := sha256.Sum256(b)
 	return PolicyDigestPrefix + hex.EncodeToString(sum[:])
+}
+
+// policyDigestV2 — 규칙마다 [동작, 런타임, 라이브러리, 앱 키, node]. node는 빈 값과 `*`를 가른다.
+func policyDigestV2(p *kscope.AssetPolicy) string {
+	rules := [][5]string{}
+	for _, r := range p.Rules {
+		action := "include"
+		if r.Exclude {
+			action = "exclude"
+		}
+		rules = append(rules, [5]string{action, anyIfEmpty(r.Runtime), anyIfEmpty(r.Lib), anyIfEmpty(r.AppKey), r.Node})
+	}
+	b, err := json.Marshal(rules)
+	if err != nil {
+		panic(err)
+	}
+	sum := sha256.Sum256(b)
+	return PolicyDigestPrefixV2 + hex.EncodeToString(sum[:])
 }
 
 func anyIfEmpty(s string) string {

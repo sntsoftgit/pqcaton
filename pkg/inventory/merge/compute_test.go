@@ -72,7 +72,7 @@ func TestLatestResultPerUnitAndNothingDropped(t *testing.T) {
 	for _, s := range []merge.SourceID{s1, s2, s0} {
 		b.detect(s, merge.ItemAsset, "libcrypto", "f-crypto", merge.DetectionSummary{})
 	}
-	m := merge.Compute(&b.rows, pkNow)
+	m := merge.Compute(&b.rows, merge.SingleKey(pkNow))
 	if len(m.Units) != 1 || !reflect.DeepEqual(m.Units[0].Latest, []merge.SourceID{s2}) || m.Units[0].Conflict {
 		t.Fatalf("units %+v", m.Units)
 	}
@@ -85,7 +85,7 @@ func TestLatestResultPerUnitAndNothingDropped(t *testing.T) {
 		t.Fatalf("libcrypto %+v", c)
 	}
 	rev := reversed(b.rows)
-	if got := merge.Compute(&rev, pkNow); !reflect.DeepEqual(got, m) {
+	if got := merge.Compute(&rev, merge.SingleKey(pkNow)); !reflect.DeepEqual(got, m) {
 		t.Fatalf("the merge depends on the record order:\n%+v\n%+v", got, m)
 	}
 }
@@ -99,7 +99,7 @@ func TestSameTimeConflictAndNanoseconds(t *testing.T) {
 	b.detect(a, merge.ItemAsset, "libssl", "f-ssl", merge.DetectionSummary{})
 	b.detect(c, merge.ItemAsset, "libssl", "f-ssl", merge.DetectionSummary{})
 	b.detect(c, merge.ItemAsset, "libz", "f-z", merge.DetectionSummary{})
-	m := merge.Compute(&b.rows, pkNow)
+	m := merge.Compute(&b.rows, merge.SingleKey(pkNow))
 	if u := m.Units[0]; !u.Conflict || len(u.Latest) != 2 {
 		t.Fatalf("conflict expected: %+v", u)
 	}
@@ -117,7 +117,7 @@ func TestSameTimeConflictAndNanoseconds(t *testing.T) {
 	late := n.result("l", "web", "openssl-collector", day(5)+1)
 	n.detect(early, merge.ItemAsset, "libssl", "f-ssl", merge.DetectionSummary{})
 	n.detect(late, merge.ItemAsset, "libz", "f-z", merge.DetectionSummary{})
-	m = merge.Compute(&n.rows, pkNow)
+	m = merge.Compute(&n.rows, merge.SingleKey(pkNow))
 	if u := m.Units[0]; u.Conflict || !reflect.DeepEqual(u.Latest, []merge.SourceID{late}) {
 		t.Fatalf("one nanosecond apart is not a conflict: %+v", u)
 	}
@@ -140,7 +140,7 @@ func TestNoTimeAndUnprocessedLatest(t *testing.T) {
 	b.rows.Results = append(b.rows.Results, merge.ResultRecord{Source: nw, NodeID: "web", UnitKey: "openssl-collector", CollectedAtNs: day(9)})
 	b.rows.Absorptions = append(b.rows.Absorptions, merge.Absorption{Seq: 4, NodeID: "web", ProcessingKey: pkNow, Reason: merge.ReasonNoPolicy})
 	b.rows.AbsorbedSources = append(b.rows.AbsorbedSources, merge.AbsorbedSource{Seq: 4, Source: nw})
-	m := merge.Compute(&b.rows, pkNow)
+	m := merge.Compute(&b.rows, merge.SingleKey(pkNow))
 	if it := item(t, m, "ncrypt"); it.State != merge.StateUnverifiable || it.LastNs != 0 {
 		t.Fatalf("ncrypt %+v", it)
 	}
@@ -152,7 +152,7 @@ func TestNoTimeAndUnprocessedLatest(t *testing.T) {
 		t.Fatalf("unprocessed %+v", m.Unprocessed)
 	}
 	// 다른 처리 조건의 검출은 쓰지 않는다: 그 조건으로는 항목이 하나도 없다.
-	if other := merge.Compute(&b.rows, "pk-other"); len(other.Items) != 0 || len(other.Unprocessed) != 3 {
+	if other := merge.Compute(&b.rows, merge.SingleKey("pk-other")); len(other.Items) != 0 || len(other.Unprocessed) != 3 {
 		t.Fatalf("another processing key: %d items, %d unprocessed", len(other.Items), len(other.Unprocessed))
 	}
 }
@@ -172,7 +172,7 @@ func TestJVMUnitsGapsAndCarriedRuns(t *testing.T) {
 		{RunID: "run-2", Source: a, NodeID: "app", CarriedFromRun: "run-1", LinkedBy: "kim"},
 		{RunID: "run-2", Source: w, NodeID: "app", LinkedBy: "kim"},
 	}
-	m := merge.Compute(&b.rows, pkNow)
+	m := merge.Compute(&b.rows, merge.SingleKey(pkNow))
 	weak := map[string]bool{}
 	for _, u := range m.Units {
 		weak[u.UnitKey] = u.Weak
@@ -210,7 +210,7 @@ func TestEvidenceIsCombined(t *testing.T) {
 	b.detect(o1, merge.ItemAsset, "libssl", "f-usr", merge.DetectionSummary{FindingID: "f-usr", Path: "/usr/lib/libssl.so.3", Fingerprint: "old"})
 	b.detect(o2, merge.ItemAsset, "libssl", "f-usr", merge.DetectionSummary{FindingID: "f-usr", Path: "/usr/lib/libssl.so.3", Fingerprint: "new"})
 	b.detect(o1, merge.ItemAsset, "libssl", "f-opt", merge.DetectionSummary{FindingID: "f-opt", Path: "/opt/libssl.so.3", Fingerprint: "opt"})
-	m := merge.Compute(&b.rows, pkNow)
+	m := merge.Compute(&b.rows, merge.SingleKey(pkNow))
 	e := item(t, m, "web>db:5432")
 	if want := (merge.DetectionSummary{Count: 5, FirstSeenNs: 100, LastSeenNs: 400, Group: "X25519MLKEM768"}); e.Summary != want {
 		t.Fatalf("edge summary %+v", e.Summary)
@@ -219,7 +219,7 @@ func TestEvidenceIsCombined(t *testing.T) {
 	s3 := b.result("s3", "web", "network-collector", day(9))
 	b.detect(s3, merge.ItemEdge, "web>db:5432", "", merge.DetectionSummary{Count: 4, FirstSeenNs: 500, LastSeenNs: 600})
 	for _, r := range []merge.Rows{b.rows, reversed(b.rows)} {
-		if e := item(t, merge.Compute(&r, pkNow), "web>db:5432"); e.Summary != (merge.DetectionSummary{Count: 9, FirstSeenNs: 100, LastSeenNs: 600}) {
+		if e := item(t, merge.Compute(&r, merge.SingleKey(pkNow)), "web>db:5432"); e.Summary != (merge.DetectionSummary{Count: 9, FirstSeenNs: 100, LastSeenNs: 600}) {
 			t.Fatalf("the latest evidence has no group: %+v", e.Summary)
 		}
 	}
@@ -251,7 +251,7 @@ func TestRemovalScope(t *testing.T) {
 			compute := func() *merge.Merged {
 				r := b.rows
 				r.Removals = rows(t, s).Removals
-				return merge.Compute(&r, pkNow)
+				return merge.Compute(&r, merge.SingleKey(pkNow))
 			}
 			rm, err := s.AppendRemoval(ctx, merge.RemovalFor(item(t, compute(), e), "kim", "retired"))
 			if err != nil || rm.LatestNs != day(5) || len(rm.Scope) != 2 {
@@ -301,12 +301,12 @@ func TestRemovalWithoutTimeAndAcrossProcessingKeys(t *testing.T) {
 	ref := merge.DetectionRef{Source: s1, ProcessingKey: "pk-then", Kind: merge.ItemAsset, ItemKey: "libssl", EvidenceID: "f-ssl"}
 	b.rows.Removals = []merge.Removal{{Seq: 1, Action: merge.ActionRemove, Kind: merge.ItemAsset, ItemKey: "libssl", Scope: []merge.DetectionRef{ref},
 		LatestNs: day(3), Operator: "kim"}}
-	if m := merge.Compute(&b.rows, pkNow); !removed(m, "libssl") {
+	if m := merge.Compute(&b.rows, merge.SingleKey(pkNow)); !removed(m, "libssl") {
 		t.Fatal("a removal made under another processing key should still cover the same evidence")
 	}
 	nt := b.result("nt", "web", "openssl-collector", 0)
 	b.detect(nt, merge.ItemAsset, "libssl", "f-ssl", merge.DetectionSummary{})
-	if it := item(t, merge.Compute(&b.rows, pkNow), "libssl"); len(it.Evidence) != 1 || it.Evidence[0].Removal != merge.MarkIncomparable {
+	if it := item(t, merge.Compute(&b.rows, merge.SingleKey(pkNow)), "libssl"); len(it.Evidence) != 1 || it.Evidence[0].Removal != merge.MarkIncomparable {
 		t.Fatalf("no time: %+v", it.Evidence)
 	}
 
@@ -315,12 +315,12 @@ func TestRemovalWithoutTimeAndAcrossProcessingKeys(t *testing.T) {
 	c.detect(x, merge.ItemAsset, "ncrypt", "f-n", merge.DetectionSummary{})
 	c.rows.Removals = []merge.Removal{{Seq: 1, Action: merge.ActionRemove, Kind: merge.ItemAsset, ItemKey: "ncrypt",
 		Scope: []merge.DetectionRef{{Source: x}}, Operator: "kim"}}
-	if m := merge.Compute(&c.rows, pkNow); !removed(m, "ncrypt") {
+	if m := merge.Compute(&c.rows, merge.SingleKey(pkNow)); !removed(m, "ncrypt") {
 		t.Fatal("a source-only reference covers every finding of that result")
 	}
 	y := c.result("y", "web", "cng-collector", day(30))
 	c.detect(y, merge.ItemAsset, "ncrypt", "f-n", merge.DetectionSummary{})
-	if it := item(t, merge.Compute(&c.rows, pkNow), "ncrypt"); it.Evidence[0].Removal != merge.MarkIncomparable {
+	if it := item(t, merge.Compute(&c.rows, merge.SingleKey(pkNow)), "ncrypt"); it.Evidence[0].Removal != merge.MarkIncomparable {
 		t.Fatalf("a scope without time cannot hide anything new: %+v", it.Evidence)
 	}
 }
@@ -340,7 +340,7 @@ func TestLatestEmptyResultKeepsTheItemUnconfirmed(t *testing.T) {
 			if _, err := (&merge.Absorber{Store: s, Ledger: led}).AbsorbNode(ctx, "web-01"); err != nil {
 				t.Fatal(err)
 			}
-			m := merge.Compute(rows(t, s), pkOf(merge.Policy{}))
+			m := merge.Compute(rows(t, s), merge.SingleKey(pkOf(merge.Policy{})))
 			if len(m.Units) != 1 || !reflect.DeepEqual(m.Units[0].Latest, []merge.SourceID{idOf(s2)}) {
 				t.Fatalf("units %+v", m.Units)
 			}
@@ -394,7 +394,7 @@ func TestLatestRunCheckedTimeAndEvidenceObservations(t *testing.T) {
 	b.rows.AbsorbedSources = []merge.AbsorbedSource{{Seq: 9, Source: o1}, {Seq: 7, Source: o1}}
 
 	for _, r := range []merge.Rows{b.rows, reversed(b.rows)} {
-		m := merge.Compute(&r, pkNow)
+		m := merge.Compute(&r, merge.SingleKey(pkNow))
 		if it := item(t, m, "app/pay"); it.State != merge.StateDetected || it.RunUnverifiable || it.LastNs != day(5) {
 			t.Fatalf("deployment in the latest run: %+v", it)
 		}
@@ -423,7 +423,7 @@ func TestUnitStatesKeepAnExternalCBOMApart(t *testing.T) {
 	cbom := b.result("c1", "web", "cbom-import", day(3))
 	b.detect(run1, merge.ItemAsset, "web/libssl", "f-run", merge.DetectionSummary{})
 	b.detect(cbom, merge.ItemAsset, "web/libssl", "f-cbom", merge.DetectionSummary{})
-	it := item(t, merge.Compute(&b.rows, pkNow), "web/libssl")
+	it := item(t, merge.Compute(&b.rows, merge.SingleKey(pkNow)), "web/libssl")
 	want := []merge.UnitState{
 		{NodeID: "web", UnitKey: "cbom-import", Collector: "cbom-import", State: merge.StateDetected, LastNs: day(3), CheckedNs: day(3)},
 		{NodeID: "web", UnitKey: "openssl-collector", Collector: "openssl-collector", State: merge.StateNotConfirmed, Why: merge.WhyNotInLatest,
@@ -442,7 +442,7 @@ func TestExternalCNGResultsFollowTheSameRules(t *testing.T) {
 	b.detect(c1, merge.ItemAsset, "win/cng/ncrypt", "f-n", merge.DetectionSummary{})
 	b.detect(c1, merge.ItemAsset, "win/cng/bcrypt", "f-b", merge.DetectionSummary{})
 	b.detect(c2, merge.ItemAsset, "win/cng/bcrypt", "f-b", merge.DetectionSummary{})
-	m := merge.Compute(&b.rows, pkNow)
+	m := merge.Compute(&b.rows, merge.SingleKey(pkNow))
 	if it := item(t, m, "win/cng/bcrypt"); it.State != merge.StateDetected || it.RunUnverifiable {
 		t.Fatalf("bcrypt %+v", it)
 	}

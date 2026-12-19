@@ -19,6 +19,7 @@ import (
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/observerun"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/resultid"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/upstream"
 )
 
@@ -159,9 +160,16 @@ func absorbWith(w io.Writer, declPath string, policyPaths []string, orgName, ups
 	if resultsDir == "" {
 		return nil
 	}
-	rs, skipped, err := observerun.RunSources(resultsDir)
-	if err != nil {
-		return fmt.Errorf("reading the run record: %w (the observations above were written)", err)
+	rs, skipped, err := observerun.RunSources(resultsDir, hist.SourceResult)
+	switch {
+	case errors.Is(err, observerun.ErrSourceLookup):
+		// 원래 문구에는 연결 정보가 섞일 수 있어 분류만 적는다.
+		return fmt.Errorf("linking run sources stopped: %s: %s (the observations counted above were written; no run source was linked)",
+			observerun.ErrSourceLookup, upstream.Classify(err))
+	case errors.Is(err, resultid.ErrConflict):
+		return fmt.Errorf("linking run sources stopped: %w (the observations counted above were written; no run source was linked)", err)
+	case err != nil:
+		return fmt.Errorf("reading the run record: %w (the observations counted above were written; no run source was linked)", err)
 	}
 	for _, s := range skipped {
 		fmt.Fprintf(w, "run source not linked: %s\n", s)

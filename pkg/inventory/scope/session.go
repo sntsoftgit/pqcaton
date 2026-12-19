@@ -63,6 +63,8 @@ type Rule struct {
 	Lib     string `json:"lib,omitempty"`
 	AppKey  string `json:"app_key,omitempty"`
 	Note    string `json:"note,omitempty"`
+	// Node — 이 규칙이 걸리는 노드 ID(pqcota v0.27.0의 node 칸). 비면 모든 노드다. `*`는 실제 노드 ID `*`다.
+	Node string `json:"node,omitempty"`
 }
 
 // 변경의 종류. 화면이 이 값을 보고 그 언어의 말을 고른다.
@@ -100,7 +102,7 @@ func NewSession(layers []Layer, base *kscope.AssetPolicy, orgName string) Sessio
 			act = "exclude"
 		}
 		sf.Merged = append(sf.Merged, Rule{Action: act, Runtime: r.Runtime,
-			Lib: r.Lib, AppKey: r.AppKey, Note: r.Note})
+			Lib: r.Lib, AppKey: r.AppKey, Note: r.Note, Node: r.Node})
 	}
 	return sf
 }
@@ -153,7 +155,7 @@ func (s Session) Policy() *kscope.AssetPolicy {
 	for _, r := range s.Merged {
 		p.Rules = append(p.Rules, kscope.AssetRule{
 			Exclude: r.Action == "exclude", Runtime: r.Runtime,
-			Lib: r.Lib, AppKey: r.AppKey, Note: r.Note,
+			Lib: r.Lib, AppKey: r.AppKey, Note: r.Note, Node: r.Node,
 		})
 	}
 	return p

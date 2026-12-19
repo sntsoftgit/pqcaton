@@ -151,9 +151,16 @@ func activationNames(oldPath, outPath, policyPath, from string, old review.Sessi
 	}
 	base := strings.TrimSuffix(filepath.Base(oldPath), filepath.Ext(oldPath))
 	outBase := strings.TrimSuffix(filepath.Base(outPath), filepath.Ext(outPath))
-	pol := strings.TrimPrefix(from, "scope-policy-v1:")
+	// 지문 판 표지는 이름에 넣지 않는다(콜론). node 규칙이 있는 정책(v2)은 「v2-」를 붙여 v1 이름과 겹치지 않게 한다.
+	pol, isV2 := strings.CutPrefix(from, invscope.PolicyDigestPrefixV2)
+	if !isV2 {
+		pol = strings.TrimPrefix(from, invscope.PolicyDigestPrefix)
+	}
 	if len(pol) > 12 {
 		pol = pol[:12]
+	}
+	if isV2 {
+		pol = "v2-" + pol
 	}
 	pbase := strings.TrimSuffix(filepath.Base(policyPath), filepath.Ext(policyPath))
 	return filepath.Join(filepath.Dir(oldPath), base+".scope-activation-"+key+".json"),

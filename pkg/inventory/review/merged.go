@@ -32,8 +32,12 @@ type MergeRef struct {
 	Version string `json:"version"`
 	// DeclarationDigest — 세션을 연 선언의 지문(decl.DigestV1).
 	DeclarationDigest string `json:"declaration_digest"`
-	// ProcessingKey — 세션을 연 처리 조건(규칙 묶음 · 정책).
+	// ProcessingKey — 세션을 연 처리 조건(규칙 묶음 · 정책)의 대표 값(merge.Keys.Representative). 모든 노드가 같으면 그
+	// 처리 조건 자체라 v0.38.0까지의 세션과 같은 값이다. 확정 · 재검토는 이 값으로 견준다.
 	ProcessingKey string `json:"processing_key"`
+	// NodeProcessingKeys — 정책의 node 칸 때문에 처리 조건이 다른 노드의 키(merge.Keys.ByNode). 모든 노드가 같으면 없다. 옛 세션도
+	// 없으며 「모든 노드가 ProcessingKey 하나」로 읽는다. 대표 값이 이 목록을 담으므로 견주는 데는 쓰지 않고 기록으로 둔다.
+	NodeProcessingKeys map[string]string `json:"node_processing_keys,omitempty"`
 	// Nodes — 머지 대상 노드. 정렬해 둔다.
 	Nodes []string `json:"nodes"`
 	// BasisRule — 근거 계산식 판. 지금은 [BasisRuleMergeV1] 하나다.
@@ -97,7 +101,7 @@ func MergeRefOf(r *report.Result, d decl.Declaration) (*MergeRef, error) {
 	nodes := slices.Clone(r.Merge.Nodes)
 	slices.Sort(nodes)
 	return &MergeRef{Version: r.Merge.Version, DeclarationDigest: decl.DigestV1(d), ProcessingKey: r.Merge.ProcessingKey,
-		Nodes: slices.Compact(nodes), BasisRule: BasisRuleMergeV1}, nil
+		NodeProcessingKeys: r.Merge.Keys.NodeMap(), Nodes: slices.Compact(nodes), BasisRule: BasisRuleMergeV1}, nil
 }
 
 // FromMerged — 머지 기반 보고서(report.BuildMerged)로 세션을 세운다(설계안 5.11 셋째 단계). 항목 · 정책 결론 칸은

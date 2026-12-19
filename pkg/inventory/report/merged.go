@@ -190,7 +190,7 @@ func BuildMerged(ctx context.Context, store merge.Store, hist MergeHistory, d de
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", merge.ErrQueryFailed, err)
 	}
-	v, err := merge.Build(ctx, store, hist, targets, normalize.ProcessingKey(normalize.RulesetVersion, policy))
+	v, err := merge.Build(ctx, store, hist, targets, merge.CurrentKeys(policy))
 	if err != nil {
 		return nil, err
 	}

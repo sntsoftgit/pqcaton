@@ -80,7 +80,8 @@ type NodeView struct {
 type View struct {
 	Org           org.ID
 	Nodes         []string // 대상 노드(관측 쪽 이름), 정렬
-	ProcessingKey string
+	ProcessingKey string   // 대표 처리 조건(Keys.Representative)
+	Keys          Keys     // 노드별 처리 조건
 	Merged        *Merged
 	Upstream      []NodeView
 	// Unavailable — 머지가 쓴 결과 가운데 상류에서 원문을 더 읽을 수 없는 것(보존 정리로 원문 조회 불가). 요약과
@@ -292,7 +293,7 @@ func (v *View) LocationOf(d DetectionRecord) (Location, bool) {
 
 // Build — 대상 노드(관측 쪽 이름)의 머지를 만든다. 선언 노드와 그 observed_as를 관측 쪽 이름으로 펴는 것은 호출하는
 // 쪽의 일이다. 기록이 가리키는 번호가 이 이력에서 다른 관측의 것이면 머지를 돌려주지 않는다([ErrHistoryMismatch]).
-func Build(ctx context.Context, store Store, hist History, nodes []string, pk string) (*View, error) {
+func Build(ctx context.Context, store Store, hist History, nodes []string, keys Keys) (*View, error) {
 	if l, s := hist.Org(), store.Org(); l != s {
 		return nil, fmt.Errorf("%w (history: %s, merge store: %s)", ErrOrgMismatch, l, s)
 	}
@@ -329,20 +330,22 @@ func Build(ctx context.Context, store Store, hist History, nodes []string, pk st
 	rows := restrict(all, nodes)
 	// 머지는 흡수한 기록만으로 계산한다. 옛 관측의 항목도 흡수 때 보존한 스냅샷 기록에서 온다 - 상류의 스냅샷에서 매번
 	// 만들면 상류가 정리할 때 항목이 사라진다. 상류에서 읽은 것은 표시(흡수 안 됨, 원문 조회 불가, 정리)와 버전에만 쓴다.
-	v := &View{Org: store.Org(), Nodes: nodes, ProcessingKey: pk, Attempts: attempts, Merged: Compute(rows, pk)}
+	v := &View{Org: store.Org(), Nodes: nodes, ProcessingKey: keys.Representative(), Keys: keys, Attempts: attempts,
+		Merged: Compute(rows, keys)}
 	v.annotate(up, rows)
 	v.Version = version(v, up, rows)
 	var err error
-	if v.Locations, err = locate(hist, up, rows, pk); err != nil {
+	if v.Locations, err = locate(hist, up, rows, keys); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrQueryFailed, err)
 	}
 	return v, nil
 }
 
 // locate — 관리 자산 근거마다 그것을 같은 finding id · 같은 내용 지문으로 담은 스냅샷을 찾는다. 후보는 그 근거의 원천 결과를
-// 현재 처리 조건(pk)으로 재현해 흡수했고, 상류에서 일관되게 읽은 목록(up)에 있는 관측이다. 늦은 관측부터 보고 처음 맞는 것을
+// 현재 처리 조건(그 노드의 keys)으로 재현해 흡수했고, 상류에서 일관되게 읽은 목록(up)에 있는 관측이다. 늦은 관측부터 보고 처음 맞는 것을
 // 고른다. 스냅샷을 읽을 수 없거나(보존 정리) 어느 후보에도 같은 내용이 없으면 그 근거는 위치가 없다. 지문을 짐작하지 않는다.
-func locate(hist History, up *upstreamRead, rows *Rows, pk string) (map[EvidenceRef]Location, error) {
+func locate(hist History, up *upstreamRead, rows *Rows, keys Keys) (map[EvidenceRef]Location, error) {
+	pkOf := rows.keyOf(keys)
 	obs := map[int64]history.Observation{}
 	for _, list := range up.obs {
 		for _, o := range list {
@@ -351,7 +354,7 @@ func locate(hist History, up *upstreamRead, rows *Rows, pk string) (map[Evidence
 	}
 	current := map[int64]bool{}
 	for _, a := range rows.Absorptions {
-		if a.Reproduced && a.ProcessingKey == pk {
+		if a.Reproduced && a.ProcessingKey == keys.For(a.NodeID) {
 			if _, ok := obs[a.Seq]; ok {
 				current[a.Seq] = true
 			}
@@ -365,7 +368,7 @@ func locate(hist History, up *upstreamRead, rows *Rows, pk string) (map[Evidence
 	}
 	wanted := map[SourceID][]EvidenceRef{}
 	for _, d := range rows.Detections {
-		if d.ProcessingKey != pk || d.Kind != ItemAsset || !d.Managed || d.Summary.FindingID == "" || d.Summary.Fingerprint == "" {
+		if d.ProcessingKey != pkOf(d.Source) || d.Kind != ItemAsset || !d.Managed || d.Summary.FindingID == "" || d.Summary.Fingerprint == "" {
 			continue
 		}
 		ref := EvidenceRef{Source: d.Source, FindingID: d.Summary.FindingID, Fingerprint: d.Summary.Fingerprint}
@@ -607,7 +610,7 @@ func (v *View) annotate(up *upstreamRead, rows *Rows) {
 			for _, s := range up.sources[o.Seq] {
 				present[s] = true
 				switch {
-				case o.ProcessingKey != v.ProcessingKey:
+				case o.ProcessingKey != v.Keys.For(o.NodeID):
 				case excluded[o.Seq]:
 					setAside[s] = true
 				default:
@@ -710,13 +713,14 @@ func version(v *View, up *upstreamRead, rows *Rows) string {
 	for _, r := range rows.Results {
 		recs = append(recs, "result\x1f"+r.Source.String())
 	}
+	pkOf := rows.keyOf(v.Keys)
 	for _, p := range rows.Processing {
-		if p.ProcessingKey == v.ProcessingKey || p.ProcessingKey == LegacyProcessingKey {
+		if p.ProcessingKey == pkOf(p.Source) || p.ProcessingKey == LegacyProcessingKey {
 			recs = append(recs, "processing\x1f"+p.Source.String())
 		}
 	}
 	for _, d := range rows.Detections {
-		if d.ProcessingKey == v.ProcessingKey || d.ProcessingKey == LegacyProcessingKey {
+		if d.ProcessingKey == pkOf(d.Source) || d.ProcessingKey == LegacyProcessingKey {
 			recs = append(recs, fmt.Sprintf("detection\x1f%s\x1f%s\x1f%s\x1f%s", d.Source, d.Kind, d.ItemKey, d.EvidenceID))
 		}
 	}

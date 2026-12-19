@@ -458,7 +458,7 @@ func TestItemsOfAnUncoveredExclusionAreNotConfirmed(t *testing.T) {
 			absorbResult(t, led, s, "later", opensslResult("web-01", 1700000500, "libcrypto"))
 			check(build(t, s, led), merge.StandInLimited, merge.StateDetected, "")
 
-			other, err := merge.Build(ctx, s, led, []string{"web-01"}, pkOf(policyFile(t, ruleGnu)))
+			other, err := merge.Build(ctx, s, led, []string{"web-01"}, merge.SingleKey(pkOf(policyFile(t, ruleGnu))))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -561,7 +561,7 @@ func TestPrunedExclusion(t *testing.T) {
 
 	r := &merge.Rows{Absorptions: []merge.Absorption{{Seq: 7, NodeID: "web-01"}},
 		AbsorbExclusions: []merge.AbsorbExclusion{{Seq: 1, Action: merge.ExclusionExclude, NodeID: "web-01", ObservationSeq: 7}}}
-	if m := merge.Compute(r, pkNone); len(m.AbsorbExclusions) != 0 {
+	if m := merge.Compute(r, merge.SingleKey(pkNone)); len(m.AbsorbExclusions) != 0 {
 		t.Fatalf("an absorbed observation is not excluded: %+v", m.AbsorbExclusions)
 	}
 }
@@ -698,14 +698,15 @@ func TestExcludingOneOfTwoUnabsorbed(t *testing.T) {
 	}
 }
 
-// IC-MG79 — 제외 기록이 없는 조직의 머지 버전은 이 기능을 넣기 전과 같다. 값은 v0.36.0의 코드로 구했다.
+// IC-MG79 — 제외 기록이 없는 조직의 머지 버전은 이 기능을 넣기 전과 같다. 값은 v0.36.0의 코드로 구했다. 그때의 원장은 원천 결과를
+// v1 규칙으로 저장했으므로 같은 원장(v1Ledger)으로 적재한다.
 func TestVersionWithoutExclusionsIsUnchanged(t *testing.T) {
 	led := ledgerIn(t, "golden")
 	s, err := merge.NewMemStore("golden")
 	if err != nil {
 		t.Fatal(err)
 	}
-	twoResults(t, led)
+	twoResults(t, v1Ledger{led})
 	absorbAll(t, s, led)
 	if v := build(t, s, led).Version; v != "pqcaton-merge/v1:b0beeaee0be6fbb72d9f1ecb2340890d2a312cecb25d97ce06d7de39a0fb18a1" {
 		t.Fatalf("the merge version changed: %s", v)

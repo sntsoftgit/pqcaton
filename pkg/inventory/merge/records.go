@@ -349,6 +349,18 @@ const (
 	Processed
 )
 
+// keyOf — 원천 결과의 현재 처리 조건. 결과 기록의 노드로 keys에서 찾는다. 결과 기록이 없는 원천 결과는 Default다.
+func (r *Rows) keyOf(keys Keys) func(SourceID) string {
+	if keys.Uniform() {
+		return func(SourceID) string { return keys.Default }
+	}
+	node := map[SourceID]string{}
+	for _, res := range r.Results {
+		node[res.Source] = res.NodeID
+	}
+	return func(s SourceID) string { return keys.For(node[s]) }
+}
+
 // ProcessingOf — 원천 결과 src가 처리 조건 pk로 어떤 상태인지와, 처리했으면 검출 수. 재현하지 못했으면 그 흡수들의 이유도 준다.
 func (r *Rows) ProcessingOf(src SourceID, pk string) (state ProcessingState, detections int, reasons []string) {
 	for _, p := range r.Processing {
