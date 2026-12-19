@@ -96,7 +96,8 @@ source results changed in upstream v0.26.1 and the loading behavior changed in v
      earlier ingest on the same database.
   3. Then upgrade the collectors on the nodes (the v0.27.0 collectors that `pqcaton-collectors` fetches). An earlier ingest does not accept
      their signatures.
-  4. Upgrade pqcaton to v0.39.0, then resume what was stopped in 1.
+  4. Upgrade pqcaton to v0.39.0. Resume the screens, commands and scheduled jobs stopped in 1 only after each is upgraded to a version that
+     uses the v0.39.0 core. If only the commands are upgraded and a screen keeps an earlier core, absorbing from that screen still fails.
   5. Deploy a policy with a `node` column only after everything that reads the policy file (`pqcota-ingest`, pqcaton and screens built on its
      core) is upgraded.
 - **A policy without `node` rules gives the values of v0.38.0.** The policy digest, processing conditions, merge version, the session's
