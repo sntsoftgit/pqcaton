@@ -214,3 +214,25 @@ func TestUnloadedBeforeObservingAndMode(t *testing.T) {
 		t.Fatalf("nothing set: %+v", m)
 	}
 }
+
+// IC-MG105 — 같은 결과를 조건 X → Y → X로 적재하면 마지막 X는 되돌림 관측이다(pqcota v0.28.0부터 키는 직전 관측의 키로 만든다).
+// 작업 폴더는 그 되돌림 관측을 X의 적재로 보고, 첫 X가 아니라 가장 늦은 관측의 번호를 낸다.
+func TestWorkFolderFindsReturnObservation(t *testing.T) {
+	o := org.ID("wf-return")
+	led := ledgerIn(t, o)
+	x := policyFile(t, ruleSSL, ruleGnu)
+	y := policyFile(t, ruleGnu, ruleSSL)
+	a := opensslResult("web-01", 1700000100, "libcrypto")
+
+	ingestUnder(t, led, "x1", x, a)
+	first := lastSeq(t, led, "web-01")
+	ingestUnder(t, led, "y", y, a)
+	ingestUnder(t, led, "x2", x, a)
+	back := lastSeq(t, led, "web-01")
+	if back == first {
+		t.Fatal("going back to X did not make a new observation")
+	}
+	if n := workNode(t, led, x, a); n.Status != merge.LoadLoaded || n.ObservationSeq != back {
+		t.Fatalf("want loaded in the return observation %d (first X was %d): %+v", back, first, n)
+	}
+}

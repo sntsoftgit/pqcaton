@@ -196,11 +196,15 @@ func workNode(l WorkLedger, eng *reconcile.Engine, node string, group []*discove
 		return WorkNode{}, err
 	}
 	legacy := false
-	// 같은 집합을 같은 조건으로 처리한 관측: 기본 키의 관측, 그리고 그 조건으로 되돌린 재처리 관측(pqcota v0.27.0,
-	// history.ReturnObservationKey(기본 키, 그때 노드의 가장 최근 관측 번호)). 가장 늦은 것을 고른다.
+	// 같은 집합을 같은 조건으로 처리한 관측: 기본 키의 관측, 그리고 그 조건으로 되돌린 재처리 관측. 되돌림 키는 직전 관측의
+	// 키로 만든다(pqcota v0.28.0, history.ReturnObservationKeyV2). v0.27.0이 저장한 키는 직전 관측의 번호로 만들었다
+	// (history.ReturnObservationKey). 둘 다 견준다. 가장 늦은 것을 고른다.
 	returns := map[string]bool{}
 	for _, o := range obs {
 		returns[history.ReturnObservationKey(n.ObservationKey, o.Seq)] = true
+		if o.ObservationKey != "" {
+			returns[history.ReturnObservationKeyV2(n.ObservationKey, o.ObservationKey)] = true
+		}
 	}
 	for _, o := range obs {
 		if o.ObservationKey != "" && (o.ObservationKey == n.ObservationKey || returns[o.ObservationKey]) && o.Seq > n.ObservationSeq {
