@@ -74,9 +74,9 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
-## v0.39.0: Asset-scope rules that apply to one node, and the new identity of source results, with upstream pqcota v0.27.0 (2026-12-19)
+## v0.39.0: Asset-scope rules that apply to one node, and the new identity of source results, with upstream pqcota v0.27.0 (2026-12-20)
 
-**Apache-2.0 conversion: 2030-12-19** (four years from the release date)
+**Apache-2.0 conversion: 2030-12-20** (four years from the release date)
 
 **Goal**: take upstream pqcota v0.27.0. An asset-scope rule can apply to one node only
 ([pqcota#10](https://github.com/randyinthedev-hash/pqcota/issues/10)), and the merge, absorption and reconciliation follow the identity of
