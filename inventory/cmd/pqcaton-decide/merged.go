@@ -58,9 +58,11 @@ func mergedReport(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstre
 	if len(miss) > 0 {
 		return nil, fmt.Errorf("-merged needs %s", strings.Join(miss, " and "))
 	}
-	hist, err := openMergedHistory(os.Getenv(upstream.DSNEnv), uorg)
+	// 이력을 열지 못해도 머지는 기록 저장소만으로 만든다(이슈 #9). 미반영 확인만 「확인하지 못함」이 된다.
+	var hist absorbHistory
+	hist, err = openMergedHistory(os.Getenv(upstream.DSNEnv), uorg)
 	if err != nil {
-		return nil, err
+		hist = merge.Unreachable(org.ID(uorg), fmt.Errorf("%w: %s", merge.ErrHistoryUnreachable, upstream.Classify(err)))
 	}
 	defer hist.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), upstream.Timeout)
@@ -130,6 +132,7 @@ func sessionFromMerge(declPath, orgName, upstreamOrg, scopeAssets string) (*revi
 
 // warnMerged — 머지 세션을 열거나 다시 셀 때 사람이 알아야 하는 것: 흡수하지 않은 관측, 반영에서 제외한 관측, 처리하지 못한 결과, 원문 조회 불가.
 func warnMerged(r *report.Result) {
+	warnUnchecked(r)
 	if n := r.UnabsorbedCount(); n > 0 {
 		fmt.Fprintf(os.Stderr, "⚠ %d observation(s) in the pqcota history are not absorbed yet; this session cannot be finalized "+
 			"until they are (pqcaton-decide absorb), then rereview\n", n)
@@ -312,29 +315,51 @@ func newRoundMerged(oldPath, declPath, resultsDir, scopeAssets, orgName, upstrea
 	return nil
 }
 
+// warnUnchecked — pqcota 이력에서 미반영 관측을 확인하지 못했으면 알린다(이슈 #9). 머지는 기록 저장소만으로 만들었고 확정도
+// 막지 않는다. 확정하면 영수증에 확인하지 못한 것과 그 분류가 남는다.
+func warnUnchecked(r *report.Result) {
+	c := r.UpstreamCheck()
+	if c.Checked {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "⚠ observations not absorbed yet could not be checked in the pqcota history (%s: %s); the merge is built "+
+		"from the record store alone, and a finalization records that this was not checked\n", c.Class(), upstreamNote(c))
+}
+
+// upstreamNote — 확인하지 못한 까닭을 연결 정보 없이. 이 리포의 패키지가 만든 문장은 그대로, 드라이버 오류는 분류로.
+func upstreamNote(c merge.UpstreamCheck) string {
+	if errors.Is(c.Err, merge.ErrQueryFailed) && !errors.Is(c.Err, merge.ErrHistoryUnreachable) {
+		return merge.ErrQueryFailed.Error() + ": " + upstream.Classify(c.Err)
+	}
+	if c.Err == nil {
+		return "not checked"
+	}
+	return c.Err.Error()
+}
+
 // checkMergedClose — 머지 기반 세션의 확정 검사. 머지를 조회 전용으로 다시 만들어 세션의 기록과 견준다([review.CheckMerge]).
-// 결과 폴더 세션은 그냥 지나간다. 조회가 실패하면 확정하지 않는다: 지금의 머지를 모르면 세션이 맞는지도 모른다.
-func checkMergedClose(sf review.Session, declPath, orgName, upstreamOrg, scopeAssets string) error {
+// 결과 폴더 세션은 그냥 지나간다(nil). 기록 저장소를 읽지 못하면 확정하지 않는다: 지금의 머지를 모르면 세션이 맞는지도 모른다.
+// pqcota 이력은 미반영 확인에만 쓰고, 확인하지 못해도 확정한다(이슈 #9). 돌려주는 값은 영수증에 적을 머지다.
+func checkMergedClose(sf review.Session, declPath, orgName, upstreamOrg, scopeAssets string) (*store.ReceiptMerge, error) {
 	if sf.Merge == nil {
-		return nil
+		return nil, nil
 	}
 	if declPath == "" {
-		return fmt.Errorf("%w: a session opened from the merge needs -decl <declaration.json> to be finalized", review.ErrMergeStale)
+		return nil, fmt.Errorf("%w: a session opened from the merge needs -decl <declaration.json> to be finalized", review.ErrMergeStale)
 	}
 	in, err := loadMerged(declPath, scopeAssets, orgName, upstreamOrg)
-	if errors.Is(err, merge.ErrHistoryMismatch) { // 재검토로 풀리지 않는다
-		return fmt.Errorf("%w; nothing was finalized", err)
-	}
 	if err != nil {
-		return fmt.Errorf("%w: rebuilding the merge failed, so the session cannot be checked: %v", review.ErrMergeStale, err)
+		return nil, fmt.Errorf("%w: rebuilding the merge failed, so the session cannot be checked: %v", review.ErrMergeStale, err)
 	}
 	now, err := review.MergeRefOf(in.report, in.decl)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := review.CheckMerge(sf, now, in.report.UnabsorbedCount()); err != nil {
-		return err
+		return nil, err
 	}
+	warnUnchecked(in.report)
 	warnExclusions(in.report)
-	return nil
+	c := in.report.UpstreamCheck()
+	return &store.ReceiptMerge{Version: now.Version, UpstreamChecked: c.Checked, UpstreamNotChecked: c.Class()}, nil
 }

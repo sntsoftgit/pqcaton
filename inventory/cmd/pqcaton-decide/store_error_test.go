@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -43,7 +44,8 @@ func (deniedHistory) SourceResult(string, string) (*history.SourceResult, error)
 }
 
 // IC-MG92 — **권한 오류는 권한이 빠진 저장소를 가리킨다.** 기록 저장소에 쓰지 못하면(흡수) 또는 읽지 못하면(흡수 · 머지 세션) pqcaton
-// 기록 저장소를, 이력을 읽지 못하면 pqcota 이력을 든다. 드라이버 문구는 싣지 않는다.
+// 기록 저장소를, 이력을 읽지 못하면 pqcota 이력을 든다(머지 세션에서는 멈추지 않고 미반영 확인에 실패한 까닭으로, 이슈 #9).
+// 드라이버 문구는 싣지 않는다.
 func TestPrivilegeErrorsNameTheRightStore(t *testing.T) {
 	led, st := absorbWorld(t)
 	declPath := writeFile(t, "declaration.json", `{"scope":["web-01"],"nodes":[{"name":"web-01","ips":[]}]}`)
@@ -51,6 +53,17 @@ func TestPrivilegeErrorsNameTheRightStore(t *testing.T) {
 	hist := openAbsorbHistory
 	runAbsorb := func() error { return absorb(&bytes.Buffer{}, declPath, nil, "local", "") }
 	open := func() error { _, err := loadMerged(declPath, "", "local", ""); return err }
+	// 머지 세션은 이력을 읽지 못해도 멈추지 않는다(이슈 #9). 미반영 확인에 실패한 까닭이 이력을 가리키는지 본다.
+	openCheck := func() error {
+		in, err := loadMerged(declPath, "", "local", "")
+		if err != nil {
+			return err
+		}
+		if c := in.report.UpstreamCheck(); !c.Checked {
+			return errors.New(upstreamNote(c))
+		}
+		return nil
+	}
 	for _, c := range []struct {
 		name        string
 		store       absorbStore
@@ -62,7 +75,7 @@ func TestPrivilegeErrorsNameTheRightStore(t *testing.T) {
 		{"absorb cannot read the records", deniedStore{memMerge{st}, true}, false, runAbsorb, merge.ClassStoreNoPrivilege, upstream.ClassNoPrivilege},
 		{"a merged session cannot read the records", deniedStore{memMerge{st}, true}, false, open, merge.ClassStoreNoPrivilege, upstream.ClassNoPrivilege},
 		{"absorb cannot read the history", memMerge{st}, true, runAbsorb, upstream.ClassNoPrivilege, merge.ClassStoreNoPrivilege},
-		{"a merged session cannot read the history", memMerge{st}, true, open, upstream.ClassNoPrivilege, merge.ClassStoreNoPrivilege},
+		{"a merged session cannot read the history", memMerge{st}, true, openCheck, upstream.ClassNoPrivilege, merge.ClassStoreNoPrivilege},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			openAbsorbStore = func(context.Context, string, org.ID) (absorbStore, error) { return c.store, nil }

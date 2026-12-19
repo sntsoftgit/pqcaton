@@ -112,9 +112,28 @@ func (a *Absorber) sameOrg() error {
 	return nil
 }
 
+// bound — 이력 번호를 기록 번호로 옮긴 원장을 단 사본([bindLedger], 이슈 #9). 복원하지 않은 이력이면 그대로다.
+func (a *Absorber) bound(ctx context.Context) (*Absorber, error) {
+	rows, err := a.Store.Rows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	l, _, err := bindLedger(a.Ledger, rows)
+	if err != nil {
+		return nil, queryFailed(err)
+	}
+	b := *a
+	b.Ledger = l
+	return &b, nil
+}
+
 // AbsorbNode — 노드의 관측을 seq 차례로 흡수한다. 노드의 기록이 이 이력의 것이 아니면 쓰기 전에 ErrHistoryMismatch로 멈춘다. 반영 제외가 유효한 관측은 건너뛰고 Outcome.Excluded로 알린다.
 func (a *Absorber) AbsorbNode(ctx context.Context, node string) ([]Outcome, error) {
 	if err := a.sameOrg(); err != nil {
+		return nil, err
+	}
+	a, err := a.bound(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if err := CheckHistory(ctx, a.Store, a.Ledger, []string{node}); err != nil {
@@ -154,6 +173,10 @@ func (a *Absorber) AbsorbNode(ctx context.Context, node string) ([]Outcome, erro
 // 관측 하나를 직접 불러도 ErrHistoryMismatch다. 번호 하나만 견주면 되돌린 이력에 남은 관측은 모두 맞아 보인다.
 func (a *Absorber) Absorb(ctx context.Context, seq int64) (Outcome, error) {
 	if err := a.sameOrg(); err != nil {
+		return Outcome{}, err
+	}
+	a, err := a.bound(ctx)
+	if err != nil {
 		return Outcome{}, err
 	}
 	obs, err := a.Ledger.Observation(seq)
@@ -214,8 +237,12 @@ func (a *Absorber) input(obs *history.Observation) (*AbsorbInput, error) {
 			return nil, queryFailed(err)
 		}
 		abs.Reason = ReasonLegacy
+		pres, err := preserve(a.Ledger, obs, nil, snap)
+		if err != nil {
+			return nil, err
+		}
 		if snap == nil { // 흡수하기 전에 정리됐다: 보존할 것이 없다
-			return &AbsorbInput{Absorption: abs}, nil
+			return &AbsorbInput{Absorption: abs, Preserved: pres}, nil
 		}
 		abs.SnapshotDigest = history.ContentHashV1(snap)
 		eng, err := reconcile.For(a.Store.Org())
@@ -228,14 +255,26 @@ func (a *Absorber) input(obs *history.Observation) (*AbsorbInput, error) {
 		return &AbsorbInput{Absorption: abs, Sources: []SourceID{id},
 			Results:    []ResultRecord{{Source: id, NodeID: obs.NodeID}},
 			Processing: []ProcessingRecord{{Source: id, ProcessingKey: LegacyProcessingKey, Ruleset: obs.RulesetVersion, Detections: len(ds)}},
-			Detections: ds}, nil
+			Detections: ds, Preserved: pres}, nil
 	}
 
-	ids, recs, results, err := a.sources(obs)
+	ids, recs, full, err := a.sources(obs)
 	if err != nil {
 		return nil, err
 	}
-	in := &AbsorbInput{Sources: ids, Results: recs}
+	results := make([]*discoveryv1.CollectionResult, len(full))
+	for i, f := range full {
+		results[i] = f.Result
+	}
+	snap, err := a.Ledger.ByID(obs.SnapshotID)
+	if err != nil {
+		return nil, queryFailed(err)
+	}
+	pres, err := preserve(a.Ledger, obs, full, snap)
+	if err != nil {
+		return nil, err
+	}
+	in := &AbsorbInput{Sources: ids, Results: recs, Preserved: pres}
 
 	pol, reason := a.reproduce(obs)
 	if reason != "" {
@@ -261,8 +300,8 @@ func (a *Absorber) input(obs *history.Observation) (*AbsorbInput, error) {
 	return in, nil
 }
 
-// sources — 관측이 담은 원천 결과의 식별 · 기록 · 원문. 하나라도 읽지 못하면 ErrLedgerChanged다.
-func (a *Absorber) sources(obs *history.Observation) (ids []SourceID, recs []ResultRecord, results []*discoveryv1.CollectionResult, err error) {
+// sources — 관측이 담은 원천 결과의 식별 · 기록 · 원문(메타 포함). 하나라도 읽지 못하면 ErrLedgerChanged다.
+func (a *Absorber) sources(obs *history.Observation) (ids []SourceID, recs []ResultRecord, results []*history.SourceResult, err error) {
 	refs, err := a.Ledger.ObservationSources(obs.Seq)
 	if err != nil {
 		return nil, nil, nil, queryFailed(err)
@@ -289,7 +328,7 @@ func (a *Absorber) sources(obs *history.Observation) (ids []SourceID, recs []Res
 		}
 		ids = append(ids, id)
 		recs = append(recs, rec)
-		results = append(results, full.Result)
+		results = append(results, full)
 	}
 	return ids, recs, results, nil
 }

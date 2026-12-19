@@ -389,7 +389,11 @@ func (e *Excluder) prepare(ctx context.Context, seq int64) (AbsorbExclusion, err
 	if err := a.sameOrg(); err != nil {
 		return none, err
 	}
-	obs, err := e.Ledger.Observation(seq)
+	a, err := a.bound(ctx)
+	if err != nil {
+		return none, err
+	}
+	obs, err := a.Ledger.Observation(seq)
 	if err != nil {
 		return none, queryFailed(err)
 	}
@@ -397,7 +401,7 @@ func (e *Excluder) prepare(ctx context.Context, seq int64) (AbsorbExclusion, err
 		return none, fmt.Errorf("%w: observation %d is not in the history of organization %s", ErrExclusionTarget, seq, e.Store.Org())
 	}
 	// 기록이 이 이력의 것인지부터 본다. 아니면 흡수 · 재현 여부를 말할 수 없다.
-	if err := CheckHistory(ctx, e.Store, e.Ledger, []string{obs.NodeID}); err != nil {
+	if err := CheckHistory(ctx, e.Store, a.Ledger, []string{obs.NodeID}); err != nil {
 		return none, err
 	}
 	if isLegacy(*obs) {
@@ -423,7 +427,8 @@ func (e *Excluder) prepare(ctx context.Context, seq int64) (AbsorbExclusion, err
 	if len(ids) == 0 {
 		return none, fmt.Errorf("%w: observation %d lists no source", ErrLedgerChanged, seq)
 	}
-	for i, res := range results {
+	for i, full := range results {
+		res := full.Result
 		// 구성 요소 수는 정책을 적용하기 전의 것이다. 정책이 뺄 자산도 근거다.
 		fs, err := normalize.DeriveFindings(res, "", "")
 		if err != nil {

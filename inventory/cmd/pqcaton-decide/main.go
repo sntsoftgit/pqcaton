@@ -155,6 +155,17 @@ const usage = `usage:
         that nothing covers are shown as not confirmed. The exclusion is kept in the reports and changes the
         merge version, so sessions opened from the merge need a rereview. It is not a removal of an item
 
+  pqcaton-decide restore-history [-dry-run] [-allow-before-retention] [-scope-assets <csv>] [-org <name>] [-upstream-org <name>]
+        Restore the pqcota history (PQCOTA_DSN, an account that can write) from the originals the pqcaton record
+        store (PQCATON_DSN) kept when it absorbed them, after the history was lost. Each node's observations are
+        restored in their original order with their observation keys; pqcota numbers them again, and the record
+        store keeps the pairs so the merge, absorb and exclusions keep using the original numbers. Observations
+        without a kept original (loaded without sources, absorbed before v0.40.0, excluded) are left out and
+        listed with the reason. Running it again continues where it stopped. At the end it checks that every
+        restored observation is in the history with its key and snapshot, in order, and that nothing of those
+        nodes is left unabsorbed. -dry-run lists what would be restored and left out, and writes nothing.
+        -allow-before-retention also restores observations older than a retention cut of the history
+
   pqcaton-decide cancel-exclusion <exclusion> -operator <name> -reason <text> [-org <name>]
         Cancel an exclusion by its number. The exclusion stays on record. If the observation is still in the
         pqcota history, it blocks finalizing again until it is absorbed
@@ -205,9 +216,10 @@ func main() {
 	scopeSession := fs.String("scope-session", "", "activate-scope: the asset scope session that finalized -candidate")
 	_ = fs.Bool("verify-upstream", false, "baseline, activate-scope: accepted for compatibility; the pqcota history reconciliation always runs (PQCOTA_DSN)")
 	confirmIngest := fs.Bool("confirm-ingest", false, "baseline, activate-scope: no longer supported (an operator statement does not replace the pqcota history reconciliation)")
-	upstreamOrg := fs.String("upstream-org", "", "baseline, activate-scope, absorb, exclude-observation, open -merged, new-round -merged, rereview, close of a merged session: organization in the pqcota history; must be -org (the default), any other value is refused before the lookup")
+	upstreamOrg := fs.String("upstream-org", "", "baseline, activate-scope, absorb, exclude-observation, restore-history, open -merged, new-round -merged, rereview, close of a merged session: organization in the pqcota history; must be -org (the default), any other value is refused before the lookup")
 	merged := fs.Bool("merged", false, "open, new-round, delta: reconcile the merge (pqcaton-report -merged) instead of a results folder or this machine")
-	dry := fs.Bool("dry-run", false, "activate-scope: check the local preconditions only; write nothing and do not look upstream. exclude-observation: show what would be recorded; write nothing")
+	dry := fs.Bool("dry-run", false, "activate-scope: check the local preconditions only; write nothing and do not look upstream. exclude-observation: show what would be recorded; write nothing. restore-history: list what would be restored; write nothing")
+	allowBeforeRetention := fs.Bool("allow-before-retention", false, "restore-history: also restore observations older than a retention cut of the pqcota history")
 	operator := fs.String("operator", "", "exclude-observation, cancel-exclusion: who decides")
 	reason := fs.String("reason", "", "exclude-observation, cancel-exclusion: why")
 	confirm := fs.String("confirm", "", "exclude-observation: the fingerprint -dry-run printed")
@@ -282,6 +294,8 @@ func main() {
 		need(1)
 		err = excludeObservation(os.Stdout, excludeArgs{seq: pos[0], policies: pos[1:], scopeAssets: *scopeAssets, orgName: *orgName,
 			upstreamOrg: *upstreamOrg, operator: *operator, reason: *reason, confirm: *confirm, dry: *dry})
+	case "restore-history":
+		err = restoreHistory(os.Stdout, *orgName, *upstreamOrg, *scopeAssets, *allowBeforeRetention, *dry)
 	case "cancel-exclusion":
 		need(1)
 		err = cancelExclusion(os.Stdout, pos[0], *orgName, *operator, *reason)
@@ -461,7 +475,7 @@ func closeSession(path, judgmentPath, orgName, out, stateDir, scopeAssets, declP
 	if err := review.CheckScopePolicy(sf, active); err != nil {
 		return err
 	}
-	if err := checkMergedClose(sf, declPath, orgName, upstreamOrg, scopeAssets); err != nil {
+	if _, err := checkMergedClose(sf, declPath, orgName, upstreamOrg, scopeAssets); err != nil {
 		return err
 	}
 	// **관문은 review.Finalize 하나다.** 화면도 같은 것을 쓴다 — 관문이 둘이면 언젠가
@@ -572,7 +586,8 @@ func closeToFile(path, judgmentPath, orgName, out, stateDir, scopeAssets, declPa
 			return store.Parts{}, err
 		}
 		// 머지 기반 세션이면 지금의 머지와 견준다. 잠금 안에서 해야 견준 세션과 쓰는 세션이 같다.
-		if err := checkMergedClose(sf, declPath, orgName, upstreamOrg, scopeAssets); err != nil {
+		merged, err := checkMergedClose(sf, declPath, orgName, upstreamOrg, scopeAssets)
+		if err != nil {
 			return store.Parts{}, err
 		}
 		o, err := review.Outputs(sf, orgName, withJudg, time.Now().Unix())
@@ -585,7 +600,7 @@ func closeToFile(path, judgmentPath, orgName, out, stateDir, scopeAssets, declPa
 		}
 		written = o
 		// 대조가 통과한 지문만 계획과 형식 2 영수증의 근거로 쓴다.
-		parts := store.Parts{PayloadSHA256: p, ScopePolicy: active, Replace: []store.Change{
+		parts := store.Parts{PayloadSHA256: p, ScopePolicy: active, Merge: merged, Replace: []store.Change{
 			{Path: path, Content: o.Session}, {Path: out, Content: o.Plan, Backup: true}}}
 		if withJudg && len(o.Judgments) > 0 {
 			parts.Append = []store.Addition{{Path: judgmentPath, Data: o.Judgments}}

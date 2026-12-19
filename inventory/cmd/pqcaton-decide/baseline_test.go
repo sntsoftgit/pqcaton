@@ -98,7 +98,7 @@ func TestV038BaselineAndOldSession(t *testing.T) {
 	if !reflect.DeepEqual(was.Merge, b.Session.Merge) {
 		t.Errorf("the v0.38.0 session's merge record %+v differs from the one made now %+v", was.Merge, b.Session.Merge)
 	}
-	if err := checkMergedClose(was, decl, "local", "", pol); err != nil {
+	if _, err := checkMergedClose(was, decl, "local", "", pol); err != nil {
 		t.Errorf("the v0.38.0 session does not pass the close check: %v", err)
 	}
 

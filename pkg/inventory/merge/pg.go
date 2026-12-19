@@ -9,17 +9,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
 )
 
-// 표 여덟(설계안 5.9, 관측 반영 제외는 이슈 #7). 모두 추가만 한다 - 쓰기 계정에는 INSERT와 SELECT, 조회 계정에는 SELECT만 준다.
+// 표 열하나(설계안 5.9, 관측 반영 제외는 이슈 #7, 보존 셋은 이슈 #9). 모두 추가만 한다 - 쓰기 계정에는 INSERT와 SELECT, 조회 계정에는 SELECT만 준다.
 // UPDATE · DELETE는 어느 계정에도 주지 않는다. 표 사이의 참조는 외래 키로 건다: 처리 행은 결과 행이,
 // 검출 행은 처리 행이 있어야 선다. 실행 출처는 적재 전에도 연결할 수 있어 결과 행을 참조하지 않는다.
 const mergeSchemaSQL = `
@@ -148,6 +151,54 @@ CREATE TABLE IF NOT EXISTS pqcaton_merge_absorb_exclusions (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_pqcaton_merge_exclusion_cancel_once
     ON pqcaton_merge_absorb_exclusions (org, cancel_of) WHERE action = 'cancel';
+CREATE TABLE IF NOT EXISTS pqcaton_merge_observations (
+    org              TEXT NOT NULL,
+    seq              BIGINT NOT NULL,
+    node_id          TEXT NOT NULL,
+    observation_key  TEXT NOT NULL,
+    processing_key   TEXT NOT NULL,
+    ruleset          TEXT NOT NULL,
+    sources_key      TEXT NOT NULL,
+    loaded_at        TIMESTAMPTZ NOT NULL,
+    reprocess_of_key TEXT NOT NULL,
+    from_seq         BIGINT NOT NULL,
+    from_key         TEXT NOT NULL,
+    return_unknown   BOOLEAN NOT NULL,
+    snapshot_id      TEXT NOT NULL,
+    snapshot_digest  TEXT NOT NULL,
+    attempts         JSONB NOT NULL,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, seq),
+    FOREIGN KEY (org, seq) REFERENCES pqcaton_merge_absorptions (org, seq)
+);
+CREATE TABLE IF NOT EXISTS pqcaton_merge_source_originals (
+    org          TEXT NOT NULL,
+    hash_rule    TEXT NOT NULL,
+    result_hash  TEXT NOT NULL,
+    node_id      TEXT NOT NULL,
+    collector    TEXT NOT NULL,
+    collected_at TIMESTAMPTZ,
+    stored_at    TIMESTAMPTZ NOT NULL,
+    result       BYTEA NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, hash_rule, result_hash)
+);
+CREATE TABLE IF NOT EXISTS pqcaton_merge_snapshot_originals (
+    org        TEXT NOT NULL,
+    digest     TEXT NOT NULL,
+    snapshot   BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, digest)
+);
+CREATE TABLE IF NOT EXISTS pqcaton_merge_epoch_pairs (
+    org         TEXT NOT NULL,
+    base        BIGINT NOT NULL CHECK (base > 0),
+    history_seq BIGINT NOT NULL CHECK (history_seq > 0),
+    record_seq  BIGINT NOT NULL CHECK (record_seq > 0 AND record_seq < base),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, base, history_seq),
+    UNIQUE (org, base, record_seq)
+);
 `
 
 // mergeTables — 표마다 이 판이 읽고 쓰는 열. 스키마 확인은 이것으로 열이 다 있는지 센다.
@@ -167,9 +218,15 @@ var mergeTables = map[string][]string{
 	"pqcaton_merge_absorb_exclusions": {"seq", "org", "action", "node_id", "observation_seq", "observation_key",
 		"observed_processing_key", "observed_ruleset", "processing_key", "ruleset", "not_reproduced", "policy_sha256", "targets",
 		"fingerprint", "cancel_of", "operator", "reason", "created_at"},
+	"pqcaton_merge_observations": {"org", "seq", "node_id", "observation_key", "processing_key", "ruleset", "sources_key",
+		"loaded_at", "reprocess_of_key", "from_seq", "from_key", "return_unknown", "snapshot_id", "snapshot_digest", "attempts",
+		"created_at"},
+	"pqcaton_merge_source_originals":   {"org", "hash_rule", "result_hash", "node_id", "collector", "collected_at", "stored_at", "result", "created_at"},
+	"pqcaton_merge_snapshot_originals": {"org", "digest", "snapshot", "created_at"},
+	"pqcaton_merge_epoch_pairs":        {"org", "base", "history_seq", "record_seq", "created_at"},
 }
 
-// TableNames — 여덟 표의 이름(정해진 순서). 권한 안내와 시험이 쓴다.
+// TableNames — 표의 이름(정해진 순서). 권한 안내와 시험이 쓴다.
 func TableNames() []string {
 	out := make([]string, 0, len(mergeTables))
 	for t := range mergeTables {
@@ -179,7 +236,7 @@ func TableNames() []string {
 	return out
 }
 
-// rlsSQL — 판정 표와 같은 행 수준 보안을 여덟 표에 건다. FORCE가 없으면 표 소유자가 예외가 된다.
+// rlsSQL — 판정 표와 같은 행 수준 보안을 모든 표에 건다. FORCE가 없으면 표 소유자가 예외가 된다.
 func rlsSQL() string {
 	s := ""
 	for _, t := range TableNames() {
@@ -363,7 +420,28 @@ func (p *PgStore) Absorb(ctx context.Context, in *AbsorbInput) (bool, error) {
 			&was.ruleset, &was.digest); err != nil {
 			return false, fmt.Errorf("absorbing observation %d: %w", a.Seq, err)
 		}
-		return false, mismatch(p.org, a.Seq, MismatchAbsorption, was, a.identity())
+		if err := mismatch(p.org, a.Seq, MismatchAbsorption, was, a.identity()); err != nil {
+			return false, err
+		}
+		// 이미 흡수됨. 보존 자료가 없던 기록이면(「이력 필요」) 이것만 채운다.
+		if in.Preserved == nil {
+			return false, nil
+		}
+		var have bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pqcaton_merge_observations WHERE org=$1 AND seq=$2)`,
+			p.org, a.Seq).Scan(&have); err != nil {
+			return false, fmt.Errorf("absorbing observation %d: %w", a.Seq, err)
+		}
+		if have {
+			return false, nil
+		}
+		if err := p.insertPreserved(ctx, tx, in.Preserved); err != nil {
+			return false, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return false, fmt.Errorf("preserving observation %d: %w", a.Seq, err)
+		}
+		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("absorbing observation %d: %w", a.Seq, err)
@@ -436,10 +514,176 @@ func (p *PgStore) Absorb(ctx context.Context, in *AbsorbInput) (bool, error) {
 	if err := p.fail("detections"); err != nil {
 		return false, err
 	}
+	if in.Preserved != nil {
+		if err := p.insertPreserved(ctx, tx, in.Preserved); err != nil {
+			return false, err
+		}
+		if err := p.fail("preserved"); err != nil {
+			return false, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return false, fmt.Errorf("absorbing observation %d: %w", a.Seq, err)
 	}
 	return true, nil
+}
+
+// insertPreserved — 보존 자료를 흡수 트랜잭션 안에서 쓴다. 원문은 같은 식별 · 같은 지문이면 한 번만 쓴다. 원천 결과는 키 순서로
+// 쓴다(흡수 행과 같은 까닭).
+func (p *PgStore) insertPreserved(ctx context.Context, tx pgx.Tx, pr *Preservation) error {
+	o := pr.Observation
+	srcs := slices.Clone(pr.Sources)
+	slices.SortFunc(srcs, func(a, b PreservedSource) int { return cmpSource(a.Source, b.Source) })
+	for _, s := range srcs {
+		raw, err := encodeResult(s.Result)
+		if err != nil {
+			return err
+		}
+		var at any
+		if !s.CollectedAt.IsZero() {
+			at = s.CollectedAt
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO pqcaton_merge_source_originals
+			(org, hash_rule, result_hash, node_id, collector, collected_at, stored_at, result)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
+			p.org, s.Source.HashRule, s.Source.Hash, s.NodeID, s.Collector, at, s.StoredAt, raw); err != nil {
+			return fmt.Errorf("preserving result %s: %w", s.Source, err)
+		}
+	}
+	if pr.Snapshot != nil {
+		raw, err := encodeSnapshot(pr.Snapshot)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO pqcaton_merge_snapshot_originals (org, digest, snapshot)
+			VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, p.org, o.SnapshotDigest, raw); err != nil {
+			return fmt.Errorf("preserving the snapshot of observation %d: %w", o.Seq, err)
+		}
+	}
+	atts, err := json.Marshal(nonNilAttempts(o.Attempts))
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO pqcaton_merge_observations
+		(org, seq, node_id, observation_key, processing_key, ruleset, sources_key, loaded_at, reprocess_of_key, from_seq, from_key,
+		 return_unknown, snapshot_id, snapshot_digest, attempts)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		p.org, o.Seq, o.NodeID, o.ObservationKey, o.ProcessingKey, o.Ruleset, o.SourcesKey, o.LoadedAt, o.ReprocessOfKey, o.FromSeq,
+		o.FromKey, o.ReturnUnknown, o.SnapshotID, o.SnapshotDigest, atts); err != nil {
+		return fmt.Errorf("preserving observation %d: %w", o.Seq, err)
+	}
+	return nil
+}
+
+func nonNilAttempts(a []PreservedAttempt) []PreservedAttempt {
+	if a == nil {
+		return []PreservedAttempt{}
+	}
+	return a
+}
+
+// PreservedSources — Store.
+func (p *PgStore) PreservedSources(ctx context.Context, ids []SourceID) (map[SourceID]PreservedSource, error) {
+	out := map[SourceID]PreservedSource{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rules := make([]string, len(ids))
+	hashes := make([]string, len(ids))
+	for i, id := range ids {
+		rules[i], hashes[i] = id.HashRule, id.Hash
+	}
+	rows, err := p.pool.Query(ctx, `SELECT s.hash_rule, s.result_hash, s.node_id, s.collector, s.collected_at, s.stored_at, s.result
+		FROM pqcaton_merge_source_originals s JOIN unnest($2::text[], $3::text[]) AS w(hash_rule, result_hash)
+		  ON s.hash_rule = w.hash_rule AND s.result_hash = w.result_hash
+		WHERE s.org=$1`, p.org, rules, hashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var s PreservedSource
+		var at *time.Time
+		var raw []byte
+		if err := rows.Scan(&s.Source.HashRule, &s.Source.Hash, &s.NodeID, &s.Collector, &at, &s.StoredAt, &raw); err != nil {
+			return nil, err
+		}
+		if at != nil {
+			s.CollectedAt = at.UTC()
+		}
+		s.StoredAt = s.StoredAt.UTC()
+		if s.Result, err = decodeResult(s.Source, raw); err != nil {
+			return nil, err
+		}
+		out[s.Source] = s
+	}
+	return out, rows.Err()
+}
+
+// PreservedSnapshots — Store.
+func (p *PgStore) PreservedSnapshots(ctx context.Context, digests []string) (map[string]*history.Snapshot, error) {
+	out := map[string]*history.Snapshot{}
+	if len(digests) == 0 {
+		return out, nil
+	}
+	rows, err := p.pool.Query(ctx, `SELECT digest, snapshot FROM pqcaton_merge_snapshot_originals WHERE org=$1 AND digest = ANY($2)`,
+		p.org, digests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		var raw []byte
+		if err := rows.Scan(&d, &raw); err != nil {
+			return nil, err
+		}
+		if out[d], err = decodeSnapshot(d, raw); err != nil {
+			return nil, err
+		}
+	}
+	return out, rows.Err()
+}
+
+// RecordEpoch — Store. 짝을 한 행씩 INSERT만 한다(이 저장소는 어느 계정에도 UPDATE를 주지 않는다). 잠근 뒤 같은 Base의 짝을
+// 읽어 [mergeEpoch]로 견주므로, 이미 있는 짝과 어긋나는 짝은 쓰지 않는다.
+func (p *PgStore) RecordEpoch(ctx context.Context, e Epoch) error {
+	if err := e.validate(); err != nil {
+		return err
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+		"pqcaton-merge-epoch\x1f"+string(p.org)); err != nil {
+		return err
+	}
+	have := Epoch{Base: e.Base, Pairs: map[int64]int64{}}
+	if err := scanAll(ctx, tx, `SELECT base, history_seq, record_seq FROM pqcaton_merge_epoch_pairs WHERE org=$1`, p.org,
+		func(row pgx.Rows) error {
+			var b, h, r int64
+			if err := row.Scan(&b, &h, &r); err != nil {
+				return err
+			}
+			if b == e.Base {
+				have.Pairs[h] = r
+			}
+			return nil
+		}); err != nil {
+		return err
+	}
+	if _, err := mergeEpoch(have, e); err != nil {
+		return err
+	}
+	for _, h := range slices.Sorted(maps.Keys(e.Pairs)) {
+		if _, err := tx.Exec(ctx, `INSERT INTO pqcaton_merge_epoch_pairs (org, base, history_seq, record_seq)
+			VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, p.org, e.Base, h, e.Pairs[h]); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 func nonNil(s []string) []string {
@@ -656,7 +900,7 @@ func nonNilRefs(s []DetectionRef) []DetectionRef {
 	return s
 }
 
-// Rows — 반복 읽기 트랜잭션 하나에서 여덟 표를 읽는다. 사이에 다른 흡수가 커밋돼도 한 시점의 묶음이다.
+// Rows — 반복 읽기 트랜잭션 하나에서 표를 읽는다(원문 둘은 빼고). 사이에 다른 흡수가 커밋돼도 한 시점의 묶음이다.
 func (p *PgStore) Rows(ctx context.Context) (*Rows, error) {
 	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -769,6 +1013,72 @@ func readRows(ctx context.Context, tx pgx.Tx, o org.ID) (*Rows, error) {
 	}
 	var err error
 	if out.AbsorbExclusions, err = readExclusions(ctx, tx, o); err != nil {
+		return nil, err
+	}
+	if err := scanAll(ctx, tx, `SELECT seq, node_id, observation_key, processing_key, ruleset, sources_key, loaded_at,
+		reprocess_of_key, from_seq, from_key, return_unknown, snapshot_id, snapshot_digest, attempts
+		FROM pqcaton_merge_observations WHERE org=$1`, o, func(row pgx.Rows) error {
+		var x PreservedObservation
+		var atts []byte
+		if err := row.Scan(&x.Seq, &x.NodeID, &x.ObservationKey, &x.ProcessingKey, &x.Ruleset, &x.SourcesKey, &x.LoadedAt,
+			&x.ReprocessOfKey, &x.FromSeq, &x.FromKey, &x.ReturnUnknown, &x.SnapshotID, &x.SnapshotDigest, &atts); err != nil {
+			return err
+		}
+		x.LoadedAt = x.LoadedAt.UTC()
+		if err := json.Unmarshal(atts, &x.Attempts); err != nil {
+			return err
+		}
+		if len(x.Attempts) == 0 {
+			x.Attempts = nil
+		}
+		out.Observations = append(out.Observations, x)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := scanAll(ctx, tx, `SELECT hash_rule, result_hash FROM pqcaton_merge_source_originals WHERE org=$1`, o,
+		func(row pgx.Rows) error {
+			var id SourceID
+			if err := row.Scan(&id.HashRule, &id.Hash); err != nil {
+				return err
+			}
+			out.PreservedSourceIDs = append(out.PreservedSourceIDs, id)
+			return nil
+		}); err != nil {
+		return nil, err
+	}
+	epochs := map[int64]*Epoch{}
+	if err := scanAll(ctx, tx, `SELECT base, history_seq, record_seq, created_at FROM pqcaton_merge_epoch_pairs WHERE org=$1`, o,
+		func(row pgx.Rows) error {
+			var b, h, r int64
+			var at time.Time
+			if err := row.Scan(&b, &h, &r, &at); err != nil {
+				return err
+			}
+			e := epochs[b]
+			if e == nil {
+				e = &Epoch{Base: b, Pairs: map[int64]int64{}, CreatedAt: at.UTC()}
+				epochs[b] = e
+			}
+			e.Pairs[h] = r
+			if at.UTC().Before(e.CreatedAt) {
+				e.CreatedAt = at.UTC()
+			}
+			return nil
+		}); err != nil {
+		return nil, err
+	}
+	for _, b := range slices.Sorted(maps.Keys(epochs)) {
+		out.Epochs = append(out.Epochs, *epochs[b])
+	}
+	if err := scanAll(ctx, tx, `SELECT digest FROM pqcaton_merge_snapshot_originals WHERE org=$1`, o, func(row pgx.Rows) error {
+		var d string
+		if err := row.Scan(&d); err != nil {
+			return err
+		}
+		out.PreservedSnapshotDigests = append(out.PreservedSnapshotDigests, d)
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	sortRows(out)

@@ -5,7 +5,8 @@
 //
 // 상류 이력은 보존 정리로 관측을 지운다. 머지를 상류 관측에서만 다시 계산하면 그때 그 관측에서만 검출된
 // 항목도 사라진다. 그래서 pqcaton이 결과 · 처리 · 검출 · 흡수 기록을 따로 남기고, 실행 출처와 제거
-// 기록, 관측 반영 제외 기록까지 여덟 표를 둔다. **모두 추가만 한다.** 고치거나 지우는 길이 없다.
+// 기록, 관측 반영 제외 기록, 반영한 관측의 보존 자료(이슈 #9)까지 표 열하나를 둔다. **모두 추가만 한다.** 고치거나 지우는
+// 길이 없다.
 //
 // 이 패키지는 기록과 저장소, 관측 하나를 흡수하는 절차, 흡수한 기록으로 하는 머지 계산과 제거의 효력(Compute),
 // 그리고 상류를 일관되게 읽어 머지 한 벌과 그 버전을 만드는 일(Build)을 맡는다. 선언 노드로 잇는 대조와 판정
@@ -198,6 +199,9 @@ type AbsorbInput struct {
 	Results    []ResultRecord
 	Processing []ProcessingRecord // 재현했을 때만
 	Detections []DetectionRecord  // 재현했을 때만
+	// Preserved — 관측의 원문 · 메타데이터(이슈 #9). 흡수 기록과 같은 트랜잭션으로 쓴다. 이미 흡수한 관측에 보존 자료가 없으면
+	// 이것만 채운다(「이력 필요」였던 기록).
+	Preserved *Preservation
 }
 
 // Rows — 한 조직의 기록 전부(한 시점에 읽은 것).
@@ -211,6 +215,14 @@ type Rows struct {
 	Removals        []Removal
 	// AbsorbExclusions — 관측 반영 제외와 그 취소(이슈 #7). 항목 제거가 아니다.
 	AbsorbExclusions []AbsorbExclusion
+	// Observations — 흡수한 관측의 보존 메타데이터(이슈 #9), 번호 순. 원문은 들지 않는다([Store.PreservedSources] ·
+	// [Store.PreservedSnapshots]로 읽는다). 흡수 기록에 짝이 없으면 그 관측은 「이력 필요」다.
+	Observations []PreservedObservation
+	// PreservedSourceIDs · PreservedSnapshotDigests — 원문을 보존한 원천 결과 식별과 스냅샷 내용 지문(정렬). 원문은 들지 않는다.
+	PreservedSourceIDs       []SourceID
+	PreservedSnapshotDigests []string
+	// Epochs — 이력 복원의 번호 짝([Epoch]). Base 순.
+	Epochs []Epoch
 }
 
 var (
@@ -299,6 +311,9 @@ func (in *AbsorbInput) Validate() error {
 		if count[p.Source] != p.Detections {
 			return invalid("processing of %s says %d detections but carries %d", p.Source, p.Detections, count[p.Source])
 		}
+	}
+	if in.Preserved != nil {
+		return in.Preserved.validate(in)
 	}
 	return nil
 }

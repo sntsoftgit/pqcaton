@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
 )
 
 // Store — 머지 기록 저장소. 핸들 하나가 조직 하나다(판정 저장소와 같다). 다른 조직의 기록은 이 핸들로
@@ -35,6 +36,15 @@ type Store interface {
 	CancelExclusion(ctx context.Context, seq int64, operator, reason string) (AbsorbExclusion, error)
 	// Rows — 이 조직의 기록 전부를 한 시점에서 읽는다. 순서는 정해져 있다(sortRows).
 	Rows(ctx context.Context) (*Rows, error)
+	// PreservedSources — 보존한 원천 결과 원문(이슈 #9). 보존하지 않은 것은 결과에 들지 않는다. 원문을 다시 계산한 식별이 기록과
+	// 다르면 ErrPreservedCorrupt다.
+	PreservedSources(ctx context.Context, ids []SourceID) (map[SourceID]PreservedSource, error)
+	// PreservedSnapshots — 보존한 스냅샷(내용 지문 → 스냅샷). 보존하지 않은 것은 결과에 들지 않는다. 내용 지문이 다르면
+	// ErrPreservedCorrupt다.
+	PreservedSnapshots(ctx context.Context, digests []string) (map[string]*history.Snapshot, error)
+	// RecordEpoch — 이력 복원의 번호 짝을 남긴다(이슈 #9 요구 6). 같은 Base의 기록이 있으면 짝을 더한다. 같은 번호에 다른 짝이면
+	// ErrInvalid다.
+	RecordEpoch(ctx context.Context, e Epoch) error
 }
 
 // stamped — 메모리 저장소가 매기는 반영 시각(Postgres의 created_at에 해당). 흡수하는 쪽이 넣은 값은 덮는다.
@@ -51,6 +61,14 @@ type MemStore struct {
 	removeSeq int64
 	exclSeq   int64
 	failpoint func(step string) error // 시험이 흡수 도중 실패를 끼운다
+	// 보존한 원문(이슈 #9). Postgres와 같은 저장 꼴(바이트)로 두어 읽을 때 같은 검사를 거친다.
+	sources   map[SourceID]memSource
+	snapshots map[string][]byte
+}
+
+type memSource struct {
+	meta PreservedSource // Result 없이
+	raw  []byte
 }
 
 // NewMemStore — 조직을 지정해 연다. 조직 없이는 열리지 않는다(org.ErrEmpty).
@@ -74,6 +92,14 @@ func (m *MemStore) Absorb(_ context.Context, in *AbsorbInput) (bool, error) {
 	}
 	for _, a := range m.rows.Absorptions {
 		if a.Seq == in.Absorption.Seq {
+			// 이미 흡수됨. 보존 자료가 없던 기록이면(「이력 필요」) 이것만 채운다.
+			if in.Preserved != nil && !slices.ContainsFunc(m.rows.Observations, func(o PreservedObservation) bool { return o.Seq == a.Seq }) {
+				obs, srcs, snaps, err := m.stage(in.Preserved)
+				if err != nil {
+					return false, err
+				}
+				m.commitPreserved(obs, srcs, snaps)
+			}
 			return false, nil
 		}
 	}
@@ -91,6 +117,8 @@ func (m *MemStore) Absorb(_ context.Context, in *AbsorbInput) (bool, error) {
 		Removals:        m.rows.Removals,
 
 		AbsorbExclusions: m.rows.AbsorbExclusions,
+		Observations:     m.rows.Observations,
+		Epochs:           m.rows.Epochs,
 	}
 	steps := []func() error{
 		func() error {
@@ -128,13 +156,121 @@ func (m *MemStore) Absorb(_ context.Context, in *AbsorbInput) (bool, error) {
 			return m.fail("detections")
 		},
 	}
+	var (
+		pobs   []PreservedObservation
+		psrcs  map[SourceID]memSource
+		psnaps map[string][]byte
+	)
+	steps = append(steps, func() error {
+		if in.Preserved == nil {
+			return nil
+		}
+		var err error
+		if pobs, psrcs, psnaps, err = m.stage(in.Preserved); err != nil {
+			return err
+		}
+		return m.fail("preserved")
+	})
 	for _, step := range steps {
 		if err := step(); err != nil {
 			return false, err
 		}
 	}
 	m.rows = next
+	m.commitPreserved(pobs, psrcs, psnaps)
 	return true, nil
+}
+
+// stage — 보존 자료를 저장 꼴로 만든다. 아직 쓰지 않는다. 잠금을 잡은 채 부른다.
+func (m *MemStore) stage(p *Preservation) ([]PreservedObservation, map[SourceID]memSource, map[string][]byte, error) {
+	srcs := map[SourceID]memSource{}
+	for _, s := range p.Sources {
+		if _, ok := m.sources[s.Source]; ok {
+			continue // 같은 내용은 한 번만
+		}
+		raw, err := encodeResult(s.Result)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		meta := s
+		meta.Result = nil
+		srcs[s.Source] = memSource{meta: meta, raw: raw}
+	}
+	snaps := map[string][]byte{}
+	if p.Snapshot != nil {
+		if _, ok := m.snapshots[p.Observation.SnapshotDigest]; !ok {
+			raw, err := encodeSnapshot(p.Snapshot)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			snaps[p.Observation.SnapshotDigest] = raw
+		}
+	}
+	return []PreservedObservation{clonePreserved(p.Observation)}, srcs, snaps, nil
+}
+
+// commitPreserved — stage한 것을 쓴다. 잠금을 잡은 채 부른다.
+func (m *MemStore) commitPreserved(obs []PreservedObservation, srcs map[SourceID]memSource, snaps map[string][]byte) {
+	if m.sources == nil {
+		m.sources, m.snapshots = map[SourceID]memSource{}, map[string][]byte{}
+	}
+	m.rows.Observations = append(m.rows.Observations, obs...)
+	for k, v := range srcs {
+		m.sources[k] = v
+	}
+	for k, v := range snaps {
+		m.snapshots[k] = v
+	}
+}
+
+func (m *MemStore) PreservedSources(_ context.Context, ids []SourceID) (map[SourceID]PreservedSource, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[SourceID]PreservedSource{}
+	for _, id := range ids {
+		s, ok := m.sources[id]
+		if !ok {
+			continue
+		}
+		r, err := decodeResult(id, s.raw)
+		if err != nil {
+			return nil, err
+		}
+		ps := s.meta
+		ps.Result = r
+		out[id] = ps
+	}
+	return out, nil
+}
+
+func (m *MemStore) PreservedSnapshots(_ context.Context, digests []string) (map[string]*history.Snapshot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]*history.Snapshot{}
+	for _, d := range digests {
+		raw, ok := m.snapshots[d]
+		if !ok {
+			continue
+		}
+		s, err := decodeSnapshot(d, raw)
+		if err != nil {
+			return nil, err
+		}
+		out[d] = s
+	}
+	return out, nil
+}
+
+// clonePreserved — 보존 메타의 깊은 사본.
+func clonePreserved(o PreservedObservation) PreservedObservation {
+	o.Attempts = slices.Clone(o.Attempts)
+	for i := range o.Attempts {
+		o.Attempts[i].Sources = slices.Clone(o.Attempts[i].Sources)
+		for j := range o.Attempts[i].Sources {
+			o.Attempts[i].Sources[j].Receipts = slices.Clone(o.Attempts[i].Sources[j].Receipts)
+		}
+	}
+	return o
 }
 
 func (m *MemStore) fail(step string) error {
@@ -258,6 +394,31 @@ func (m *MemStore) Rows(_ context.Context) (*Rows, error) {
 	return m.copyRows(), nil
 }
 
+// RecordEpoch — Store.
+func (m *MemStore) RecordEpoch(_ context.Context, e Epoch) error {
+	if err := e.validate(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, was := range m.rows.Epochs {
+		if was.Base == e.Base {
+			got, err := mergeEpoch(was, e)
+			if err != nil {
+				return err
+			}
+			m.rows.Epochs[i] = got
+			return nil
+		}
+	}
+	e = cloneEpoch(e)
+	if e.CreatedAt.IsZero() {
+		e.CreatedAt = time.Now().UTC()
+	}
+	m.rows.Epochs = append(m.rows.Epochs, e)
+	return nil
+}
+
 // copyRows — 잠금을 잡은 채 부른다.
 func (m *MemStore) copyRows() *Rows {
 	out := &Rows{
@@ -280,6 +441,18 @@ func (m *MemStore) copyRows() *Rows {
 	}
 	for _, x := range m.rows.AbsorbExclusions {
 		out.AbsorbExclusions = append(out.AbsorbExclusions, cloneExclusion(x))
+	}
+	for _, e := range m.rows.Epochs {
+		out.Epochs = append(out.Epochs, cloneEpoch(e))
+	}
+	for _, o := range m.rows.Observations {
+		out.Observations = append(out.Observations, clonePreserved(o))
+	}
+	for id := range m.sources {
+		out.PreservedSourceIDs = append(out.PreservedSourceIDs, id)
+	}
+	for d := range m.snapshots {
+		out.PreservedSnapshotDigests = append(out.PreservedSnapshotDigests, d)
 	}
 	sortRows(out)
 	return out
@@ -328,4 +501,8 @@ func sortRows(r *Rows) {
 	})
 	slices.SortFunc(r.Removals, func(a, b Removal) int { return cmp.Compare(a.Seq, b.Seq) })
 	slices.SortFunc(r.AbsorbExclusions, func(a, b AbsorbExclusion) int { return cmp.Compare(a.Seq, b.Seq) })
+	slices.SortFunc(r.Observations, func(a, b PreservedObservation) int { return cmp.Compare(a.Seq, b.Seq) })
+	slices.SortFunc(r.PreservedSourceIDs, cmpSource)
+	slices.Sort(r.PreservedSnapshotDigests)
+	slices.SortFunc(r.Epochs, func(a, b Epoch) int { return cmp.Compare(a.Base, b.Base) })
 }

@@ -74,9 +74,29 @@ func wantMismatch(t *testing.T, what string, err error, want merge.HistoryMismat
 	}
 }
 
-// IC-MG88 — **같은 번호가 다른 관측이면 어느 길로도 결과를 내지 않고 쓰지 않는다(이슈 #8).** 이력을 새로 만들어 번호가 다시 1부터
+// historyUnused — 확인하지 못한 머지가 이력을 어디에도 쓰지 않았는가: 노드의 관측 · 미반영 · 정리 표시가 없고, 흡수 안 한
+// 결과는 「확인하지 못함」이다.
+func historyUnused(t *testing.T, v *merge.View) {
+	t.Helper()
+	if v.Check.Checked {
+		t.Error("the check passed")
+	}
+	for _, n := range v.Upstream {
+		if len(n.Observations)+len(n.Unabsorbed)+len(n.Retention)+len(n.PrunedExclusions)+len(n.Legacy) != 0 {
+			t.Errorf("the history was used: %+v", n)
+		}
+	}
+	for _, u := range v.Merged.Unprocessed {
+		if u.State == merge.NotAbsorbed && u.Upstream != merge.UpstreamUnchecked {
+			t.Errorf("an unabsorbed result was judged: %+v", u)
+		}
+	}
+}
+
+// IC-MG88 — **같은 번호가 다른 관측이면 그 이력을 어디에도 쓰지 않는다(이슈 #8).** 머지 만들기는 기록 저장소만으로 머지를 돌려주고
+// 미반영 확인을 「확인하지 못함」(저장소 불일치)으로 둔다(이슈 #9). 그 밖의 길은 결과를 내지 않는다. 이력을 새로 만들어 번호가 다시 1부터
 // 매겨진 경우들: 일반 관측, 옛 관측의 내용만 다름, 옛 관측과 일반 관측, 다른 노드로 가거나 다른 노드에서 온 번호(옛 관측 포함), 반영
-// 제외의 번호. 머지 만들기 ·
+// 제외의 번호. 머지의 확인 결과 ·
 // 노드 흡수 · 관측 하나의 흡수 · 제외 미리 보기와 기록이 모두 같은 종류의 오류로 조직 · 번호 · 기록의 노드 · 지금 노드를 알리고,
 // 기록 저장소의 행은 하나도 바뀌지 않는다. 앞 관측이 새것이어도 노드 흡수는 그것을 먼저 쓰지 않는다.
 func TestReplacedHistoryIsAMismatch(t *testing.T) {
@@ -163,10 +183,11 @@ func TestReplacedHistoryIsAMismatch(t *testing.T) {
 				want.Org = w.org
 
 				v, err := merge.Build(ctx, w.store, newH, []string{"web-01"}, merge.SingleKey(pkNone))
-				wantMismatch(t, "Build", err, want)
-				if v != nil {
-					t.Error("Build returned a merge beside the mismatch")
+				if err != nil {
+					t.Fatalf("Build: %v", err)
 				}
+				wantMismatch(t, "Build", v.Check.Err, want)
+				historyUnused(t, v)
 				wantMismatch(t, "CheckHistory", merge.CheckHistory(ctx, w.store, newH, []string{"web-01"}), want)
 				ab := &merge.Absorber{Store: w.store, Ledger: newH}
 				outs, err := ab.AbsorbNode(ctx, "web-01")

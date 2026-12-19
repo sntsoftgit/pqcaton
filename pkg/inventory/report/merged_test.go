@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -490,7 +491,8 @@ func (v *vanishing) SourceResult(rule, hash string) (*history.SourceResult, erro
 
 // IC-MG44 — **대상을 고르는 동안 원천 결과가 사라져도 노드를 조용히 빼지 않는다.** `node:ab12`의 유일한 이름 근거(봉투의
 // 호스트명)를 한 번 읽지 못하면 처음부터 다시 읽어 대상에 넣는다. 계속 읽지 못하면 대상 없이 넘어가지 않고
-// merge.ErrHistoryChanged로 끝나며, BuildMerged도 같은 오류로 끝난다(보고서를 만들지 않는다).
+// merge.ErrHistoryChanged로 끝난다. BuildMerged는 기록이 이어 둔 노드만으로 보고서를 만들고, 미반영 확인을 그 까닭으로
+// 「확인하지 못함」으로 둔다(이슈 #9). 이력이 대상을 다 덮었는지 모르므로 미반영이 없다고 하지 않는다.
 func TestTargetsDoNotDropNodesWhenResultsVanish(t *testing.T) {
 	d := webDecl("libcrypto")
 	led, err := history.NewMemStoreIn(d.OrgOrDefault())
@@ -517,8 +519,10 @@ func TestTargetsDoNotDropNodesWhenResultsVanish(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := report.BuildMerged(context.Background(), s, &vanishing{MemStore: led, vanish: -1}, d, nil); !errors.Is(err, merge.ErrHistoryChanged) {
-		t.Fatalf("the report should not be built: %v", err)
+	// 대상을 이력으로 넓히지 못하면 기록이 이어 둔 노드만으로 만들고, 미반영 확인은 「확인하지 못함」이다(이슈 #9).
+	r, err := report.BuildMerged(context.Background(), s, &vanishing{MemStore: led, vanish: -1}, d, nil)
+	if err != nil || r.UpstreamCheck().Checked || !errors.Is(r.UpstreamCheck().Err, merge.ErrHistoryChanged) || slices.Contains(r.Merge.Nodes, "node:ab12") {
+		t.Fatalf("the report should be built from the records alone, unchecked: %v", err)
 	}
 }
 

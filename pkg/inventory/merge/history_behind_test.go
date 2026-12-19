@@ -12,7 +12,8 @@ import (
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
 )
 
-// IC-MG104 — **이력이 기록보다 뒤처지면 어느 길로도 결과를 내지 않고 쓰지 않는다(이슈 #9).** 예전 백업에서 되돌린 이력은 남은 번호가
+// IC-MG104 — **이력이 기록보다 뒤처지면 그 이력을 어디에도 쓰지 않는다(이슈 #9).** 머지는 기록 저장소만으로 만들고 미반영 확인은
+// 「확인하지 못함」과 그 까닭(뒤처짐)이다. 흡수 · 반영 제외는 결과를 내지 않고 쓰지 않는다. 예전 백업에서 되돌린 이력은 남은 번호가
 // 모두 기록과 같은 관측이라 #8의 검사를 지난다. 그래도 기록이 가리키는 그 노드의 가장 큰 번호가 이력의 가장 큰 번호보다 크면 뒤처진
 // 것이다(정리는 노드의 최신 관측을 지우지 않는다). 흡수 기록 · 반영 제외 모두 그렇고, 노드의 관측이 하나도 없으면 그 번호는 0이다.
 // 되돌린 이력에 남은 관측을 하나씩 직접 흡수해도(이미 흡수한 것이든 아니든) 같은 오류이고 쓰지 않는다.
@@ -65,12 +66,13 @@ func TestHistoryBehindTheRecordStore(t *testing.T) {
 				want.Org = w.org
 
 				v, err := merge.Build(ctx, w.store, bak, []string{"web-01"}, merge.SingleKey(pkNone))
-				wantMismatch(t, "Build", err, want)
-				if v != nil {
-					t.Error("Build returned a merge beside the mismatch")
+				if err != nil {
+					t.Fatalf("Build: %v", err)
 				}
-				if err != nil && (!strings.Contains(err.Error(), "the history is behind the record store") || strings.Contains(err.Error(), "postgres://")) {
-					t.Errorf("message: %v", err)
+				wantMismatch(t, "Build", v.Check.Err, want)
+				historyUnused(t, v)
+				if e := v.Check.Err; e != nil && (!strings.Contains(e.Error(), "the history is behind the record store") || strings.Contains(e.Error(), "postgres://")) {
+					t.Errorf("message: %v", e)
 				}
 				wantMismatch(t, "CheckHistory", merge.CheckHistory(ctx, w.store, bak, []string{"web-01"}), want)
 				outs, err := (&merge.Absorber{Store: w.store, Ledger: bak}).AbsorbNode(ctx, "web-01")

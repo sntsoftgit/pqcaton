@@ -161,21 +161,60 @@ GRANT USAGE ON SEQUENCE pqcaton_merge_absorb_exclusions_seq_seq TO pqcaton_app;
 
 Commands of v0.36.0 and earlier do not know exclusions. Upgrade every installation that shares the record store together.
 
+**When upgrading to v0.40.0**, run `prepare-store` again in the same way. It creates the tables in which absorbing keeps the originals
+(`pqcaton_merge_observations`, `pqcaton_merge_source_originals`, `pqcaton_merge_snapshot_originals`) and the one that keeps the number
+pairs of a restore (`pqcaton_merge_epoch_pairs`). A role that is not the owner needs these rights:
+
+```sql
+GRANT SELECT, INSERT ON pqcaton_merge_observations, pqcaton_merge_source_originals,
+  pqcaton_merge_snapshot_originals, pqcaton_merge_epoch_pairs TO pqcaton_app;
+-- a read-only role needs SELECT only
+```
+
+Observations absorbed before v0.40.0 have no original in the record store, and the report lists them as needing the history. Run `absorb`
+again while the history still has them: it fills in their originals and keeps the absorption and its time.
+
 ### When the record store and the pqcota history do not belong together
 
 `the pqcaton record store and the pqcota history do not belong together` means that a number the record store points to is another
-observation in the current history (from v0.38.0). The report, sessions, finalizing, absorbing and excluding stop without writing anything.
+observation in the current history (from v0.38.0). Absorbing and excluding stop without writing anything. From v0.40.0 the report,
+sessions and finalizing go on from the record store alone and say that the observations not absorbed could not be checked
+(`history-mismatch`); the receipt of a finalized session records it.
 
 1. Check that `PQCOTA_DSN` and `PQCATON_DSN` are the two databases that were used together before. If a connection was wrong, correct it and
    run the same command again.
 2. If the history should have been restored from a backup but was created anew, restore the backup. A restored copy of the same history is
    used as it is, also at another address.
 3. If the history was really replaced, do not continue with that record store. Follow "Restarting an organization whose history was
-   replaced" below. Do not delete or edit its rows to make them fit.
+   replaced" below. Do not delete or edit its rows to make them fit. If the history was lost and nothing was loaded into the new one yet,
+   restore it from the record store instead ("When the pqcota history was lost" below).
 
 **A replacement whose numbers do not overlap is not detected.** If the new history has no observation with that number, it looks the same as
 one that was pruned. The same holds if another organization used the number. So if you replaced the
 history, follow the steps below even when this error does not appear.
+
+### When the pqcota history was lost
+
+From v0.40.0 absorbing keeps the originals in the record store, so a lost pqcota history can be filled again from it. Restore into an empty
+history before loading anything new, with a `PQCOTA_DSN` account that can load into the history.
+
+```bash
+./bin/pqcaton-decide restore-history -org acme -scope-assets scope-assets.csv -dry-run
+```
+
+```bash
+./bin/pqcaton-decide restore-history -org acme -scope-assets scope-assets.csv
+```
+
+- `-dry-run` lists what would be restored and what is left out, and writes nothing.
+- Each node's observations are restored in their order with their observation keys. pqcota numbers them again; the record store keeps the
+  pairs, so sessions, plans and the judgment ledger keep the numbers they have.
+- Left out, each with its reason: observations loaded without sources, absorbed before v0.40.0, whose key basis was not kept, with a part of
+  the original missing, and excluded ones. The merge keeps their items from the record store.
+- If it stops, run it again: it continues where it stopped.
+- At the end it checks that every restored observation is in the history with its key and snapshot, in order, and that nothing of those nodes
+  is left unabsorbed. If the check fails, it says what does not match; do not load new results until that is resolved.
+- `-allow-before-retention` also restores observations older than a retention cut of the history.
 
 ### Restarting an organization whose history was replaced
 
@@ -223,7 +262,9 @@ it is, the policy does not need to be activated again.
 ```sql
 REVOKE INSERT ON pqcaton_merge_absorb_exclusions, pqcaton_merge_absorbed_sources,
   pqcaton_merge_absorptions, pqcaton_merge_detections, pqcaton_merge_processing,
-  pqcaton_merge_removals, pqcaton_merge_results, pqcaton_merge_run_sources
+  pqcaton_merge_removals, pqcaton_merge_results, pqcaton_merge_run_sources,
+  pqcaton_merge_observations, pqcaton_merge_source_originals,
+  pqcaton_merge_snapshot_originals, pqcaton_merge_epoch_pairs
   FROM pqcaton_acme_old;
 REVOKE INSERT ON pqcota_judgments FROM pqcaton_acme_old;  -- only if this table is in use
 ```

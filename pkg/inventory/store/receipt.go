@@ -98,6 +98,19 @@ type Receipt struct {
 	ScopePolicy string `json:"scope_policy,omitempty"`
 	// Round: 정책 회차의 영수증이면 그 회차가 잇는 것(옛 세션 파일의 해시 · 새 세션 ID). 동일성의 SessionID는 옛 세션이다.
 	Round *ReceiptRound `json:"round,omitempty"`
+	// Merge: 머지 기반 세션의 확정이면 그때 견준 머지(이슈 #9). 결과 폴더 세션 · v0.39.0까지의 영수증에는 없다.
+	Merge *ReceiptMerge `json:"merge,omitempty"`
+}
+
+// ReceiptMerge — 머지 기반 세션을 확정할 때 견준 머지와 미반영 관측 확인의 결과. 확정은 기록 저장소만으로 하므로(이슈 #9)
+// pqcota 이력을 확인하지 못해도 막지 않고, 그 사실을 여기 남긴다.
+type ReceiptMerge struct {
+	// Version: 확정 때 다시 만든 머지의 버전(세션을 연 머지와 같아야 확정된다).
+	Version string `json:"version"`
+	// UpstreamChecked: pqcota 이력에서 흡수하지 않은 관측이 없음을 확인했다.
+	UpstreamChecked bool `json:"upstream_checked"`
+	// UpstreamNotChecked: 확인하지 못한 까닭의 분류(예: history-unreachable, history-mismatch). 연결 정보는 적지 않는다.
+	UpstreamNotChecked string `json:"upstream_not_checked,omitempty"`
 }
 
 // ReceiptRound — 정책 회차 영수증이 잇는 옛 세션과 새 세션.
@@ -175,6 +188,8 @@ type Parts struct {
 	// 비우면 형식 1이다. **형식 2는 지문 없이 쓸 수 없다**: 형식은 이 값이 있는지로만 정해지고, 값은 지문의 모양이어야
 	// 한다(ErrPolicyDigest). 영수증은 출력과 같은 트랜잭션의 마지막 항목이라 계획과 지문이 따로 남지 않는다.
 	ScopePolicy string
+	// Merge: 머지 기반 세션의 확정이면 영수증에 적을 머지. 형식은 바꾸지 않는다(없는 칸은 옛 판이 무시한다).
+	Merge *ReceiptMerge
 }
 
 // ErrPolicyDigest: 영수증에 적으려는 정책 지문이 지문의 모양이 아니다. 아무것도 쓰지 않았다.
@@ -225,7 +240,7 @@ func (s *State) FinalizeChecked(id Identity, targets []string, chk Check, payloa
 		if err := within(tx, targets); err != nil {
 			return err
 		}
-		out, err = s.finalizeLocked(id, tx, chk, parts.ScopePolicy)
+		out, err = s.finalizeLocked(id, tx, chk, parts.ScopePolicy, parts.Merge)
 		return err
 	})
 	return out, err
@@ -246,11 +261,12 @@ func (s *State) Finalize(id Identity, payloadSHA256 string, replace []Change, ad
 }
 
 // finalizeLocked: 영수증을 마지막 항목으로 붙여 트랜잭션을 한다. 잠금 안에서 부른다.
-func (s *State) finalizeLocked(id Identity, tx Tx, chk Check, scopePolicy string) (Outcome, error) {
+func (s *State) finalizeLocked(id Identity, tx Tx, chk Check, scopePolicy string, m *ReceiptMerge) (Outcome, error) {
 	rc, err := s.newReceipt(tx, scopePolicy)
 	if err != nil {
 		return Outcome{}, err
 	}
+	rc.Merge = m
 	p := s.receiptPath(id)
 	if err := mkdirPrivate(filepath.Dir(p)); err != nil {
 		return Outcome{}, err

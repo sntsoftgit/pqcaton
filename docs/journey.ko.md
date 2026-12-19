@@ -491,18 +491,56 @@ GRANT USAGE ON SEQUENCE pqcaton_merge_absorb_exclusions_seq_seq TO pqcaton_app;
 
 v0.36.0 이하의 명령은 제외 기록을 모릅니다. 같은 기록 저장소를 쓰는 설치는 함께 올립니다.
 
+**v0.40.0으로 올릴 때**도 같은 방법으로 `prepare-store`를 한 번 더 돌립니다. 흡수할 때 원문을 보존하는 표
+(`pqcaton_merge_observations`, `pqcaton_merge_source_originals`, `pqcaton_merge_snapshot_originals`)와 복원의 번호 짝을 남기는 표
+(`pqcaton_merge_epoch_pairs`)를 만듭니다. 소유자가 아닌 롤로 쓰면 그 롤에 권한을 줍니다.
+
+```sql
+GRANT SELECT, INSERT ON pqcaton_merge_observations, pqcaton_merge_source_originals,
+  pqcaton_merge_snapshot_originals, pqcaton_merge_epoch_pairs TO pqcaton_app;
+-- 조회 전용 롤에는 SELECT만 줍니다
+```
+
+v0.40.0 전에 흡수한 관측은 기록 저장소에 원문이 없어서 보고서가 「이력 필요」로 알립니다. 이력에 그 관측이 남아 있을 때 `absorb`를
+다시 돌리면 원문을 채웁니다. 흡수 기록과 반영 시각은 그대로입니다.
+
 ### 기록 저장소와 pqcota 이력이 맞지 않는다고 할 때
 
 `the pqcaton record store and the pqcota history do not belong together`는 기록 저장소가 가리키는 번호의 관측이 지금 이력에서는 다른
-관측이라는 뜻입니다(v0.38.0부터). 보고서 · 세션 · 확정 · 흡수 · 제외가 아무것도 쓰지 않고 멈춥니다.
+관측이라는 뜻입니다(v0.38.0부터). 흡수 · 제외는 아무것도 쓰지 않고 멈춥니다. v0.40.0부터 보고서 · 세션 · 확정은 기록 저장소만으로
+계속하고, 흡수하지 않은 관측을 확인하지 못했다고(`history-mismatch`) 알립니다. 확정한 세션의 영수증에도 그것이 남습니다.
 
 1. `PQCOTA_DSN`과 `PQCATON_DSN`이 전부터 함께 쓰던 두 데이터베이스인지 봅니다. 잘못 연결했으면 바로잡고 같은 명령을 다시 돌립니다.
 2. 이력을 백업에서 되살렸어야 하는데 새로 만들었으면, 백업을 되살립니다. 같은 이력의 복원본이면 주소가 달라도 그대로 씁니다.
 3. 이력을 정말로 교체했으면 그 기록 저장소를 이어 쓰지 않고, 아래 「이력을 교체한 조직의 재시작」을 따릅니다. 표의 행을 지우거나
-   고쳐 맞추지 않습니다.
+   고쳐 맞추지 않습니다. 이력을 잃었고 새 이력에 아직 아무것도 적재하지 않았으면, 그 대신 기록 저장소에서 복원합니다(아래 「pqcota
+   이력을 잃었을 때」).
 
 **번호가 겹치지 않는 교체는 알아내지 못합니다.** 새 이력에 그 번호의 관측이 없으면 보존 정리로 사라진 것과 구별할 수 없습니다. 다른
 조직이 그 번호를 썼을 때도 그렇습니다. 그래서 이력을 교체했으면 이 오류가 나지 않아도 아래 절차를 따릅니다.
+
+### pqcota 이력을 잃었을 때
+
+v0.40.0부터는 흡수할 때 원문을 기록 저장소에 보존하므로, 잃은 pqcota 이력을 거기서 다시 채울 수 있습니다. 새 결과를 적재하기 전에 빈
+이력으로 복원하고, `PQCOTA_DSN`에는 이력에 적재할 수 있는 계정을 둡니다.
+
+```bash
+./bin/pqcaton-decide restore-history -org acme -scope-assets scope-assets.csv -dry-run
+```
+
+```bash
+./bin/pqcaton-decide restore-history -org acme -scope-assets scope-assets.csv
+```
+
+- `-dry-run`은 복원할 관측과 뺄 관측을 적고 아무것도 쓰지 않습니다.
+- 노드마다 원래 순서와 원래 관측 키로 복원합니다. pqcota가 번호를 새로 매기지만 기록 저장소가 그 짝을 남기므로, 세션 · 계획 · 판정
+  원장은 지금 번호를 그대로 씁니다.
+- 출처 없이 적재한 관측, v0.40.0 전에 흡수한 관측, 키의 근거를 보존하지 못한 관측, 원문 일부가 빠진 관측, 반영 제외한 관측은 까닭과
+  함께 뺍니다. 그 항목은 머지에 기록 저장소로 남습니다.
+- 도중에 멈추면 다시 돌립니다. 멈춘 자리부터 이어 갑니다.
+- 끝나면 복원한 관측마다 키 · 스냅샷 · 순서가 맞는지, 그 노드들에 흡수하지 않은 관측이 없는지 확인합니다. 확인이 실패하면 무엇이
+  어긋나는지 알려 줍니다. 그것을 풀기 전에는 새 결과를 적재하지 않습니다.
+- `-allow-before-retention`은 이력의 보존 정리 경계보다 오래된 관측도 복원합니다.
 
 ### 이력을 교체한 조직의 재시작
 
@@ -549,7 +587,9 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO pqcaton_acme;
 ```sql
 REVOKE INSERT ON pqcaton_merge_absorb_exclusions, pqcaton_merge_absorbed_sources,
   pqcaton_merge_absorptions, pqcaton_merge_detections, pqcaton_merge_processing,
-  pqcaton_merge_removals, pqcaton_merge_results, pqcaton_merge_run_sources
+  pqcaton_merge_removals, pqcaton_merge_results, pqcaton_merge_run_sources,
+  pqcaton_merge_observations, pqcaton_merge_source_originals,
+  pqcaton_merge_snapshot_originals, pqcaton_merge_epoch_pairs
   FROM pqcaton_acme_old;
 REVOKE INSERT ON pqcota_judgments FROM pqcaton_acme_old;  -- 이 표를 쓰는 설치만
 ```

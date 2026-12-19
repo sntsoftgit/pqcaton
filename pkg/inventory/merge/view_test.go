@@ -81,8 +81,9 @@ func (p pair) open(t *testing.T, prefix string) (upLedger, merge.Store) {
 }
 
 // IC-MG27 — **조회 중 정리되면 그 읽기를 버리고 다시 읽는다(예시 4).** 출처가 있어야 하는 관측의 출처가 비어 오면 처음부터
-// 다시 읽고, 맞는 읽기로 머지를 만든다. 실제로 정리가 끼면 버전이 달라지고, 흡수한 기록의 항목은 남는다. 세 번 모두 맞지
-// 않으면 「조회하는 동안 이력이 바뀜」으로 끝나고 머지가 없다. 조회 자체의 실패는 「조회 실패」이고 다시 시도하지 않는다.
+// 다시 읽고, 맞는 읽기로 미반영을 확인한다. 실제로 정리가 껴도 버전은 그대로이고(쓴 관측은 흡수 기록으로 센다), 흡수한 기록의
+// 항목은 남는다. 세 번 모두 맞지 않으면 확인 결과가 「조회하는 동안 이력이 바뀜」이고, 조회 자체의 실패는 「조회 실패」이며 다시
+// 시도하지 않는다. 어느 쪽이든 머지는 기록 저장소만으로 만들어 돌려주고 이력은 쓰지 않는다(이슈 #9).
 // 상류 원장은 메모리와 실제 Postgres 둘 다로 돈다.
 func TestUpstreamReadIsConsistent(t *testing.T) {
 	for _, p := range pairs() {
@@ -103,13 +104,16 @@ func TestUpstreamReadIsConsistent(t *testing.T) {
 
 			calls = 0
 			always := flakyHistory{upLedger: led, calls: &calls, onSources: func(int) bool { return true }}
-			if _, err := merge.Build(ctx, s, always, []string{"web-01"}, merge.SingleKey(pkNone)); !errors.Is(err, merge.ErrHistoryChanged) || calls != merge.ReadAttempts {
+			v := build(t, s, always)
+			if err := v.Check.Err; !errors.Is(err, merge.ErrHistoryChanged) || calls != merge.ReadAttempts || v.Version != stable.Version {
 				t.Fatalf("always changing: %v after %d reads", err, calls)
 			}
-			if _, err := merge.Build(ctx, s, failingHistory{led}, []string{"web-01"}, merge.SingleKey(pkNone)); !errors.Is(err, merge.ErrQueryFailed) ||
-				errors.Is(err, merge.ErrHistoryChanged) {
+			historyUnused(t, v)
+			v = build(t, s, failingHistory{led})
+			if err := v.Check.Err; !errors.Is(err, merge.ErrQueryFailed) || errors.Is(err, merge.ErrHistoryChanged) || v.Version != stable.Version {
 				t.Fatalf("a failed query: %v", err)
 			}
+			historyUnused(t, v)
 
 			calls = 0
 			pruning := flakyHistory{upLedger: led, calls: &calls, onSources: func(c int) bool {
@@ -118,8 +122,8 @@ func TestUpstreamReadIsConsistent(t *testing.T) {
 				}
 				return false
 			}}
-			v := build(t, s, pruning)
-			if v.Attempts != 2 || v.Version == stable.Version || len(v.Upstream[0].Observations) != 1 {
+			v = build(t, s, pruning)
+			if v.Attempts != 2 || v.Version != stable.Version || len(v.Upstream[0].Observations) != 1 {
 				t.Fatalf("pruned while reading: attempts %d, %d observations", v.Attempts, len(v.Upstream[0].Observations))
 			}
 			if it := item(t, v.Merged, libssl); it.State != merge.StateNotConfirmed {
@@ -132,7 +136,8 @@ func TestUpstreamReadIsConsistent(t *testing.T) {
 // IC-MG28 — **출처 없는 옛 관측은 흡수 때 스냅샷 기록을 남기고, 상류가 정리해도 그 항목은 머지에 남는다(예시 6).** 옛 관측은
 // 상류의 옛 적재 경로(출처 없이 스냅샷만 적재)로 실제로 만든다. 출처가 비어 오는 것이 정상이므로 첫 읽기로 끝난다. 흡수하기
 // 전에는 「흡수하지 않은 관측」일 뿐 항목이 없다. 흡수하면 항목은 「확인 불가」(옛 관측)로 들어가고, 근거는 스냅샷 지문으로
-// 식별된다. 상류가 그 관측과 스냅샷을 정리해도 항목과 근거는 그대로이고 「원문 조회 불가」가 붙으며, 제거할 수 있다.
+// 식별된다. 상류가 그 관측과 스냅샷을 정리해도 항목과 근거는 그대로이고, 스냅샷 원문은 기록 저장소에 보존되어 「원문 조회
+// 불가」도 붙지 않으며(이슈 #9), 제거할 수 있다.
 // 상류의 메모리 원장은 출처 없는 적재를 관측 목록에 넣지 않으므로(횟수만 센다), 이 시험은 실제 Postgres 상류로만 돈다.
 func TestLegacyObservationsSurvivePruning(t *testing.T) {
 	for _, p := range pairs()[1:] {
@@ -163,8 +168,8 @@ func TestLegacyObservationsSurvivePruning(t *testing.T) {
 			if after.State != merge.StateUnverifiable || !reflect.DeepEqual(after.Evidence, before.Evidence) {
 				t.Fatalf("the legacy item changed after the prune:\n%+v\n%+v", before, after)
 			}
-			if !reflect.DeepEqual(v.Unavailable, []merge.SourceID{before.Evidence[0].Detection.Source}) {
-				t.Fatalf("unavailable %v", v.Unavailable)
+			if len(v.Unavailable) != 0 {
+				t.Fatalf("the preserved snapshot is shown unavailable: %v", v.Unavailable)
 			}
 			if _, err := s.AppendRemoval(ctx, merge.RemovalFor(after, "kim", "retired")); err != nil {
 				t.Fatal(err)
@@ -177,20 +182,20 @@ func TestLegacyObservationsSurvivePruning(t *testing.T) {
 }
 
 // IC-MG29 — **상류가 정리해도 흡수한 기록으로 머지가 남고, 흡수 전에 정리된 관측은 알린다(예시 1 · 5).** 흡수 뒤 S1을 정리하면
-// libssl은 「확인 못 함」으로 남고 S1은 「원문 조회 불가」다. 최근 결과는 여전히 S2다. 흡수하기 전에 정리하면 libssl은 없고,
+// libssl은 「확인 못 함」으로 남고 S1의 원문은 기록 저장소에 보존되어 있다(이슈 #9). 최근 결과는 여전히 S2다. 흡수하기 전에 정리하면 libssl은 없고,
 // 그 노드에 「흡수하기 전에 정리된 관측이 있을 수 있음」이 붙는다(정리 뒤에 흡수해도 마찬가지다).
 func TestPrunedHistory(t *testing.T) {
 	for _, p := range pairs() {
 		t.Run(p.name, func(t *testing.T) {
 			led, s := p.open(t, "mg29")
-			s1, s2 := twoResults(t, led)
+			_, s2 := twoResults(t, led)
 			absorbAll(t, s, led)
 			prune(t, led)
 			v := build(t, s, led)
 			if it := item(t, v.Merged, libssl); it.State != merge.StateNotConfirmed {
 				t.Fatalf("libssl %+v", it)
 			}
-			if !reflect.DeepEqual(v.Unavailable, []merge.SourceID{s1}) || v.Upstream[0].PrunedBeforeAbsorb ||
+			if len(v.Unavailable) != 0 || v.Upstream[0].PrunedBeforeAbsorb ||
 				!reflect.DeepEqual(v.Merged.Units[0].Latest, []merge.SourceID{s2}) {
 				t.Fatalf("after absorbing: unavailable %v, node %+v, units %+v", v.Unavailable, v.Upstream[0], v.Merged.Units)
 			}
@@ -213,7 +218,7 @@ func TestPrunedHistory(t *testing.T) {
 }
 
 // IC-MG30 — **머지 버전은 입력 일곱 각각에 따라 바뀌고, 같은 입력이면 같다.** 대상 노드, 처리 조건, 새 결과의 흡수(최근 결과 ·
-// 쓴 관측 · 기록), 상류 정리(쓴 관측), 제거와 그 취소가 버전을 바꾼다. 같은 상태를 두 번 읽으면 같은 버전이고, 조직이 다르면
+// 쓴 관측 · 기록), 제거와 그 취소가 버전을 바꾼다. 상류 정리는 바꾸지 않는다(쓴 관측은 흡수 기록으로 센다, 이슈 #9). 같은 상태를 두 번 읽으면 같은 버전이고, 조직이 다르면
 // 같은 내용이어도 다르다. 적재만 하고 흡수하지 않은 관측은 머지에 쓰이지 않으므로 버전을 바꾸지 않는다.
 func TestMergeVersion(t *testing.T) {
 	for _, p := range pairs() {
@@ -259,9 +264,13 @@ func TestMergeVersion(t *testing.T) {
 			}
 			absorbAll(t, s, led)
 			note("the new result absorbed", build(t, s, led))
+			absorbed := build(t, s, led)
 			prune(t, led)
 			pruned := build(t, s, led)
-			note("an observation pruned", pruned)
+			// 쓴 관측은 흡수 기록으로 센다(이슈 #9): 상류가 정리해도 머지가 쓴 것은 같으므로 버전은 그대로다.
+			if pruned.Version != absorbed.Version {
+				t.Fatal("pruning the history changed the version")
+			}
 			rm, err := s.AppendRemoval(ctx, merge.RemovalFor(item(t, pruned.Merged, libssl), "kim", "retired"))
 			if err != nil {
 				t.Fatal(err)
@@ -330,12 +339,12 @@ func TestLookupShowsPreservedEvidenceAndRemovalObservations(t *testing.T) {
 			prune(t, led)
 			v := build(t, s, led)
 			got, ok := v.Lookup(merge.ItemAsset, libssl)
-			if !ok || !got.Removed || !reflect.DeepEqual(got.Unavailable, []merge.SourceID{idOf(old)}) {
+			if !ok || !got.Removed || len(got.Unavailable) != 0 {
 				t.Fatalf("removed item after the prune: %+v", got)
 			}
 			if len(got.Removals) != 1 || !reflect.DeepEqual(got.Removals[0].Observations, []int64{seq}) || got.Removals[0].Unpinned ||
 				!reflect.DeepEqual(got.Removals[0].Related, []int64{seq, reseq}) ||
-				!reflect.DeepEqual(got.Removals[0].Unavailable, []merge.SourceID{idOf(old)}) || got.Removals[0].Operator != "kim" {
+				len(got.Removals[0].Unavailable) != 0 || got.Removals[0].Operator != "kim" {
 				t.Fatalf("removal %+v", got.Removals)
 			}
 			if len(got.Item.Evidence) != 1 || got.Item.Evidence[0].Detection.Source != idOf(old) {
@@ -420,7 +429,7 @@ func TestRunSourcesChangeTheMergeVersion(t *testing.T) {
 
 // IC-MG71 — **확정한 판정의 근거는 확정 때 세션이 고정한 보존 기록(원천 결과 · 처리 조건 · 관측 번호)으로만 찾는다.** 그 뒤 같은
 // finding id와 내용 지문을 낸 새 결과를 흡수하고, 같은 결과를 다른 정책으로 다시 처리하고, 상류를 보존 정리해도 근거 집합 · 관측 번호
-// · 수집 시각은 확정 때와 같고 원문 조회 가능 여부만 달라진다. 고정하지 않은 근거(옛 세션)는 찾지 않고 그렇다고 알린다. 내용 지문이
+// · 수집 시각은 확정 때와 같고, 원문은 기록 저장소에 보존되어 있어 조회할 수 있다(이슈 #9). 고정하지 않은 근거(옛 세션)는 찾지 않고 그렇다고 알린다. 내용 지문이
 // 다르면 기록을 돌려주지 않는다.
 func TestJudgedEvidenceKeepsItsIdentityAfterTheMergeMoves(t *testing.T) {
 	for _, p := range pairs() {
@@ -475,8 +484,8 @@ func TestJudgedEvidenceKeepsItsIdentityAfterTheMergeMoves(t *testing.T) {
 				r.Detection.Source != idOf(old) || r.Detection.ProcessingKey != d.ProcessingKey {
 				t.Fatalf("the evidence set changed: then %+v, now %+v", then, r)
 			}
-			if !r.Unavailable {
-				t.Fatal("the pruned source result is not shown as unavailable")
+			if r.Unavailable {
+				t.Fatal("the preserved source result is shown as unavailable")
 			}
 
 			unpinned := review.JudgedRefs(review.Item{Sources: []review.EvidenceSource{{FindingID: src.FindingID, Fingerprint: src.Fingerprint,

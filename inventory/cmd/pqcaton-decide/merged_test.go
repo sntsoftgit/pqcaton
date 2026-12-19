@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
+	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/ingest"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
@@ -26,6 +27,7 @@ import (
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
 	invscope "github.com/sntsoftgit/pqcaton/pkg/inventory/scope"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/store"
 )
 
 // ingestHost — 상류 원장에 node 수집기의 결과 하나를 정책 없이 적재한다.
@@ -215,7 +217,8 @@ func resign(t *testing.T, path string) {
 
 // IC-MG51 — **머지 기반 세션의 확정 검사(설계안 5.11 셋째 단계).** -decl 없이는 확정하지 않는다. 머지가 세션과 같으면 확정한다.
 // 상류에 흡수하지 않은 관측이 생기면 흡수를 안내하며 막고, 흡수해 머지 버전이 바뀌면 재검토를 안내하며 막는다. 재검토하고
-// 다시 서명하면 통과한다. 선언이 바뀌었거나 상류를 조회하지 못하면 막는다. 막힌 확정은 계획 파일을 쓰지 않는다.
+// 다시 서명하면 통과한다. 선언이 바뀌었거나 기록 저장소를 읽지 못하면 막는다. 막힌 확정은 계획 파일을 쓰지 않는다. pqcota 이력에
+// 닿지 못하면 막지 않고 확정하며, 영수증에 머지 버전과 「확인하지 못함」(history-unreachable)을 연결 정보 없이 남긴다(이슈 #9).
 func TestCloseMergedSessionChecksTheMerge(t *testing.T) {
 	led, _ := absorbWorld(t)
 	ingestHost(t, led, "a0", "node:ab12", "web-01.corp.example", 1700000100)
@@ -265,8 +268,47 @@ func TestCloseMergedSessionChecksTheMerge(t *testing.T) {
 	other := writeFile(t, "other.json", `{"scope":["web-01"],"nodes":[{"name":"web-01","ips":["10.0.0.1"]}]}`)
 	stale("선언 변경", other, "declaration changed")
 
-	openMergedHistory = func(string, string) (absorbHistory, error) { return nil, errors.New("dial tcp: connection refused") }
-	stale("조회 실패", declPath, "rebuilding the merge failed")
+	// pqcota 이력에 닿지 못해도 확정한다(이슈 #9): 머지는 기록 저장소만으로 만들고, 영수증에 확인하지 못한 것을 남긴다.
+	openMergedHistory = func(string, string) (absorbHistory, error) {
+		return nil, errors.New("dial tcp 10.0.0.9:5432: connection refused (user=reader password=s3cret)")
+	}
+	if out, err := closeOut(declPath); err != nil || !strings.Contains(out, "IN_REVIEW") {
+		t.Fatalf("an unreachable history should not block the close: %v\n%s", err, out)
+	}
+	if err := closeSession(path, "", "local", filepath.Join(t.TempDir(), "plan.json"), "", "", declPath, ""); err != nil {
+		t.Fatal(err)
+	}
+	sf := sfOpen(t, path)
+	rc := receiptIn(t, store.DefaultDir(path), sf.SessionID)
+	raw, err := json.Marshal(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rc.Merge == nil || rc.Merge.Version != sf.Merge.Version || rc.Merge.UpstreamChecked || rc.Merge.UpstreamNotChecked != "history-unreachable" ||
+		strings.Contains(string(raw), "s3cret") {
+		t.Fatalf("receipt %s", raw)
+	}
+
+	// 기록 저장소를 읽지 못하면 막는다: 머지를 다시 만들 수 없다.
+	openMergedStore = func(context.Context, string, org.ID) (absorbStore, error) {
+		return nil, errors.New("dial tcp: connection refused")
+	}
+	stale("기록 저장소 조회 실패", declPath, "rebuilding the merge failed")
+}
+
+// unpreserved — 보존 자료가 없는 기록 저장소(v0.39.0까지 흡수한 기록과 같은 꼴).
+type unpreserved struct{ memMerge }
+
+func (u unpreserved) Rows(ctx context.Context) (*merge.Rows, error) {
+	r, err := u.memMerge.Rows(ctx)
+	if r != nil {
+		r.Observations, r.PreservedSourceIDs, r.PreservedSnapshotDigests = nil, nil, nil
+	}
+	return r, err
+}
+
+func (unpreserved) PreservedSnapshots(context.Context, []string) (map[string]*history.Snapshot, error) {
+	return map[string]*history.Snapshot{}, nil
 }
 
 // hidden — 상류 스냅샷 일부를 읽을 수 없는(보존 정리된) 이력.
@@ -283,8 +325,9 @@ func (h hidden) ByID(id string) (*history.Snapshot, error) {
 }
 
 // IC-MG52 — **계획의 근거는 상류 스냅샷을 가리킨다(설계안 5.11 셋째 단계).** 머지 세션의 근거에는 그 원천 결과를 현재 처리
-// 조건으로 재현해 흡수한 가장 늦은 관측의 스냅샷 지문 · 규칙 판 · 원천 노드가 실리고, 그 값이 계획의 근거 참조로 나간다. 그
-// 스냅샷을 읽을 수 없으면 지문이 비고, 그 항목을 계획에 넣은 확정은 PlanNoSnapshot으로 막힌다. 계획에 넣지 않으면 확정한다.
+// 조건으로 재현해 흡수한 가장 늦은 관측의 스냅샷 지문 · 규칙 판 · 원천 노드가 실리고, 그 값이 계획의 근거 참조로 나간다. 스냅샷은
+// 기록 저장소에 보존한 것이라 이력이 그 스냅샷을 잃어도 지문이 그대로다(이슈 #9). 보존 자료가 없는 기록(이 판 전의 흡수)에서
+// 이력의 스냅샷을 읽을 수 없으면 지문이 비고, 그 항목을 계획에 넣은 확정은 PlanNoSnapshot으로 막힌다. 계획에 넣지 않으면 확정한다.
 func TestMergedEvidencePointsToUpstreamSnapshots(t *testing.T) {
 	led, _ := absorbWorld(t)
 	ingestHost(t, led, "a0", "node:ab12", "web-01.corp.example", 1700000100)
@@ -319,6 +362,21 @@ func TestMergedEvidencePointsToUpstreamSnapshots(t *testing.T) {
 
 	openMergedHistory = func(string, string) (absorbHistory, error) {
 		return hidden{memHistory{led}, map[string]bool{obs[0].SnapshotID: true}}, nil
+	}
+	b, _, err = sessionFromMerge(declPath, "local", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := b.Session.Items[0].Sources[0]; s.SnapshotDigest != history.ContentHashV1(snap) {
+		t.Fatalf("the preserved snapshot was not used: %+v", s)
+	}
+	kept := openMergedStore
+	openMergedStore = func(ctx context.Context, dsn string, o org.ID) (absorbStore, error) {
+		st, err := kept(ctx, dsn, o)
+		if err != nil {
+			return nil, err
+		}
+		return unpreserved{st.(memMerge)}, nil
 	}
 	b, _, err = sessionFromMerge(declPath, "local", "", "")
 	if err != nil {
@@ -555,8 +613,8 @@ func TestDeltaAgainstTheMerge(t *testing.T) {
 
 // IC-MG72 — **확정한 머지 세션의 근거는 세션이 고정한 보존 기록으로 되짚는다(요구 7-d).** 실제로 머지 세션을 열어 확정하고, 그
 // 세션 파일의 근거로 조회한다. 그 뒤 같은 finding id · 내용 지문의 새 결과(수집 시각만 다름)를 적재 · 흡수하고, 같은 결과를 다른
-// 정책으로 다시 처리하고, 상류를 보존 정리한다. 확정한 판정의 근거 집합 · 관측 번호 · 수집 시각은 그대로이고 원문 조회 가능 여부만
-// 달라진다.
+// 정책으로 다시 처리하고, 상류를 보존 정리한다. 확정한 판정의 근거 집합 · 관측 번호 · 수집 시각은 그대로이고, 원문은 기록 저장소에
+// 보존되어 정리 뒤에도 조회할 수 있다(이슈 #9).
 func TestFinalizedMergedEvidenceStaysPinned(t *testing.T) {
 	led, st := absorbWorld(t)
 	first := hostResult("node:ab12", "web-01.corp.example", 1700000100)
@@ -654,8 +712,8 @@ func TestFinalizedMergedEvidenceStaysPinned(t *testing.T) {
 		if a.Detection != b.Detection || !slices.Equal(a.Observations, b.Observations) || a.CollectedAtNs != b.CollectedAtNs {
 			t.Fatalf("the finalized evidence changed: then %+v, now %+v", a, b)
 		}
-		if !b.Unavailable {
-			t.Fatalf("the pruned source result is not shown as unavailable: %+v", b)
+		if b.Unavailable {
+			t.Fatalf("the preserved source result is shown as unavailable: %+v", b)
 		}
 	}
 }

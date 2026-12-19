@@ -208,10 +208,12 @@ func matchRecords(o org.ID, all *Rows, obs map[int64]history.Observation, digest
 // checkBehind — 노드마다, 기록(흡수와 유효한 반영 제외)이 가리키는 가장 큰 번호가 이력의 그 노드 가장 큰 번호(latest, 없으면 0)보다
 // 크면 [MismatchBehind]다. 노드 이름이 같은 짝이면 다른 검사가 먼저 잡으므로, 이것은 이력에 없는 번호만 본다. 여러 노드가 걸리면 이름 순
 // 첫 노드다.
-func checkBehind(o org.ID, all *Rows, nodes []string, latest map[string]int64) error {
+//
+// 복원한 이력이면(ep) 복원에서 뺀 옛 번호는 없는 것이 맞으므로 보지 않는다.
+func checkBehind(o org.ID, all *Rows, nodes []string, latest map[string]int64, ep *Epoch) error {
 	top := map[string]recorded{}
 	for _, r := range recordedIn(all) {
-		if slices.Contains(nodes, r.id.node) && r.seq > top[r.id.node].seq {
+		if slices.Contains(nodes, r.id.node) && expectedIn(ep, r.seq) && r.seq > top[r.id.node].seq {
 			top[r.id.node] = r
 		}
 	}
@@ -244,7 +246,11 @@ func CheckHistory(ctx context.Context, store Store, l Ledger, nodes []string) er
 		if err != nil {
 			return err
 		}
-		err = checkNodes(store.Org(), l, all, nodes)
+		bl, ep, err := bindLedger(l, all)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrQueryFailed, err)
+		}
+		err = checkNodes(store.Org(), bl, all, nodes, ep)
 		if errors.Is(err, errChanged) {
 			continue
 		}
@@ -253,7 +259,7 @@ func CheckHistory(ctx context.Context, store Store, l Ledger, nodes []string) er
 	return fmt.Errorf("%w (%d attempts)", ErrHistoryChanged, ReadAttempts)
 }
 
-func checkNodes(o org.ID, l Ledger, all *Rows, nodes []string) error {
+func checkNodes(o org.ID, l Ledger, all *Rows, nodes []string, ep *Epoch) error {
 	obs := map[int64]history.Observation{}
 	latest := map[string]int64{}
 	for _, n := range nodes {
@@ -282,7 +288,7 @@ func checkNodes(o org.ID, l Ledger, all *Rows, nodes []string) error {
 	if err := matchRecords(o, all, obs, func(x history.Observation) (string, error) { return snapshotDigest(l, x) }); err != nil {
 		return err
 	}
-	return checkBehind(o, all, nodes, latest)
+	return checkBehind(o, all, nodes, latest, ep)
 }
 
 // snapshotDigest — 관측의 지금 스냅샷 지문. 정리되어 없으면 빈 값.

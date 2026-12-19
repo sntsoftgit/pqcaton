@@ -183,18 +183,28 @@ func BuildMerged(ctx context.Context, store merge.Store, hist MergeHistory, d de
 	if err != nil {
 		return nil, err
 	}
+	// 대상을 이력으로 넓히지 못하면 기록이 이어 둔 노드만으로 머지를 만든다(이슈 #9). 그때는 이력이 대상을 다 덮었는지 모르므로
+	// 미반영 확인도 하지 않는다: 이력을 그 까닭으로 닿지 않는 것처럼 넘긴다.
 	targets, err := Targets(rows, hist, d.Nodes)
-	if errors.Is(err, merge.ErrHistoryChanged) {
-		return nil, err
-	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", merge.ErrQueryFailed, err)
+		if !errors.Is(err, merge.ErrHistoryChanged) {
+			err = fmt.Errorf("%w: %w", merge.ErrQueryFailed, err)
+		}
+		targets, hist = MergeTargets(rows, d.Nodes), merge.Unreachable(hist.Org(), err)
 	}
 	v, err := merge.Build(ctx, store, hist, targets, merge.CurrentKeys(policy))
 	if err != nil {
 		return nil, err
 	}
 	return FromMerge(v, d)
+}
+
+// UpstreamCheck — 미반영 관측 확인의 결과(merge.View.Check). 확인하지 못했으면 [Result.Unabsorbed]가 비어 있어도 「0건」이 아니다.
+func (r *Result) UpstreamCheck() merge.UpstreamCheck {
+	if r.Merge == nil {
+		return merge.UpstreamCheck{}
+	}
+	return r.Merge.Check
 }
 
 // Unabsorbed — 대상 노드마다 상류에 있으나 흡수하지 않은 관측(seq). 없는 노드는 들지 않는다. 반영에서 제외한 관측은 들지

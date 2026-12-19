@@ -70,7 +70,7 @@ func TestNodePolicyThroughSessionCloseRereviewAndExclusion(t *testing.T) {
 	if err != nil || !maps.Equal(back.Merge.NodeProcessingKeys, sf.Merge.NodeProcessingKeys) || back.Merge.ProcessingKey != sf.Merge.ProcessingKey {
 		t.Fatalf("the node keys did not survive the file: %+v %v", back.Merge, err)
 	}
-	if err := checkMergedClose(sf, decl, "local", "", polA); err != nil {
+	if _, err := checkMergedClose(sf, decl, "local", "", polA); err != nil {
 		t.Fatalf("close check under the same node policy: %v", err)
 	}
 
@@ -80,7 +80,7 @@ func TestNodePolicyThroughSessionCloseRereviewAndExclusion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := checkMergedClose(sf, decl, "local", "", polB); !errors.Is(err, review.ErrMergeStale) {
+	if _, err := checkMergedClose(sf, decl, "local", "", polB); !errors.Is(err, review.ErrMergeStale) {
 		t.Fatalf("close check after moving the node rule: %v, want ErrMergeStale", err)
 	}
 	// 정책을 바꾸면 재검토로 넘기지 않는다(재검토는 같은 정책만 받는다). 새 정책으로 다시 적재 · 흡수한 뒤 그 정책으로 세션을 연다.
@@ -97,7 +97,7 @@ func TestNodePolicyThroughSessionCloseRereviewAndExclusion(t *testing.T) {
 	if got.Merge.ProcessingKey != keysB.Representative() || !maps.Equal(got.Merge.NodeProcessingKeys, keysB.NodeMap()) {
 		t.Fatalf("merge record under the moved rule %+v, want %s and %v", got.Merge, keysB.Representative(), keysB.NodeMap())
 	}
-	if err := checkMergedClose(got, decl, "local", "", polB); err != nil {
+	if _, err := checkMergedClose(got, decl, "local", "", polB); err != nil {
 		t.Errorf("close check of the session under the moved rule: %v", err)
 	}
 

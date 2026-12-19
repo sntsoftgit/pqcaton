@@ -60,6 +60,17 @@ func mergedArgs(args []string) error {
 	return nil
 }
 
+// upstreamNote — 미반영 확인에 실패한 까닭을 연결 정보 없이. 이 리포의 패키지가 만든 문장은 그대로, 드라이버 오류는 분류로.
+func upstreamNote(c merge.UpstreamCheck) string {
+	if errors.Is(c.Err, merge.ErrQueryFailed) && !errors.Is(c.Err, merge.ErrHistoryUnreachable) {
+		return merge.ErrQueryFailed.Error() + ": " + upstream.Classify(c.Err)
+	}
+	if c.Err == nil {
+		return "not checked"
+	}
+	return c.Err.Error()
+}
+
 // buildMerged — 두 저장소를 열고 머지 기반 보고서를 만든다. 오류에는 연결 정보를 싣지 않는다.
 func buildMerged(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstreamOrg string) (*report.Result, error) {
 	uorg, err := upstream.OrgFor(upstreamOrg, orgName)
@@ -79,9 +90,11 @@ func buildMerged(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstrea
 	if len(miss) > 0 {
 		return nil, fmt.Errorf("-merged needs %s", strings.Join(miss, " and "))
 	}
-	hist, err := openMergedHistory(os.Getenv(upstream.DSNEnv), uorg)
+	// 이력을 열지 못해도 머지는 기록 저장소만으로 만든다(이슈 #9). 미반영 확인만 「확인하지 못함」이 된다.
+	var hist mergedHistory
+	hist, err = openMergedHistory(os.Getenv(upstream.DSNEnv), uorg)
 	if err != nil {
-		return nil, err
+		hist = merge.Unreachable(org.ID(uorg), fmt.Errorf("%w: %s", merge.ErrHistoryUnreachable, upstream.Classify(err)))
 	}
 	defer hist.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), upstream.Timeout)
@@ -151,7 +164,7 @@ func printMerged(w io.Writer, r *report.Result, orgName, policyPath, declPath st
 
 	if v := r.Merge; v != nil {
 		if len(v.Unavailable) > 0 {
-			fmt.Fprintf(w, "\n  %d result(s) the merge uses can no longer be read in the pqcota history (pruned): the summaries and identifiers remain; the originals cannot be checked again\n", len(v.Unavailable))
+			fmt.Fprintf(w, "\n  %d result(s) the merge uses have no original kept in the record store (absorbed before v0.40.0) and can no longer be read in the pqcota history: the summaries and identifiers remain; the originals cannot be checked again\n", len(v.Unavailable))
 		}
 		for _, n := range v.Upstream {
 			if n.PrunedBeforeAbsorb {
@@ -161,6 +174,11 @@ func printMerged(w io.Writer, r *report.Result, orgName, policyPath, declPath st
 	}
 	printExclusions(w, r)
 	printUnprocessed(w, r)
+	if c := r.UpstreamCheck(); !c.Checked {
+		fmt.Fprintf(w, "\n  ⚠ observations not absorbed yet could not be checked in the pqcota history (%s: %s); the merge above is built from the record store alone\n",
+			c.Class(), upstreamNote(c))
+		return
+	}
 	un := r.Unabsorbed()
 	except := ""
 	if len(r.AbsorbExclusions()) > 0 {

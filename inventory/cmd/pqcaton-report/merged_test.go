@@ -234,7 +234,7 @@ func TestMergedReportPrintsExclusions(t *testing.T) {
 			Targets: []merge.ExclusionTarget{{UnitKey: "openssl-collector", Assets: 2, Judgment: merge.StandInJudgment{State: merge.StandInNone, Why: merge.StandWhyNoLater}}}},
 			Now: []merge.StandInJudgment{j}}
 	}
-	r := &report.Result{Merge: &merge.View{Merged: &merge.Merged{}, Upstream: []merge.NodeView{{NodeID: "web-01",
+	r := &report.Result{Merge: &merge.View{Merged: &merge.Merged{}, Check: merge.UpstreamCheck{Checked: true}, Upstream: []merge.NodeView{{NodeID: "web-01",
 		AbsorbExclusions: []merge.ExclusionStatus{status(1, 4, merge.StandInJudgment{State: merge.StandInLimited, Why: merge.StandWhyPartialUnknown})},
 		PrunedExclusions: []merge.ExclusionStatus{status(2, 3, merge.StandInJudgment{State: merge.StandInNone, Why: merge.StandWhyNoLater})}}}}}
 	var out bytes.Buffer
@@ -251,8 +251,9 @@ func TestMergedReportPrintsExclusions(t *testing.T) {
 	}
 }
 
-// IC-MG91 — 이력이 교체되면 보고서도 저장소 불일치로 멈추고, 번호와 노드를 알리며 연결 문자열은 내지 않는다(이슈 #8).
-func TestMergedReportStopsOnAReplacedHistory(t *testing.T) {
+// IC-MG91 — 이력이 교체되면 보고서는 그 이력을 쓰지 않고 기록 저장소만으로 머지를 보이며(버전 그대로, 이슈 #9), 미반영 확인을
+// 「확인하지 못함」(history-mismatch)으로 두고 번호와 노드를 알린다. 「모두 흡수했다」고 하지 않고, 연결 문자열은 내지 않는다(이슈 #8).
+func TestMergedReportOnAReplacedHistory(t *testing.T) {
 	const secret = "postgres://reader:s3cret-pass@db.internal:5432/pqcaton"
 	t.Setenv(upstream.DSNEnv, secret)
 	t.Setenv(decision.DSNEnv, secret)
@@ -287,10 +288,20 @@ func TestMergedReportStopsOnAReplacedHistory(t *testing.T) {
 	if _, err := buildMerged(d, nil, "local", ""); err != nil {
 		t.Fatalf("the history it was absorbed from: %v", err)
 	}
+	want, err := buildMerged(d, nil, "local", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	use = history1(1700000900)
 	r, err := buildMerged(d, nil, "local", "")
-	if r != nil || !errors.Is(err, merge.ErrHistoryMismatch) || !strings.Contains(err.Error(), "observation 1 is recorded for node web-01") ||
-		strings.Contains(err.Error(), "s3cret") {
+	if err != nil || r.UpstreamCheck().Class() != "history-mismatch" || r.Merge.Version != want.Merge.Version {
 		t.Fatalf("a replaced history: %v", err)
+	}
+	var out bytes.Buffer
+	printMerged(&out, r, "local", "", "declaration.json")
+	if got := out.String(); !strings.Contains(got, "could not be checked in the pqcota history (history-mismatch") ||
+		!strings.Contains(got, "observation 1 is recorded for node web-01") || strings.Contains(got, "s3cret") ||
+		strings.Contains(got, "every observation of the target nodes") {
+		t.Fatalf("a replaced history:\n%s", got)
 	}
 }

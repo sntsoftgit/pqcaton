@@ -59,6 +59,8 @@ const (
 	UpstreamNotLoaded UpstreamState = "not-loaded-under-current-key"
 	// UpstreamExcluded — 상류에 현재 처리 조건으로 그 결과를 담은 관측이 있지만 반영에서 제외했다.
 	UpstreamExcluded UpstreamState = "observation-excluded"
+	// UpstreamUnchecked — 이력을 확인하지 못해 모른다(이슈 #9, [View.Check]).
+	UpstreamUnchecked UpstreamState = "upstream-not-checked"
 )
 
 // NodeView — 노드 하나의 상류 상태.
@@ -85,11 +87,16 @@ type View struct {
 	Keys          Keys     // 노드별 처리 조건
 	Merged        *Merged
 	Upstream      []NodeView
-	// Unavailable — 머지가 쓴 결과 가운데 상류에서 원문을 더 읽을 수 없는 것(보존 정리로 원문 조회 불가). 요약과
-	// 식별자는 기록으로 남아 있고, 원문 재검증은 보장하지 않는다.
+	// Unavailable — 머지가 쓴 결과 가운데 원문을 읽을 수 없는 것: 기록 저장소에 원문을 보존하지 않았고(이 판 전의 흡수) 이력에서도
+	// 읽을 수 없다(보존 정리, 또는 이력을 확인하지 못함). 요약과 식별자는 기록으로 남아 있고, 원문 재검증은 보장하지 않는다.
 	Unavailable []SourceID
-	Version     string
-	Attempts    int // 상류를 읽은 횟수
+	// NeedsHistory — 대상 노드의 흡수 기록 가운데 보존 자료가 없는 것(이 판 전에 흡수한 것, 「이력 필요」)의 관측 번호. 그 관측의
+	// 근거 위치는 이력에서 읽는다. 같은 관측을 다시 흡수하면 채워진다.
+	NeedsHistory []int64
+	Version      string
+	Attempts     int // 상류를 읽은 횟수
+	// Check — 미반영 관측 확인의 결과(이슈 #9). 확인하지 못했으면 Upstream의 미반영 · 정리 표시는 비어 있고, 그것은 「0건」이 아니다.
+	Check UpstreamCheck
 	// Locations — 근거마다 그것을 **같은 내용으로** 담은 상류 스냅샷의 위치(설계안 5.11 셋째 단계). 계획의 근거가 상류의
 	// 어느 스냅샷 상태에서 나왔는지를 이것으로 댄다. 그런 스냅샷이 없는 근거는 들지 않는다.
 	Locations map[EvidenceRef]Location
@@ -311,8 +318,23 @@ func (v *View) LocationOf(d DetectionRecord) (Location, bool) {
 	return l, ok
 }
 
+// UpstreamCheck — 미반영 관측 확인의 결과(이슈 #9 요구 5). 반영한 관측의 머지 · 대조 · 근거는 기록 저장소만으로 만들고, 이력은
+// 이 확인(그리고 보존 자료가 없는 옛 흡수 기록의 근거 위치)에만 읽는다. 확인하지 못하면 미반영 관측은 「0건」이 아니라 「확인하지
+// 못함」이다. 확정은 막지 않고, 확정 기록에 이 상태를 남긴다.
+type UpstreamCheck struct {
+	// Checked — 이력을 일관되게 읽었고 기록과 짝이 맞아, 미반영 관측을 확인했다.
+	Checked bool
+	// Err — 확인하지 못한 까닭. errors.Is로 ErrHistoryMismatch · ErrHistoryChanged · ErrQueryFailed를 가른다. 연결 정보는 싣지
+	// 않는다(드라이버 오류는 ErrQueryFailed로 감싼 채 둔다: 보일 때는 분류만 보인다).
+	Err error
+}
+
 // Build — 대상 노드(관측 쪽 이름)의 머지를 만든다. 선언 노드와 그 observed_as를 관측 쪽 이름으로 펴는 것은 호출하는
-// 쪽의 일이다. 기록이 가리키는 번호가 이 이력에서 다른 관측의 것이면 머지를 돌려주지 않는다([ErrHistoryMismatch]).
+// 쪽의 일이다.
+//
+// **머지는 기록 저장소만으로 만든다(이슈 #9).** 머지 계산 · 버전 · 근거 위치는 흡수 기록과 보존 자료에서 온다. 이력은 미반영 관측
+// 확인에 읽고, 그 확인이 실패해도(이력에 닿지 못함, 읽는 동안 계속 바뀜, 기록과 짝이 아님) 머지를 돌려주고 [View.Check]에 까닭을
+// 남긴다. 짝이 맞지 않는 이력은 어디에도 쓰지 않는다. 이력을 열지 못했으면 [Unreachable]을 넘긴다. 기록 저장소를 읽지 못하면 오류다.
 func Build(ctx context.Context, store Store, hist History, nodes []string, keys Keys) (*View, error) {
 	if l, s := hist.Org(), store.Org(); l != s {
 		return nil, fmt.Errorf("%w (history: %s, merge store: %s)", ErrOrgMismatch, l, s)
@@ -324,6 +346,8 @@ func Build(ctx context.Context, store Store, hist History, nodes []string, keys 
 	// 번호로 하는 조회도 상류를 처음과 끝에 두 번 읽는 사이에 든다.
 	var up *upstreamRead
 	var all *Rows
+	var ep *Epoch
+	var failed error
 	attempts := 0
 	for attempts < ReadAttempts {
 		attempts++
@@ -331,58 +355,84 @@ func Build(ctx context.Context, store Store, hist History, nodes []string, keys 
 		if all, err = store.Rows(ctx); err != nil {
 			return nil, err
 		}
-		r, err := readUpstream(hist, nodes, all)
+		// 복원한 이력이면 이력 번호를 기록 번호로 옮겨 읽는다(이슈 #9 요구 6).
+		var h History
+		if h, ep, err = bindHistory(hist, all); err != nil {
+			failed = fmt.Errorf("%w: %w", ErrQueryFailed, err)
+			break
+		}
+		r, err := readUpstream(h, nodes, all)
 		if errors.Is(err, errChanged) {
+			failed = fmt.Errorf("%w (%d attempts)", ErrHistoryChanged, attempts)
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrQueryFailed, err)
+			failed = fmt.Errorf("%w: %w", ErrQueryFailed, err)
+			break
 		}
-		up = r
+		up, failed = r, nil
 		break
 	}
-	if up == nil {
-		return nil, fmt.Errorf("%w (%d attempts)", ErrHistoryChanged, attempts)
-	}
-	if err := up.match(store.Org(), all, nodes); err != nil {
-		return nil, err
+	if up != nil {
+		if err := up.match(store.Org(), all, nodes, ep); err != nil {
+			up, failed = nil, err
+		}
 	}
 	rows := restrict(all, nodes)
 	// 머지는 흡수한 기록만으로 계산한다. 옛 관측의 항목도 흡수 때 보존한 스냅샷 기록에서 온다 - 상류의 스냅샷에서 매번
-	// 만들면 상류가 정리할 때 항목이 사라진다. 상류에서 읽은 것은 표시(흡수 안 됨, 원문 조회 불가, 정리)와 버전에만 쓴다.
+	// 만들면 상류가 정리할 때 항목이 사라진다. 상류에서 읽은 것은 표시(흡수 안 됨, 정리)에만 쓴다.
 	v := &View{Org: store.Org(), Nodes: nodes, ProcessingKey: keys.Representative(), Keys: keys, Attempts: attempts,
-		Merged: Compute(rows, keys)}
+		Merged: Compute(rows, keys), Check: UpstreamCheck{Checked: up != nil, Err: failed}}
 	v.annotate(up, rows)
-	v.Version = version(v, up, rows)
+	v.Version = version(v, rows)
 	var err error
-	if v.Locations, err = locate(hist, up, rows, keys); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrQueryFailed, err)
+	if v.Locations, err = locate(ctx, store, hist, up, rows, keys); err != nil {
+		return nil, err
 	}
 	return v, nil
 }
 
 // locate — 관리 자산 근거마다 그것을 같은 finding id · 같은 내용 지문으로 담은 스냅샷을 찾는다. 후보는 그 근거의 원천 결과를
-// 현재 처리 조건(그 노드의 keys)으로 재현해 흡수했고, 상류에서 일관되게 읽은 목록(up)에 있는 관측이다. 늦은 관측부터 보고 처음 맞는 것을
-// 고른다. 스냅샷을 읽을 수 없거나(보존 정리) 어느 후보에도 같은 내용이 없으면 그 근거는 위치가 없다. 지문을 짐작하지 않는다.
-func locate(hist History, up *upstreamRead, rows *Rows, keys Keys) (map[EvidenceRef]Location, error) {
+// 현재 처리 조건(그 노드의 keys)으로 재현해 흡수한 관측이다. 늦은 관측부터 보고 처음 맞는 것을 고른다. 스냅샷은 보존 자료에서
+// 읽는다. 보존 자료가 없는 흡수 기록(이 판 전의 흡수)만 이력에서 읽는데, 이력을 확인하지 못했으면(up이 nil) 그 후보는 없다.
+// 스냅샷을 읽을 수 없거나 어느 후보에도 같은 내용이 없으면 그 근거는 위치가 없다. 지문을 짐작하지 않는다.
+func locate(ctx context.Context, store Store, hist History, up *upstreamRead, rows *Rows, keys Keys) (map[EvidenceRef]Location, error) {
 	pkOf := rows.keyOf(keys)
-	obs := map[int64]history.Observation{}
-	for _, list := range up.obs {
-		for _, o := range list {
-			obs[o.Seq] = o
+	preserved := map[int64]PreservedObservation{}
+	for _, o := range rows.Observations {
+		preserved[o.Seq] = o
+	}
+	upObs := map[int64]history.Observation{}
+	if up != nil {
+		for _, list := range up.obs {
+			for _, o := range list {
+				upObs[o.Seq] = o
+			}
 		}
 	}
-	current := map[int64]bool{}
+	type cand struct {
+		node, ruleset string
+		snapshotID    string // 이력에서 읽을 때
+		digest        string // 보존 자료에서 읽을 때
+	}
+	cands := map[int64]cand{}
 	for _, a := range rows.Absorptions {
-		if a.Reproduced && a.ProcessingKey == keys.For(a.NodeID) {
-			if _, ok := obs[a.Seq]; ok {
-				current[a.Seq] = true
+		if !a.Reproduced || a.ProcessingKey != keys.For(a.NodeID) {
+			continue
+		}
+		if po, ok := preserved[a.Seq]; ok {
+			if po.SnapshotDigest != "" {
+				cands[a.Seq] = cand{node: po.NodeID, ruleset: po.Ruleset, digest: po.SnapshotDigest}
 			}
+			continue
+		}
+		if o, ok := upObs[a.Seq]; ok {
+			cands[a.Seq] = cand{node: o.NodeID, ruleset: o.RulesetVersion, snapshotID: o.SnapshotID}
 		}
 	}
 	candidates := map[SourceID][]int64{}
 	for _, s := range rows.AbsorbedSources {
-		if current[s.Seq] && !slices.Contains(candidates[s.Source], s.Seq) {
+		if _, ok := cands[s.Seq]; ok && !slices.Contains(candidates[s.Source], s.Seq) {
 			candidates[s.Source] = append(candidates[s.Source], s.Seq)
 		}
 	}
@@ -402,23 +452,36 @@ func locate(hist History, up *upstreamRead, rows *Rows, keys Keys) (map[Evidence
 		findings map[string]string // finding id → 내용 지문
 	}
 	snaps := map[string]content{}
-	read := func(id string) (content, error) {
-		if c, ok := snaps[id]; ok {
-			return c, nil
+	read := func(c cand) (content, error) {
+		key := "id\x1f" + c.snapshotID
+		if c.digest != "" {
+			key = "digest\x1f" + c.digest
 		}
-		snap, err := hist.ByID(id)
-		if err != nil {
-			return content{}, err
+		if got, ok := snaps[key]; ok {
+			return got, nil
 		}
-		c := content{}
-		if snap != nil {
-			c = content{readable: true, digest: history.ContentHashV1(snap), findings: map[string]string{}}
-			for _, f := range snap.Findings {
-				c.findings[f.GetId()] = reconcile.Fingerprint(f)
+		var snap *history.Snapshot
+		if c.digest != "" {
+			m, err := store.PreservedSnapshots(ctx, []string{c.digest})
+			if err != nil {
+				return content{}, err
+			}
+			snap = m[c.digest]
+		} else {
+			var err error
+			if snap, err = hist.ByID(c.snapshotID); err != nil {
+				return content{}, fmt.Errorf("%w: %w", ErrQueryFailed, err)
 			}
 		}
-		snaps[id] = c
-		return c, nil
+		out := content{}
+		if snap != nil {
+			out = content{readable: true, digest: history.ContentHashV1(snap), findings: map[string]string{}}
+			for _, f := range snap.Findings {
+				out.findings[f.GetId()] = reconcile.Fingerprint(f)
+			}
+		}
+		snaps[key] = out
+		return out, nil
 	}
 	out := map[EvidenceRef]Location{}
 	for src, refs := range wanted {
@@ -429,17 +492,17 @@ func locate(hist History, up *upstreamRead, rows *Rows, keys Keys) (map[Evidence
 			if len(left) == 0 {
 				break
 			}
-			o := obs[seq]
-			c, err := read(o.SnapshotID)
+			c := cands[seq]
+			got, err := read(c)
 			if err != nil {
 				return nil, err
 			}
-			if !c.readable {
+			if !got.readable {
 				continue
 			}
 			left = slices.DeleteFunc(left, func(r EvidenceRef) bool {
-				if fp, ok := c.findings[r.FindingID]; ok && fp == r.Fingerprint {
-					out[r] = Location{Seq: seq, SourceNodeID: o.NodeID, Digest: c.digest, RulesetVersion: o.RulesetVersion}
+				if fp, ok := got.findings[r.FindingID]; ok && fp == r.Fingerprint {
+					out[r] = Location{Seq: seq, SourceNodeID: c.node, Digest: got.digest, RulesetVersion: c.ruleset}
 					return true
 				}
 				return false
@@ -460,7 +523,7 @@ type upstreamRead struct {
 }
 
 // match — 기록이 가리키는 관측이 방금 읽은 이력의 그 관측인가, 이력이 기록보다 뒤처지지 않았나([ErrHistoryMismatch]).
-func (u *upstreamRead) match(o org.ID, all *Rows, nodes []string) error {
+func (u *upstreamRead) match(o org.ID, all *Rows, nodes []string, ep *Epoch) error {
 	obs := maps.Clone(u.moved)
 	latest := map[string]int64{}
 	for n, list := range u.obs {
@@ -477,7 +540,7 @@ func (u *upstreamRead) match(o org.ID, all *Rows, nodes []string) error {
 	}); err != nil {
 		return err
 	}
-	return checkBehind(o, all, nodes, latest)
+	return checkBehind(o, all, nodes, latest, ep)
 }
 
 func isLegacy(o history.Observation) bool { return o.ObservationKey == "" && o.Sources == 0 }
@@ -605,6 +668,23 @@ func restrict(all *Rows, nodes []string) *Rows {
 			r.AbsorbedSources = append(r.AbsorbedSources, x)
 		}
 	}
+	snaps := map[string]bool{}
+	for _, x := range all.Observations {
+		if seqs[x.Seq] {
+			r.Observations = append(r.Observations, x)
+			snaps[x.SnapshotDigest] = true
+		}
+	}
+	for _, x := range all.PreservedSourceIDs {
+		if src[x] {
+			r.PreservedSourceIDs = append(r.PreservedSourceIDs, x)
+		}
+	}
+	for _, x := range all.PreservedSnapshotDigests {
+		if snaps[x] {
+			r.PreservedSnapshotDigests = append(r.PreservedSnapshotDigests, x)
+		}
+	}
 	return r
 }
 
@@ -622,7 +702,27 @@ func (v *View) annotate(up *upstreamRead, rows *Rows) {
 	present := map[SourceID]bool{}
 	setAside := map[SourceID]bool{} // 그 관측이 반영에서 제외됐다
 	current := map[SourceID]bool{}  // 상류에 현재 처리 조건으로 그 결과를 담은 관측이 있다
+	preservedObs := map[int64]bool{}
+	for _, o := range rows.Observations {
+		preservedObs[o.Seq] = true
+	}
+	for _, a := range rows.Absorptions {
+		if !preservedObs[a.Seq] {
+			v.NeedsHistory = append(v.NeedsHistory, a.Seq)
+		}
+	}
 	for _, n := range v.Nodes {
+		if up == nil {
+			// 이력을 확인하지 못했다: 미반영 · 정리는 모른다. 유효한 반영 제외는 이력에 남아 있는지 모르므로 한 목록에 둔다.
+			nv := NodeView{NodeID: n}
+			for _, x := range v.Merged.AbsorbExclusions {
+				if x.NodeID == n {
+					nv.AbsorbExclusions = append(nv.AbsorbExclusions, x)
+				}
+			}
+			v.Upstream = append(v.Upstream, nv)
+			continue
+		}
 		nv := NodeView{NodeID: n, Observations: up.obs[n], Retention: up.events[n]}
 		for _, o := range up.obs[n] {
 			if isLegacy(o) {
@@ -674,6 +774,8 @@ func (v *View) annotate(up *upstreamRead, rows *Rows) {
 			continue
 		}
 		switch {
+		case up == nil:
+			v.Merged.Unprocessed[i].Upstream = UpstreamUnchecked
 		case current[s.Source]:
 			v.Merged.Unprocessed[i].Upstream = UpstreamUnabsorbed
 		case setAside[s.Source]:
@@ -682,8 +784,13 @@ func (v *View) annotate(up *upstreamRead, rows *Rows) {
 			v.Merged.Unprocessed[i].Upstream = UpstreamNotLoaded
 		}
 	}
+	// 원문은 기록 저장소에 보존한 것을 먼저 본다. 옛 관측의 스냅샷 기록은 그 스냅샷을 보존했는지로 본다.
 	for _, r := range rows.Results {
-		if !present[r.Source] {
+		_, kept := slices.BinarySearchFunc(rows.PreservedSourceIDs, r.Source, compareSource)
+		if r.Source.HashRule == LegacyHashRule {
+			_, kept = slices.BinarySearch(rows.PreservedSnapshotDigests, r.Source.Hash)
+		}
+		if !kept && !present[r.Source] {
 			v.Unavailable = append(v.Unavailable, r.Source)
 		}
 	}
@@ -692,12 +799,12 @@ func (v *View) annotate(up *upstreamRead, rows *Rows) {
 
 // version — 정해진 순서의 입력 일곱(설계안 5.6)을 줄로 적어 해시한다.
 //
-//  1. 조직  2. 대상 노드  3. 처리 조건  4. 기준 단위마다 고른 최근 결과  5. 쓴 관측(상류에 남아 있고 흡수한 관측: 출처
-//     있는 관측은 관측 키, 옛 관측은 스냅샷 지문)  6. 반영한 결과 · 처리 · 검출 기록의 식별(옛 관측의 스냅샷 기록 포함)
+//  1. 조직  2. 대상 노드  3. 처리 조건  4. 기준 단위마다 고른 최근 결과  5. 쓴 관측(흡수한 관측: 출처 있는 관측은 관측 키,
+//     옛 관측은 스냅샷 지문. v0.39.0까지는 상류에 남아 있는 것만 셌다)  6. 반영한 결과 · 처리 · 검출 기록의 식별(옛 관측의 스냅샷 기록 포함)
 //  7. 항목에 걸린 유효한 제거와 반영한 취소  8. 반영한 실행 출처(v0.36.0). JVM 배포본의 상태가 이것으로 갈리므로, 출처만 이어도
 //     버전이 바뀌어 연 세션은 재검토로 간다. 실행 출처가 하나도 없으면 줄을 쓰지 않아, 그 전에 연 세션의 버전은 그대로다.
 //  9. 관측 반영 제외와 그 취소의 순번(이슈 #7). 역시 하나도 없으면 줄을 쓰지 않는다.
-func version(v *View, up *upstreamRead, rows *Rows) string {
+func version(v *View, rows *Rows) string {
 	var b strings.Builder
 	line := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
 	line("%s", VersionRule)
@@ -714,20 +821,13 @@ func version(v *View, up *upstreamRead, rows *Rows) string {
 			line("unit\x1f%s\x1f%s\x1f-", u.NodeID, u.UnitKey)
 		}
 	}
-	absorbed := map[int64]bool{}
-	for _, a := range rows.Absorptions {
-		absorbed[a.Seq] = true
-	}
+	// 쓴 관측은 흡수 기록에서 센다(이슈 #9). 이력에서 정리되거나 이력을 확인하지 못해도 버전은 그대로다.
 	var used []string
-	for _, n := range v.Nodes {
-		for _, o := range up.obs[n] {
-			switch {
-			case !absorbed[o.Seq]: // 흡수하지 않은 관측은 머지에 쓰이지 않는다
-			case isLegacy(o):
-				used = append(used, fmt.Sprintf("obs\x1f%020d\x1flegacy\x1f%s", o.Seq, history.ContentHashV1(up.legacy[o.Seq])))
-			default:
-				used = append(used, fmt.Sprintf("obs\x1f%020d\x1f%s", o.Seq, o.ObservationKey))
-			}
+	for _, a := range rows.Absorptions {
+		if a.ObservationKey == "" {
+			used = append(used, fmt.Sprintf("obs\x1f%020d\x1flegacy\x1f%s", a.Seq, a.SnapshotDigest))
+		} else {
+			used = append(used, fmt.Sprintf("obs\x1f%020d\x1f%s", a.Seq, a.ObservationKey))
 		}
 	}
 	slices.Sort(used)
