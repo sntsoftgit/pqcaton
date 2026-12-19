@@ -127,7 +127,8 @@ func runCallback(t *testing.T, results []failure) []map[string]any {
 
 // IC-PR9 — **실패한 까닭은 닫힌 목록의 코드 하나로만 남는다(이슈 #12).** ansible-core 2.16.3이 격리 노드에서 실제로 낸 실패 열여섯을
 // callback에 넣으면 저마다 정한 코드가 나온다. sudo 비밀번호 요구와 sshpass 없음은 둘 다 Gathering Facts의 failed지만 다른 코드다.
-// 결과 줄에는 정해진 칸만 있고 메시지는 없다. 판을 올려 문장이 바뀌면 이 시험이 잡는다.
+// 결과 줄에는 정해진 칸만 있고 메시지는 없다. 이 시험은 고정된 실측 자료에 대한 분류 회귀를 검출한다. 앞으로 Ansible의 문장이
+// 바뀌는 것은 잡지 못한다: 지원하는 판을 올릴 때 다시 실측해 자료를 바꾼다.
 func TestCallbackReasonsFromAnsible2163(t *testing.T) {
 	fs := failures(t)
 	codes := map[string]bool{}
@@ -157,7 +158,7 @@ func TestCallbackReasonsFromAnsible2163(t *testing.T) {
 
 // IC-PR10 — **분류에 쓴 문장과 결과의 값은 기록 어디에도 없다(이슈 #12).** 비밀값을 메시지 · 모듈 출력 · 명령 · 변수에 넣은 실패도 코드
 // 하나만 남는다. 맞는 문장이 없으면 other이고, 모듈이 노드에서 돈 칸이 있으면 module이다. 노드가 낸 출력에 정해진 문장이 들어 있어도
-// 그것으로 분류하지 않는다.
+// 그것으로 분류하지 않는다. 모듈 결과의 msg가 접속 · 권한 문장과 같아도 module이다.
 func TestCallbackKeepsNoMessage(t *testing.T) {
 	const secret = "S3cret-r12-value"
 	fs := []failure{
@@ -165,6 +166,9 @@ func TestCallbackKeepsNoMessage(t *testing.T) {
 		{"module output", "failed", ReasonModule, map[string]any{"msg": "non-zero return code", "rc": 1, "cmd": "echo " + secret,
 			"stdout": secret + " Missing sudo password", "stderr": "you must install the sshpass program"}},
 		{"node said it", "failed", ReasonModule, map[string]any{"msg": "MODULE FAILURE", "module_stdout": "Missing sudo password " + secret}},
+		{"module msg is a known sentence", "failed", ReasonModule, map[string]any{"msg": "Missing sudo password", "rc": 1}},
+		{"module msg says sshpass", "failed", ReasonModule, map[string]any{"msg": "you must install the sshpass program", "module_stderr": ""}},
+		{"module msg says timeout", "failed", ReasonModule, map[string]any{"msg": "failed to execute in the expected time frame", "failed_modules": map[string]any{}}},
 		{"unknown unreachable", "unreachable", ReasonOther, map[string]any{"msg": "Failed to connect: " + secret, "unreachable": true}},
 	}
 	lines := runCallback(t, fs)

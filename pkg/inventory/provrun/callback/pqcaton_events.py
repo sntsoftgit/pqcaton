@@ -16,8 +16,9 @@
 #
 # A failed or unreachable result also gets a "reason": one code from a closed list (REASONS), chosen from fixed sentences
 # ansible-core and the controller's ssh client write, and from which fields the result has. The message is read in memory
-# only and never written; nothing the node printed widens the choice. The sentences are the ones ansible-core 2.16.3 gave
-# (provrun/testdata/ansible-core-2.16.3-failures.jsonl). A sentence not listed there gives "other".
+# only and never written. A result with module fields is a module's result: its "msg" came from the module on the node, so
+# it is "module" and its message is not read for the connection or privilege sentences. The sentences are the ones
+# ansible-core 2.16.3 gave (provrun/testdata/ansible-core-2.16.3-failures.jsonl). A sentence not listed there gives "other".
 #
 # The go-ahead is not "something exists at that path". It is a regular file whose content names this run and carries
 # the token the supervisor handed this process. A directory, an empty file or another run's file is not a go-ahead.
@@ -63,6 +64,9 @@ def reason(result, status):
         if "Connection refused" in msg or "Could not resolve hostname" in msg:
             return "connect"
         return "other"
+    # A module's own result first: its msg is the module's, not Ansible's.
+    if any(k in result for k in MODULE_FIELDS):
+        return "module"
     if msg == "Missing sudo password":
         return "become-password"
     if msg == "Incorrect sudo password" or msg.startswith(
@@ -72,8 +76,6 @@ def reason(result, status):
         return "sshpass-missing"
     if "failed to execute in the expected time frame" in msg:
         return "timeout"
-    if any(k in result for k in MODULE_FIELDS):
-        return "module"
     return "other"
 
 
