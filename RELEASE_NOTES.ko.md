@@ -101,9 +101,16 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
      생깁니다. 수집기는 바뀌지 않아 순서와 상관없습니다.
   3. 상류 스키마 소유자로 `pqcota-inventory -init-schema`를 한 번 돌립니다. `PQCOTA_AUTO_DDL` 값과 상관없이 필요합니다. 복원용
      표 둘(`pqcota_observation_restores`, `pqcota_restore_closures`)이 생기기 전에는 조회 명령이 멈추고, `PQCOTA_AUTO_DDL=0`이면 쓰기
-     명령도 멈춥니다. 상류의 조회 · 쓰기 계정이 새 표를 쓰도록 권한을 줍니다. 기본 권한(`ALTER DEFAULT PRIVILEGES`)을 두지 않았다면
-     상류 [cmd/README](https://github.com/randyinthedev-hash/pqcota-inventory/blob/v0.28.0/cmd/README.ko.md)의 `GRANT … ON ALL TABLES`
-     줄을 다시 실행합니다. `restore-history`는 상류의 쓰기 계정으로 연결합니다.
+     명령도 멈춥니다. 기본 권한(`ALTER DEFAULT PRIVILEGES`)을 두지 않았다면 상류의 조회 · 쓰기 계정에 **새 표 둘에만** 권한을 줍니다.
+     상류는 두 표를 조회하고 추가만 하며, 새 시퀀스는 없습니다.
+
+     ```sql
+     GRANT SELECT ON pqcota_observation_restores, pqcota_restore_closures TO pqcota_read;
+     GRANT SELECT, INSERT ON pqcota_observation_restores, pqcota_restore_closures TO pqcota_write;
+     ```
+
+     `ON ALL TABLES IN SCHEMA`로 주지 않습니다. 같은 스키마에 pqcaton의 머지 기록과 판정 원장이 있으면 상류 적재 계정이 그 표들을
+     고치고 지울 수 있게 됩니다(v0.35.0에서 확인). `restore-history`는 상류의 쓰기 계정으로 연결합니다.
   4. pqcaton 명령을 v0.40.0으로 설치하고, **v0.40.0의** `pqcaton-decide prepare-store`를 기록 저장소 표 소유자의 연결로 돌립니다.
      v0.39.0 이하의 명령은 새 표를 만들지 않습니다. 원문을 보존하는 표 셋과 복원의 번호 짝 표 하나가 생깁니다. 소유자가 아닌 롤에는
      새 표에 `SELECT, INSERT`를 줍니다([여정](docs/journey.ko.md)의 「v0.40.0으로 올릴 때」). UPDATE · DELETE는 여전히 주지 않습니다.

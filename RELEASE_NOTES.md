@@ -96,10 +96,16 @@ reviewer ([#11](https://github.com/sntsoftgit/pqcaton/issues/11)), give the abso
      the same switch different keys and make one more observation. The collectors did not change; their order does not matter.
   3. Run `pqcota-inventory -init-schema` once as the upstream schema owner, whatever `PQCOTA_AUTO_DDL` is. Until the two restore tables
      (`pqcota_observation_restores`, `pqcota_restore_closures`) exist, the query commands stop, and with `PQCOTA_AUTO_DDL=0` the writing
-     commands too. Grant the upstream query and writing accounts the new tables: without default privileges (`ALTER DEFAULT PRIVILEGES`),
-     run the `GRANT … ON ALL TABLES` lines of upstream's
-     [cmd/README](https://github.com/randyinthedev-hash/pqcota-inventory/blob/v0.28.0/cmd/README.md) again. `restore-history` connects
-     with the upstream writing account.
+     commands too. Without default privileges (`ALTER DEFAULT PRIVILEGES`), grant the upstream query and writing accounts **the two new
+     tables only**. Upstream only reads and inserts into them, and there is no new sequence.
+
+     ```sql
+     GRANT SELECT ON pqcota_observation_restores, pqcota_restore_closures TO pqcota_read;
+     GRANT SELECT, INSERT ON pqcota_observation_restores, pqcota_restore_closures TO pqcota_write;
+     ```
+
+     Do not grant `ON ALL TABLES IN SCHEMA`: if pqcaton's merge tables and judgment ledger are in the same schema, the upstream ingesting
+     account could then change and delete them (confirmed in v0.35.0). `restore-history` connects with the upstream writing account.
   4. Install the pqcaton commands at v0.40.0 and run **v0.40.0's** `pqcaton-decide prepare-store` with the connection of the record store's
      table owner. Commands of v0.39.0 and earlier do not create the new tables. It creates three tables that keep the originals and one
      that keeps the number pairs of a restore. Give a role that is not the owner `SELECT, INSERT` on the new tables ("When upgrading to
