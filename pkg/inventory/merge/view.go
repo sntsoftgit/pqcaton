@@ -102,6 +102,11 @@ type View struct {
 	Locations map[EvidenceRef]Location
 	// rows — 이 머지를 계산한 기록(대상 노드로 좁힌 것). Lookup이 제거 기록과 흡수한 관측을 찾는 데 쓴다.
 	rows *Rows
+	// Head — 이 머지를 계산한 기록을 읽은 시점의 커밋 장부 마지막 순번(이슈 #13). 재현이면 재현한 순번이다. 두 머지를 견줄 때 같은
+	// 기록을 보았는지 이것으로 확인한다.
+	Head int64
+	// replay — 재현한 머지이면 그 재현(이슈 #13). [View.Replay]로 읽는다. 지금 머지는 nil이다.
+	replay *ReplayView
 }
 
 // Absorbed — 이 머지가 계산에 쓴 흡수 기록(대상 노드로 좁힌 것)의 수, 그 가운데 재현한 수, 가장 늦은 반영 시각(이슈 #10).
@@ -393,7 +398,7 @@ func Build(ctx context.Context, store Store, hist History, nodes []string, keys 
 	}
 	// 머지는 흡수한 기록만으로 계산한다. 옛 관측의 항목도 흡수 때 보존한 스냅샷 기록에서 온다 - 상류의 스냅샷에서 매번
 	// 만들면 상류가 정리할 때 항목이 사라진다. 상류에서 읽은 것은 표시(흡수 안 됨, 정리)에만 쓴다.
-	v := &View{Org: store.Org(), Nodes: nodes, ProcessingKey: keys.Representative(), Keys: keys, Attempts: attempts,
+	v := &View{Org: store.Org(), Nodes: nodes, ProcessingKey: keys.Representative(), Keys: keys, Attempts: attempts, Head: all.Head,
 		Merged: Compute(rows, keys), Check: UpstreamCheck{Checked: up != nil, Err: failed}}
 	v.Merged.hold(mig)
 	v.annotate(up, rows)

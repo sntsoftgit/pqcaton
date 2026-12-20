@@ -73,12 +73,99 @@ func upstreamNote(c merge.UpstreamCheck) string {
 
 // buildMerged — 두 저장소를 열고 머지 기반 보고서를 만든다. 오류에는 연결 정보를 싣지 않는다.
 func buildMerged(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstreamOrg string) (*report.Result, error) {
+	var r *report.Result
+	err := withStores(d, orgName, upstreamOrg, func(st mergedStore, hist mergedHistory) error {
+		var err error
+		r, err = report.BuildMerged(context.Background(), st, hist, d, policy)
+		return err
+	})
+	return r, err
+}
+
+// buildReplay — 순번 at의 머지를 재현한 보고서(이슈 #13). **기록 저장소만 연다**(결정 2): PQCOTA_DSN이 없어도 된다. 최신 칸이면
+// 지금 머지와 견주는데, 지금 머지는 이력을 읽어 만들므로 PQCOTA_DSN이 있고 이력을 열 수 있을 때만 견준다. 못 견주면 그 까닭을 남긴다.
+func buildReplay(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstreamOrg string, at int64) (*report.Result, report.ReplayDiff, string, error) {
+	var r *report.Result
+	var diff report.ReplayDiff
+	var notCompared string
+	err := withRecordStore(d, orgName, func(st mergedStore) error {
+		ctx := context.Background()
+		var err error
+		if r, err = report.BuildReplay(ctx, st, d, policy, at); err != nil {
+			return err
+		}
+		if r.Replay.At != r.Replay.Head {
+			return nil
+		}
+		uorg, err := upstream.OrgFor(upstreamOrg, orgName)
+		if err != nil {
+			return err
+		}
+		if os.Getenv(upstream.DSNEnv) == "" {
+			notCompared = upstream.DSNEnv + " is not set"
+			return nil
+		}
+		hist, err := openMergedHistory(os.Getenv(upstream.DSNEnv), uorg)
+		if err != nil {
+			notCompared = "the pqcota history could not be opened: " + upstream.Classify(err)
+			return nil
+		}
+		defer hist.Close()
+		cur, err := report.BuildMerged(ctx, st, hist, d, policy)
+		if err != nil {
+			return err
+		}
+		if c := cur.UpstreamCheck(); !c.Checked {
+			notCompared = "the latest merge could not check the pqcota history (" + c.Class() + ")"
+			return nil
+		}
+		diff = report.CompareReplay(r, cur)
+		notCompared = diff.NotCompared
+		return nil
+	})
+	return r, diff, notCompared, err
+}
+
+// buildTimeline — 머지 타임라인 한 쪽. 기록 저장소만 연다.
+func buildTimeline(d decl.Declaration, policy *scope.AssetPolicy, orgName string, before int64, limit int) (*merge.Timeline, error) {
+	var t *merge.Timeline
+	err := withRecordStore(d, orgName, func(st mergedStore) error {
+		var err error
+		t, err = report.TimelineOf(context.Background(), st, d, policy, before, limit)
+		return err
+	})
+	return t, err
+}
+
+// withRecordStore — 기록 저장소만 조회 전용으로 열어 f를 부른다. 오류에는 연결 정보를 싣지 않는다.
+func withRecordStore(d decl.Declaration, orgName string, f func(mergedStore) error) error {
+	if d.OrgOrDefault() != orgName {
+		return fmt.Errorf("%w (declaration: %s, -org: %s)", report.ErrMergeOrg, d.OrgOrDefault(), orgName)
+	}
+	if os.Getenv(decision.DSNEnv) == "" {
+		return fmt.Errorf("-at and -timeline need %s (the pqcaton record store, a read-only account is enough)", decision.DSNEnv)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), upstream.Timeout)
+	st, err := openMergedStore(ctx, os.Getenv(decision.DSNEnv), org.ID(orgName))
+	cancel()
+	if err != nil {
+		return fmt.Errorf("opening the pqcaton record store: %s", storeError(err))
+	}
+	defer st.Close()
+	if err := f(st); err != nil {
+		return storeError(err)
+	}
+	return nil
+}
+
+// withStores — 두 저장소를 열어 f를 부른다. f의 오류도 연결 정보 없이 돌려준다.
+func withStores(d decl.Declaration, orgName, upstreamOrg string, f func(mergedStore, mergedHistory) error) error {
 	uorg, err := upstream.OrgFor(upstreamOrg, orgName)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if d.OrgOrDefault() != orgName {
-		return nil, fmt.Errorf("%w (declaration: %s, -org: %s)", report.ErrMergeOrg, d.OrgOrDefault(), orgName)
+		return fmt.Errorf("%w (declaration: %s, -org: %s)", report.ErrMergeOrg, d.OrgOrDefault(), orgName)
 	}
 	var miss []string
 	if os.Getenv(upstream.DSNEnv) == "" {
@@ -88,7 +175,7 @@ func buildMerged(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstrea
 		miss = append(miss, decision.DSNEnv+" (the pqcaton record store, a read-only account is enough)")
 	}
 	if len(miss) > 0 {
-		return nil, fmt.Errorf("-merged needs %s", strings.Join(miss, " and "))
+		return fmt.Errorf("-merged needs %s", strings.Join(miss, " and "))
 	}
 	// 이력을 열지 못해도 머지는 기록 저장소만으로 만든다(이슈 #9). 미반영 확인만 「확인하지 못함」이 된다.
 	var hist mergedHistory
@@ -101,19 +188,18 @@ func buildMerged(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstrea
 	st, err := openMergedStore(ctx, os.Getenv(decision.DSNEnv), org.ID(orgName))
 	cancel()
 	if err != nil {
-		return nil, fmt.Errorf("opening the pqcaton record store: %s", storeError(err))
+		return fmt.Errorf("opening the pqcaton record store: %s", storeError(err))
 	}
 	defer st.Close()
-	r, err := report.BuildMerged(context.Background(), st, hist, d, policy)
-	if err != nil {
-		return nil, storeError(err)
+	if err := f(st, hist); err != nil {
+		return storeError(err)
 	}
-	return r, nil
+	return nil
 }
 
 // storeError — 이 리포의 패키지가 만든 문장은 그대로, 드라이버 오류는 연결 정보 없는 분류로.
 func storeError(err error) error {
-	for _, known := range []error{merge.ErrSchemaNotReady, merge.ErrOrgMismatch, merge.ErrHistoryChanged, merge.ErrHistoryMismatch,
+	for _, known := range []error{merge.ErrSchemaNotReady, merge.ErrSchemaNeedsTransition, merge.ErrReplaySeq, merge.ErrInvalid, merge.ErrOrgMismatch, merge.ErrHistoryChanged, merge.ErrHistoryMismatch,
 		report.ErrMergeOrg, decision.ErrRLSInert, org.ErrEmpty} {
 		if errors.Is(err, known) {
 			return err
@@ -175,6 +261,9 @@ func printMerged(w io.Writer, r *report.Result, orgName, policyPath, declPath st
 	printExclusions(w, r)
 	printUnprocessed(w, r)
 	printUnmigrated(w, r)
+	if r.Replay != nil {
+		return // 재현은 이력을 읽지 않는다. 그 사실은 ⑤에 적는다
+	}
 	if c := r.UpstreamCheck(); !c.Checked {
 		fmt.Fprintf(w, "\n  ⚠ observations not absorbed yet could not be checked in the pqcota history (%s: %s); the merge above is built from the record store alone\n",
 			c.Class(), upstreamNote(c))
@@ -300,5 +389,94 @@ func printUnmigrated(w io.Writer, r *report.Result) {
 			}
 			fmt.Fprintf(w, "    node %s · result %s · old key %s · %s\n", u.NodeID, h, u.ItemKey, u.Reason)
 		}
+	}
+}
+
+// printReplay — 재현 보고서의 머리말(이슈 #13): 어느 순번의 머지인지, 무엇을 읽지 않았는지, 최신 칸이면 지금 머지와의 차이.
+func printReplay(w io.Writer, r *report.Result, diff report.ReplayDiff, notCompared string) {
+	rv := r.Replay
+	fmt.Fprintf(w, "\n──────── ⑤ Replay — the merge as of commit %d of %d ────────\n", rv.At, rv.Head)
+	c := rv.Commit
+	fmt.Fprintf(w, "  commit %d: %s, %d row(s), recorded %s\n", c.Seq, c.Kind, c.RowsAdded, c.At.Format(time.RFC3339))
+	if c.Kind == merge.CommitTransition {
+		fmt.Fprintln(w, "  this is the transition point: every record kept before v0.42.0, whose order was never recorded")
+	}
+	writeIdentity(w, "  ", rv.Identity, rv.Version)
+	fmt.Fprintln(w, "  read-only: sessions, rereviews, finalizing and removals take the latest merge only")
+	fmt.Fprintln(w, "  built from the record store alone: the pqcota history is not read, so observations not absorbed then are not listed, "+
+		"and the targets come from the declaration and the records up to this commit")
+	switch {
+	case rv.At != rv.Head:
+	case notCompared != "":
+		fmt.Fprintf(w, "  not compared with the latest merge: %s\n", notCompared)
+	case diff.Differs:
+		fmt.Fprintf(w, "  ⚠ the latest merge differs (version %s): it reads the pqcota history", diff.CurrentVersion)
+		if len(diff.WidenedNodes) > 0 {
+			fmt.Fprintf(w, ", which adds node(s) %s", strings.Join(diff.WidenedNodes, ", "))
+		}
+		fmt.Fprintln(w, "; old edge keys moved with originals from the history also differ")
+	case diff.Compared:
+		fmt.Fprintln(w, "  the latest merge is the same")
+	}
+}
+
+// writeIdentity — 재현의 식별(결정 3). 둘이 같으면 같은 머지다.
+func writeIdentity(w io.Writer, indent string, id merge.ReplayIdentity, version string) {
+	fmt.Fprintf(w, "%sidentity: organization %s · commit %d · %s · %s · processing %s · declaration %s · policy %s · nodes %s · merge version %s\n",
+		indent, id.Org, id.Seq, id.VersionRule, id.ReplayRule, short(id.KeysDigest), short(id.DeclDigest), short(id.PolicyDigest),
+		strings.Join(id.Nodes, ", "), version)
+}
+
+func short(digest string) string {
+	if digest == "" {
+		return "-"
+	}
+	if len(digest) > 12 {
+		return digest[:12]
+	}
+	return digest
+}
+
+// writeCommit — 장부 줄 하나: 번호 · 종류 · 더한 행 수 · 기록 시각 · 대상.
+func writeCommit(w io.Writer, indent string, c merge.CommitRecord, t merge.CommitTargets) {
+	fmt.Fprintf(w, "%scommit %d %s, %d row(s), %s", indent, c.Seq, c.Kind, c.RowsAdded, c.At.Format(time.RFC3339))
+	var on []string
+	if len(t.Nodes) > 0 {
+		on = append(on, "nodes "+strings.Join(t.Nodes, ", "))
+	}
+	if len(t.Observations) > 0 {
+		seqs := make([]string, 0, len(t.Observations))
+		for _, s := range t.Observations {
+			seqs = append(seqs, fmt.Sprint(s))
+		}
+		on = append(on, "observations "+strings.Join(seqs, ", "))
+	}
+	if len(t.Items) > 0 {
+		on = append(on, "items "+strings.Join(t.Items, ", "))
+	}
+	if len(on) > 0 {
+		fmt.Fprintf(w, " · %s", strings.Join(on, " · "))
+	}
+	fmt.Fprintln(w)
+}
+
+// printTimeline — 머지 타임라인(새 칸부터). 칸 하나는 머지 버전이 같은 순번 구간이고, 그 칸의 장부 줄을 모두 적는다.
+func printTimeline(w io.Writer, t *merge.Timeline, declPath, orgName string) {
+	fmt.Fprintf(w, "merge timeline of organization %s (the ledger ends at commit %d); each slot is a run of commits with the same merge version\n", orgName, t.Head)
+	if len(t.Slots) == 0 {
+		fmt.Fprintln(w, "  no commit yet")
+		return
+	}
+	for _, s := range t.Slots {
+		fmt.Fprintf(w, "\n  slot %d-%d · version %s\n", s.Start, s.End, s.Version)
+		writeIdentity(w, "    ", s.Identity, s.Version)
+		writeCommit(w, "    ", s.Commit.CommitRecord, s.Commit.Targets)
+		for _, f := range s.Folded {
+			writeCommit(w, "    ", f.CommitRecord, f.Targets)
+		}
+	}
+	fmt.Fprintf(w, "\n  replay one: pqcaton-report -merged -org %s -at <the end of a slot, or any commit> %s\n", orgName, declPath)
+	if t.Next != 0 {
+		fmt.Fprintf(w, "  older slots: pqcaton-report -merged -org %s -timeline -before %d %s\n", orgName, t.Next, declPath)
 	}
 }

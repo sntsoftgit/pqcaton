@@ -43,6 +43,8 @@ var (
 	openAbsorbStore = func(ctx context.Context, dsn string, o org.ID) (absorbStore, error) {
 		return merge.NewPgStore(ctx, dsn, o)
 	}
+	// transitionStore — prepare-store가 표를 갖추기 전에 v0.41.0 이하의 표를 커밋 장부로 바꾼다(이슈 #13).
+	transitionStore = merge.Transition
 )
 
 // ErrNoTargets — 상류 이력에 선언 노드로 이어지는 노드가 없다.
@@ -194,7 +196,8 @@ func absorbWith(w io.Writer, declPath string, policyPaths []string, orgName, ups
 // 문장은 그대로 두고, 드라이버 오류는 분류만 싣는다.
 func recordStoreError(err error) string {
 	switch {
-	case errors.Is(err, merge.ErrSchemaNeedsOwner), errors.Is(err, merge.ErrSchemaNotReady), errors.Is(err, merge.ErrOrgMismatch), errors.Is(err, merge.ErrLedgerChanged),
+	case errors.Is(err, merge.ErrSchemaNeedsOwner), errors.Is(err, merge.ErrSchemaNotReady), errors.Is(err, merge.ErrSchemaNeedsTransition),
+		errors.Is(err, merge.ErrTransitionRole), errors.Is(err, merge.ErrTransitionMismatch), errors.Is(err, merge.ErrOrgMismatch), errors.Is(err, merge.ErrLedgerChanged),
 		errors.Is(err, merge.ErrHistoryMismatch), errors.Is(err, merge.ErrHistoryChanged),
 		errors.Is(err, decision.ErrRLSInert), errors.Is(err, org.ErrEmpty):
 		return err.Error()

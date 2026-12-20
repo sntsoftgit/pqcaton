@@ -16,6 +16,7 @@ import (
 	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/scope"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/reconcile"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
 	invscope "github.com/sntsoftgit/pqcaton/pkg/inventory/scope"
@@ -123,6 +124,9 @@ func orgFor(d decl.Declaration, orgName string) (string, error) {
 // FromReport — 이미 만든 대조 결과로 세운다. 화면은 요청 하나에서 대조를 한 번만 하고, 대조 화면 ·
 // 단계 카드 · 리뷰 큐가 그 결과를 함께 쓴다. r은 d와 같은 선언 · 같은 정책으로 만든 것이어야 한다.
 func FromReport(r *report.Result, d decl.Declaration, orgName string) (*Built, error) {
+	if r.IsReplay() {
+		return nil, merge.ErrReplayReadOnly
+	}
 	orgName, err := orgFor(d, orgName)
 	if err != nil {
 		return nil, err

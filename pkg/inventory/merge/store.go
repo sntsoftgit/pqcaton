@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -110,6 +111,7 @@ func (m *MemStore) Absorb(_ context.Context, in *AbsorbInput) (bool, error) {
 					return false, err
 				}
 				m.commitPreserved(obs, srcs, snaps)
+				m.commit(CommitPreserve)
 			}
 			return false, nil
 		}
@@ -130,6 +132,9 @@ func (m *MemStore) Absorb(_ context.Context, in *AbsorbInput) (bool, error) {
 		AbsorbExclusions: m.rows.AbsorbExclusions,
 		Observations:     m.rows.Observations,
 		Epochs:           m.rows.Epochs,
+		Head:             m.rows.Head,
+		Commits:          m.rows.Commits,
+		seq:              m.rows.seq.clone(),
 	}
 	steps := []func() error{
 		func() error {
@@ -189,6 +194,7 @@ func (m *MemStore) Absorb(_ context.Context, in *AbsorbInput) (bool, error) {
 	}
 	m.rows = next
 	m.commitPreserved(pobs, psrcs, psnaps)
+	m.commit(CommitAbsorb)
 	return true, nil
 }
 
@@ -319,6 +325,24 @@ func (m *MemStore) fail(step string) error {
 	return m.failpoint(step)
 }
 
+// commit — 쓰기 뒤에 부른다(잠금을 잡은 채). 순번이 없는 행이 이 쓰기가 더한 행이다. 하나라도 있으면 다음 순번을 매기고 장부에 한 줄을
+// 더한다. 없으면 아무것도 하지 않는다(이슈 #13: 아무것도 더하지 않은 쓰기는 장부에 남지 않는다).
+func (m *MemStore) commit(kind CommitKind) int64 {
+	seq := m.rows.Head + 1
+	n := m.rows.stampNew(seq, slices.Collect(maps.Keys(m.sources)), slices.Collect(maps.Keys(m.snapshots)),
+		slices.Collect(maps.Keys(m.snapshotsV2)))
+	return m.appendCommit(kind, n)
+}
+
+func (m *MemStore) appendCommit(kind CommitKind, n int) int64 {
+	if n == 0 {
+		return 0
+	}
+	m.rows.Head++
+	m.rows.Commits = append(slices.Clone(m.rows.Commits), CommitRecord{Seq: m.rows.Head, Kind: kind, RowsAdded: n, At: time.Now().UTC()})
+	return m.rows.Head
+}
+
 func (m *MemStore) LinkRunSources(_ context.Context, rs []RunSource) (int, error) {
 	for i := range rs {
 		if err := validateRunSource(&rs[i]); err != nil {
@@ -335,10 +359,14 @@ func (m *MemStore) LinkRunSources(_ context.Context, rs []RunSource) (int, error
 		m.rows.RunSources = append(m.rows.RunSources, r)
 		n++
 	}
+	m.commit(CommitRunSource)
 	return n, nil
 }
 
 func (m *MemStore) AppendRemoval(_ context.Context, r Removal) (Removal, error) {
+	if r.replayAt != 0 {
+		return Removal{}, ErrReplayReadOnly
+	}
 	if err := validateRemoval(&r); err != nil {
 		return Removal{}, err
 	}
@@ -362,6 +390,11 @@ func (m *MemStore) AppendRemoval(_ context.Context, r Removal) (Removal, error) 
 	r.At = time.Now().UTC()
 	r.Scope = cloneScope(r.Scope)
 	m.rows.Removals = append(m.rows.Removals, r)
+	if r.Action == ActionCancel {
+		m.commit(CommitRemovalCancel)
+	} else {
+		m.commit(CommitRemoval)
+	}
 	r.Scope = cloneScope(r.Scope) // 돌려주는 값도 저장한 것과 따로다
 	return r, nil
 }
@@ -413,6 +446,11 @@ func (m *MemStore) appendExclusion(x AbsorbExclusion) AbsorbExclusion {
 	m.exclSeq++
 	x.Seq, x.At = m.exclSeq, time.Now().UTC()
 	m.rows.AbsorbExclusions = append(m.rows.AbsorbExclusions, cloneExclusion(x))
+	if x.Action == ExclusionCancel {
+		m.commit(CommitExclusionCancel)
+	} else {
+		m.commit(CommitExclusion)
+	}
 	return cloneExclusion(x)
 }
 
@@ -447,6 +485,7 @@ func (m *MemStore) RecordEpoch(_ context.Context, e Epoch) error {
 				return err
 			}
 			m.rows.Epochs[i] = got
+			m.appendCommit(CommitEpoch, len(got.Pairs)-len(was.Pairs))
 			return nil
 		}
 	}
@@ -455,6 +494,7 @@ func (m *MemStore) RecordEpoch(_ context.Context, e Epoch) error {
 		e.CreatedAt = time.Now().UTC()
 	}
 	m.rows.Epochs = append(m.rows.Epochs, e)
+	m.appendCommit(CommitEpoch, len(e.Pairs))
 	return nil
 }
 
@@ -496,6 +536,7 @@ func (m *MemStore) copyRows() *Rows {
 	for d := range m.snapshotsV2 {
 		out.PreservedSnapshotDigestsV2 = append(out.PreservedSnapshotDigestsV2, d)
 	}
+	out.Head, out.Commits, out.seq = m.rows.Head, slices.Clone(m.rows.Commits), m.rows.seq.clone()
 	sortRows(out)
 	return out
 }

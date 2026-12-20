@@ -49,8 +49,12 @@ func absorbWorld(t *testing.T) (*history.MemStore, *merge.MemStore) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	oh, os_, mh, ms := openAbsorbHistory, openAbsorbStore, openMergedHistory, openMergedStore
-	t.Cleanup(func() { openAbsorbHistory, openAbsorbStore, openMergedHistory, openMergedStore = oh, os_, mh, ms })
+	oh, os_, mh, ms, ts := openAbsorbHistory, openAbsorbStore, openMergedHistory, openMergedStore, transitionStore
+	t.Cleanup(func() {
+		openAbsorbHistory, openAbsorbStore, openMergedHistory, openMergedStore, transitionStore = oh, os_, mh, ms, ts
+	})
+	// 메모리 구현은 전환할 표가 없다.
+	transitionStore = func(context.Context, string) (*merge.TransitionReport, error) { return &merge.TransitionReport{}, nil }
 	openAbsorbHistory = func(_, orgName string) (absorbHistory, error) {
 		if orgName != "local" {
 			return nil, fmt.Errorf("unexpected organization %s", orgName)

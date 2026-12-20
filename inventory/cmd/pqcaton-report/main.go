@@ -9,10 +9,15 @@
 //	results-dir: *.json (pqcota-nodescan / pqcota-netcap 산출) 모음
 //	declaration.json: 고객 선언(assets·edges·scope) — 대조 기준
 //
-// usage: pqcaton-report -merged [-org 이름] [-upstream-org 이름] [-dot 파일] <declaration.json>
+// usage: pqcaton-report -merged [-org 이름] [-upstream-org 이름] [-dot 파일] [-at 순번] <declaration.json>
 //
 //	결과 폴더 대신 머지(pqcaton 기록 저장소, PQCATON_DSN)와 pqcota 이력(PQCOTA_DSN)으로 만든다(설계안 5.11 결정 3).
-//	흡수하지 않는다 - 흡수는 pqcaton-decide absorb가 한다.
+//	흡수하지 않는다 - 흡수는 pqcaton-decide absorb가 한다. -at은 장부 순번의 과거 머지를 기록 저장소만으로 재현한다(이슈 #13).
+//	최신 순번이면 PQCOTA_DSN이 있을 때만 지금 머지와 견준다.
+//
+// usage: pqcaton-report -merged -timeline [-org 이름] [-before 순번] [-limit 수] <declaration.json>
+//
+//	머지 타임라인을 기록 저장소(PQCATON_DSN)만으로 보인다.
 package main
 
 import (
@@ -34,9 +39,15 @@ func main() {
 	orgName := fs.String("org", decl.DefaultOrg, "-merged: organization of the merge store; must be the declaration's")
 	upstreamOrg := fs.String("upstream-org", "", "-merged: organization in the pqcota history; must be -org")
 	dotFlag := fs.String("dot", "topology.dot", "-merged: where to write the topology DOT")
+	at := fs.Int64("at", 0, "-merged: replay the merge as of commit N of the commit ledger (read-only, does not read the pqcota history)")
+	timeline := fs.Bool("timeline", false, "-merged: list the merge timeline (commits that changed the merge version) and stop")
+	before := fs.Int64("before", 0, "-timeline: list the slots that start before commit N (the next page)")
+	limit := fs.Int("limit", 20, "-timeline: slots per page")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: pqcaton-report <results-dir> <declaration.json> [topology-out.dot]   (env PQCATON_SCOPE_ASSETS = the scope-assets.csv given to pqcota-ingest)")
 		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged [-org <name>] [-upstream-org <name>] [-dot <file>] <declaration.json>   (env PQCOTA_DSN, PQCATON_DSN, PQCATON_SCOPE_ASSETS)")
+		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged -at <commit> [-org <name>] [-upstream-org <name>] [-dot <file>] <declaration.json>   (env PQCATON_DSN, PQCATON_SCOPE_ASSETS; PQCOTA_DSN only to compare the latest commit)")
+		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged -timeline [-org <name>] [-before <commit>] [-limit <n>] <declaration.json>   (env PQCATON_DSN, PQCATON_SCOPE_ASSETS)")
 	}
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
@@ -52,8 +63,20 @@ func main() {
 	// 머지 옵션은 -merged에서만 뜻이 있다. 스냅샷 보고서에 주면 무시되는 대신 거절한다.
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-	if !*merged && (set["org"] || set["upstream-org"] || set["dot"]) {
-		fmt.Fprintln(os.Stderr, "❌ -org, -upstream-org and -dot go with -merged; the results-folder report takes positional arguments only")
+	if !*merged && (set["org"] || set["upstream-org"] || set["dot"] || set["at"] || set["timeline"]) {
+		fmt.Fprintln(os.Stderr, "❌ -org, -upstream-org, -dot, -at and -timeline go with -merged; the results-folder report takes positional arguments only")
+		os.Exit(2)
+	}
+	if (set["before"] || set["limit"]) && !*timeline {
+		fmt.Fprintln(os.Stderr, "❌ -before and -limit go with -timeline")
+		os.Exit(2)
+	}
+	if *timeline && set["upstream-org"] {
+		fmt.Fprintln(os.Stderr, "❌ -timeline reads the record store only; -upstream-org does not go with it")
+		os.Exit(2)
+	}
+	if set["at"] && (*timeline || *at <= 0) {
+		fmt.Fprintln(os.Stderr, "❌ -at takes a commit number (1 or more) of the commit ledger and does not go with -timeline")
 		os.Exit(2)
 	}
 
@@ -67,8 +90,10 @@ func main() {
 	}
 
 	var (
-		r      *report.Result
-		dotOut string
+		r           *report.Result
+		dotOut      string
+		replayDiff  report.ReplayDiff
+		notCompared string
 	)
 	if *merged {
 		if err := mergedArgs(args); err != nil {
@@ -76,9 +101,25 @@ func main() {
 			os.Exit(2)
 		}
 		d := loadDeclaration(args[0])
-		if r, err = buildMerged(d, policy, *orgName, *upstreamOrg); err != nil {
-			fmt.Fprintln(os.Stderr, "❌", err)
-			os.Exit(1)
+		switch {
+		case *timeline:
+			t, err := buildTimeline(d, policy, *orgName, *before, *limit)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "❌", err)
+				os.Exit(1)
+			}
+			printTimeline(os.Stdout, t, args[0], *orgName)
+			return
+		case *at > 0:
+			if r, replayDiff, notCompared, err = buildReplay(d, policy, *orgName, *upstreamOrg, *at); err != nil {
+				fmt.Fprintln(os.Stderr, "❌", err)
+				os.Exit(1)
+			}
+		default:
+			if r, err = buildMerged(d, policy, *orgName, *upstreamOrg); err != nil {
+				fmt.Fprintln(os.Stderr, "❌", err)
+				os.Exit(1)
+			}
 		}
 		dotOut = *dotFlag
 	} else {
@@ -105,6 +146,9 @@ func main() {
 	printReport(r, dotOut)
 	if *merged {
 		printMerged(os.Stdout, r, *orgName, os.Getenv("PQCATON_SCOPE_ASSETS"), args[0])
+		if r.Replay != nil {
+			printReplay(os.Stdout, r, replayDiff, notCompared)
+		}
 	}
 }
 
@@ -113,7 +157,10 @@ func printReport(r *report.Result, dotOut string) {
 	fmt.Println("╔══════════════════════════════════════════════════════════╗")
 	fmt.Println("║  pqcota discovery → inventory demo report                ║")
 	fmt.Println("╚══════════════════════════════════════════════════════════╝")
-	if r.Merge != nil {
+	switch {
+	case r.Replay != nil:
+		fmt.Printf("source: the merge replayed as of commit %d (version %s, read-only), not a results folder\n", r.Replay.At, r.Merge.Version)
+	case r.Merge != nil:
 		fmt.Printf("source: the merge (version %s), not a results folder\n", r.Merge.Version)
 	}
 	// 관측 수는 정책이 뺀 것도 든다 - 보았으므로. 관리 수를 따로 적어 둘이 다를 때 그 차이가

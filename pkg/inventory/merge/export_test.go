@@ -143,3 +143,10 @@ func RestoreInputOf(ctx context.Context, s Store, po PreservedObservation) (hist
 	}
 	return (&Restorer{Store: s}).input(ctx, r, po)
 }
+
+// WithoutLedger — 장부 칸(Head · Commits · 행 순번)을 뺀 사본. 쓰기가 다른 표를 건드리지 않았는지 견줄 때 쓴다(시험 전용).
+func WithoutLedger(r *Rows) *Rows {
+	c := *r
+	c.Head, c.Commits, c.seq = 0, nil, rowSeqs{}
+	return &c
+}

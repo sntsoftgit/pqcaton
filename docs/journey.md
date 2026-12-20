@@ -228,6 +228,64 @@ GRANT SELECT, INSERT ON pqcaton_merge_observation_fingerprints, pqcaton_merge_sn
 - A plan refers to a snapshot by its v2 fingerprint when the history stored one. Snapshots written before upstream v0.29.0 have none
   and are still referred to by v1.
 
+**When upgrading to v0.42.0** (the upstream version and ruleset stay as in v0.41.0), the record store gets a commit ledger, and the
+records already there move into its first slot once. Go in this order:
+
+1. Stop the absorbing commands, screens and scheduled jobs of **every organization** that uses the same record store. The transition
+   runs once for the whole database, and after it commands of v0.41.0 or earlier cannot write to the record store.
+2. Install the v0.42.0 commands and run **v0.42.0's** `prepare-store` with a superuser's connection, or with a role that owns the
+   merge tables and has `BYPASSRLS`.
+3. Upgrade the screen and scheduled jobs to a version that uses the v0.42.0 core, and resume them.
+
+```bash
+./bin/pqcaton-decide prepare-store -org acme
+```
+
+- Row level security is forced on the merge tables, so a plain owner cannot see other organizations' records and cannot convert; it
+  stops without changing anything. Do not give `BYPASSRLS` to the operating roles; use it for the transition only.
+- The transition is one transaction: it locks the tables, takes a fingerprint of each organization's records, adds the `merge_seq`
+  column, and writes ledger line 1 (`transition`) for each organization with records. If the records read back at line 1 differ from
+  the fingerprint, everything is rolled back. An already converted store is left alone.
+- The order of the records kept before the transition was never recorded and is not guessed. They all belong to line 1, and no earlier
+  state is replayed.
+
+A role that is not the owner needs the rights on the ledger table:
+
+```sql
+GRANT SELECT, INSERT ON pqcaton_merge_commits TO pqcaton_app;
+-- a read-only role needs SELECT only
+```
+
+### Looking at a past merge
+
+From v0.42.0 the record store numbers every write that adds merge records in the ledger: absorbing, filling in preserved data, removals
+and their cancellations, absorb exclusions and their cancellations, run source links, and restore number pairs. That number shows the
+merge as it was.
+
+```bash
+./bin/pqcaton-report -merged -timeline -org acme declaration.json
+```
+
+```bash
+./bin/pqcaton-report -merged -at <commit> -org acme declaration.json
+```
+
+- The timeline shows each run of commits with the same merge version as one slot. Lines that left the version unchanged, such as
+  absorbing a node outside the targets, fold into the slot before. A page has 20 slots; read older ones with the `-before` it prints.
+- Both commands open the record store only: `PQCATON_DSN` (a read-only account is enough) is all they need, and they do not use
+  `PQCOTA_DSN`.
+- For each slot the timeline shows the identity of its replay and, for each ledger line in it, the number, kind, rows added, time
+  recorded and targets (nodes, observations, items).
+- A replay uses only what the record store held up to that commit. It does not read the pqcota history, so it does not look for
+  observations not absorbed, and its targets come from the declaration and the records up to that commit. The replay of the latest
+  slot can therefore differ from the latest merge, which widens the targets and moves old edge keys with the history. When the latest
+  commit is replayed with `PQCOTA_DSN` set, the report compares it with the latest merge and shows the difference; without it, the
+  report says it did not compare. If another write commits after the replay and the ledger moves, the report does not compare and
+  names both commits; replay the new latest commit again.
+- The processing conditions are those of the current policy. If the policy changed since, the replay shows the merge under other
+  conditions than then.
+- A replayed report is read-only: it cannot open a session or serve as the basis of a rereview, a finalization or a removal.
+
 ### When the record store and the pqcota history do not belong together
 
 `the pqcaton record store and the pqcota history do not belong together` means that a number the record store points to is another

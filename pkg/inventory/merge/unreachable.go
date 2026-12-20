@@ -18,6 +18,8 @@ func (c UpstreamCheck) Class() string {
 	switch {
 	case c.Checked:
 		return ""
+	case errors.Is(c.Err, ErrReplayNoHistory):
+		return "replay-no-history"
 	case errors.Is(c.Err, ErrHistoryUnreachable):
 		return "history-unreachable"
 	case errors.Is(c.Err, ErrHistoryMismatch):

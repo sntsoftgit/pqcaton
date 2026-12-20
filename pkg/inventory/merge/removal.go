@@ -96,7 +96,8 @@ func applyRemoval(ev []Evidence, eff *removalEffect) []Evidence {
 // 출처 없는 옛 관측의 근거는 원천 결과 대신 스냅샷 지문(LegacySource)으로 범위에 든다. 시각이 없으므로 그 근거만 있는
 // 항목의 경계는 0이고, 뒤에 들어오는 근거는 모두 「시각 비교 불가」로 보인다.
 func RemovalFor(it Item, operator, reason string) Removal {
-	r := Removal{Action: ActionRemove, Kind: it.Kind, ItemKey: it.ItemKey, NodeID: it.NodeID, Operator: operator, Reason: reason}
+	r := Removal{Action: ActionRemove, Kind: it.Kind, ItemKey: it.ItemKey, NodeID: it.NodeID, Operator: operator, Reason: reason,
+		replayAt: it.replayAt}
 	for _, e := range it.Evidence {
 		d := e.Detection
 		r.Scope = append(r.Scope, DetectionRef{Source: d.Source, ProcessingKey: d.ProcessingKey, Kind: d.Kind, ItemKey: d.ItemKey,

@@ -309,7 +309,8 @@ func FromMerge(v *merge.View, d decl.Declaration) (*Result, error) {
 		return nil, err
 	}
 	m := v.Merged
-	out := &Result{Org: orgName, SeenBy: map[string][]string{}, Uncovered: map[string]bool{}, Nodes: len(d.Scope), Merge: v}
+	out := &Result{Org: orgName, SeenBy: map[string][]string{}, Uncovered: map[string]bool{}, Nodes: len(d.Scope), Merge: v,
+		Replay: v.Replay()}
 	nodeOf := func(id string) string {
 		if name, ok := resolveNode(append([]string{id}, m.NodeNames[id]...), d.Nodes); ok {
 			return name

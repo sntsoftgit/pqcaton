@@ -114,6 +114,8 @@ type Item struct {
 	Collectors []string
 	// Units — 근거가 걸친 기준 단위마다의 상태(노드 · 단위 키 순). State는 이것을 합친 것이다.
 	Units []UnitState
+	// replayAt — 재현한 머지([BuildAt])의 항목이면 그 순번이다(이슈 #13). 이 항목으로 만든 제거는 저장소가 쓰지 않는다.
+	replayAt int64
 	// RunUnverifiable — JVM 항목인데 최근 결과에 실행 출처가 없어(외부에서 가져온 결과 등) 노드의 최근 실행에 참여했는지 확인할
 	// 수 없다. 검출과 시각은 그대로 둔다(이슈 #5 요구 4-h).
 	RunUnverifiable bool

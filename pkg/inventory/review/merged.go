@@ -98,6 +98,10 @@ func MergeRefOf(r *report.Result, d decl.Declaration) (*MergeRef, error) {
 	if r == nil || r.Merge == nil {
 		return nil, ErrNotMerged
 	}
+	// 재현한 머지는 지금의 머지가 아니다. 그 기록으로 세션을 열거나 확정 · 재검토의 기준으로 견주지 않는다(이슈 #13 요구 5).
+	if r.IsReplay() {
+		return nil, merge.ErrReplayReadOnly
+	}
 	nodes := slices.Clone(r.Merge.Nodes)
 	slices.Sort(nodes)
 	return &MergeRef{Version: r.Merge.Version, DeclarationDigest: decl.DigestV1(d), ProcessingKey: r.Merge.ProcessingKey,

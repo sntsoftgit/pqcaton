@@ -155,7 +155,7 @@ func TestIncompleteSchemaIsRefusedOnPostgres(t *testing.T) {
 	})
 	for _, s := range []string{
 		`CREATE SCHEMA ` + schema,
-		`CREATE TABLE ` + schema + `.pqcaton_merge_results (org TEXT NOT NULL)`,
+		`CREATE TABLE ` + schema + `.pqcaton_merge_results (org TEXT NOT NULL, merge_seq BIGINT NOT NULL)`,
 		`GRANT USAGE ON SCHEMA ` + schema + ` TO ` + readerRole,
 	} {
 		if _, err := admin.Exec(ctx, s); err != nil {
@@ -244,7 +244,7 @@ func TestReadOnlyOpenOnPostgres(t *testing.T) {
 			t.Errorf("dropping the test schema %s: %v", schema, err)
 		}
 	})
-	for _, q := range []string{`CREATE SCHEMA ` + schema, `CREATE TABLE ` + schema + `.pqcaton_merge_results (org TEXT NOT NULL)`} {
+	for _, q := range []string{`CREATE SCHEMA ` + schema, `CREATE TABLE ` + schema + `.pqcaton_merge_results (org TEXT NOT NULL, merge_seq BIGINT NOT NULL)`} {
 		if _, err := admin.Exec(ctx, q); err != nil {
 			t.Fatal(err)
 		}
@@ -265,7 +265,7 @@ func TestReadOnlyOpenOnPostgres(t *testing.T) {
 	if err := admin.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema = $1`, schema).Scan(&cols); err != nil {
 		t.Fatal(err)
 	}
-	if tables != 1 || cols != 1 {
+	if tables != 1 || cols != 2 {
 		t.Fatalf("opening for reading changed the schema: %d tables, %d columns", tables, cols)
 	}
 }

@@ -135,7 +135,16 @@ func prepareStore(w io.Writer, orgName string) error {
 	if os.Getenv(decision.DSNEnv) == "" {
 		return fmt.Errorf("set %s (the pqcaton record store); nothing was written", decision.DSNEnv)
 	}
-	st, err := openAbsorbStore(context.Background(), os.Getenv(decision.DSNEnv), org.ID(orgName))
+	ctx := context.Background()
+	tr, err := transitionStore(ctx, os.Getenv(decision.DSNEnv))
+	if err != nil {
+		return fmt.Errorf("converting the pqcaton record store to the commit ledger: %s", recordStoreError(err))
+	}
+	if tr.Converted {
+		fmt.Fprintf(w, "converted %d table(s) to the commit ledger; the records already there are the transition point (commit 1) of %d organization(s). "+
+			"Releases before v0.42.0 can no longer write to these tables\n", len(tr.Tables), len(tr.Orgs))
+	}
+	st, err := openAbsorbStore(ctx, os.Getenv(decision.DSNEnv), org.ID(orgName))
 	if err != nil {
 		return fmt.Errorf("preparing the pqcaton record store: %s", recordStoreError(err))
 	}

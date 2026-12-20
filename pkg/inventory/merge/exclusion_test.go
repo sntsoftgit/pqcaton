@@ -235,7 +235,7 @@ func TestExcludeAndCancel(t *testing.T) {
 				t.Fatalf("recorded %+v, read %+v", got, after.AbsorbExclusions)
 			}
 			after.AbsorbExclusions = nil
-			if !reflect.DeepEqual(after, before) {
+			if !reflect.DeepEqual(merge.WithoutLedger(after), merge.WithoutLedger(before)) {
 				t.Fatal("an exclusion must not write results, processing or absorptions")
 			}
 			v1 := build(t, s, led)

@@ -207,6 +207,8 @@ type Removal struct {
 	Operator string
 	Reason   string
 	At       time.Time // 기록 시각(저장소가 채운다)
+	// replayAt — 재현한 머지의 항목으로 만든 제거이면 그 순번(이슈 #13). 저장소는 이런 제거를 쓰지 않는다([ErrReplayReadOnly]).
+	replayAt int64
 }
 
 // AbsorbInput — 흡수 하나에 쓸 행 전부. 저장소는 이것을 한 트랜잭션으로 쓴다.
@@ -242,6 +244,12 @@ type Rows struct {
 	PreservedSnapshotDigestsV2 []string
 	// Epochs — 이력 복원의 번호 짝([Epoch]). Base 순.
 	Epochs []Epoch
+	// Head — 이 읽기 시점의 커밋 장부 마지막 순번(이슈 #13). 장부에 줄이 없으면 0이다.
+	Head int64
+	// Commits — 커밋 장부의 줄, 순번 순. [Rows.At]로 좁힌 사본에는 그 순번까지만 든다.
+	Commits []CommitRecord
+	// seq — 행마다 그 행을 더한 장부 순번([rowSeqs]).
+	seq rowSeqs
 }
 
 var (
