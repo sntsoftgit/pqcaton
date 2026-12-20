@@ -88,6 +88,10 @@ reviewer ([#11](https://github.com/sntsoftgit/pqcaton/issues/11)), give the abso
 
 - **pqcota: v0.28.0** ([version table](docs/compatibility.md)). The ruleset (`pqcota-enrich/v4`), contract and fingerprint rules are the
   same as v0.39.0. Take the five repositories at the same tag.
+- **Do not upgrade to the upstream v0.29.0 controller programs and JVM collector yet.** Wait for the next core version. Upstream v0.29.0
+  stores snapshots with new fields (JDK and provider versions), and v0.40.0, built with the v0.28.0 library, cannot read them. On a node
+  with such a snapshot, the report and merged sessions are expected to build the merge from the record store and say that observations
+  not absorbed could not be checked, while absorbing, excluding and `restore-history` are expected to stop. This combination was not run.
 - **Upgrade in order.**
   1. Stop the commands, screens and scheduled jobs of pqcaton v0.39.0 that absorb (`absorb`, opening and rereviewing merged sessions,
      exclusions).
