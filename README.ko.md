@@ -156,11 +156,10 @@ Go 프로젝트가 함께 쓰고 파일이 읽기 전용이라, 비울 때는 `r
 ## 맞는 조합
 
 이 리포는 pqcota **v0.29.0**(`pqcota-common` · `pqcota-inventory` · `pqcota-discovery` 셋을 같은 태그로,
-`go.mod`가 고정)으로 만들고 그 판으로 종단 검증했습니다. pqcaton은 자기 안에 든 규칙 묶음(`pqcota-enrich/v5`)으로
+`go.mod`가 고정)으로 만들었습니다. 이 판은 상류 v0.29.0으로 데모를 끝까지 돌리는 종단 검증을 하지 않았습니다. pqcaton은 자기 안에 든 규칙 묶음(`pqcota-enrich/v5`)으로
 관측을 정규화하고 그 스냅샷 지문을 계획의 근거로 싣습니다. 그래서 상류의 `pqcota-ingest`와 `pqcota-provision`도 같은 규칙 묶음이어야
-합니다. 규칙 묶음이 v4인 pqcota v0.12.0 ~ v0.28.0에는 pqcaton [v0.40.0](https://github.com/sntsoftgit/pqcaton/tree/v0.40.0)을,
-규칙 묶음이 v3인 v0.10.6 ~ v0.11.0에는 pqcaton [v0.28.0](https://github.com/sntsoftgit/pqcaton/tree/v0.28.0)을, v0.10.5
-이하에는 pqcaton [v0.24.1](https://github.com/sntsoftgit/pqcaton/tree/v0.24.1)을 씁니다. 모든 조합은 [판별 표](docs/compatibility.ko.md)에 있습니다.
+합니다. 규칙 묶음이 같다는 것만으로 다른 판끼리 맞는다고 보장하지는 않습니다. 다른 상류 판과 함께 쓸 때는 [판별 표](docs/compatibility.ko.md)에서
+pqcaton 판마다 고정한 상류 판과 함께 쓰는 조건, 종단 검증 여부를 확인하고 고릅니다.
 
 ## pqcaton이 하지 않는 것
 

@@ -92,7 +92,15 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
 ### 받는 쪽이 달라지는 것
 
 - **함께 쓰는 pqcota: v0.29.0** ([판별 표](docs/compatibility.ko.md)). 다섯 리포를 같은 태그로 받습니다. 규칙 묶음은
-  `pqcota-enrich/v5`이고, 계약은 v0.40.0과 같습니다.
+  `pqcota-enrich/v5`입니다.
+- **상류 계약에 JDK와 프로바이더 칸이 더해졌습니다.** 더하기만 했고, 지우거나 이름을 바꾼 칸은 없습니다.
+  - 디스커버리(`cbom.proto`): `JcaAxes`에 `providers` · `providers_summary`가 더해졌고, 늘 비어 있던 `jdk_vendor` · `jdk_version`을
+    이제 정규화가 채웁니다. `JcaInstance`에 `jdk_runtime` · `jdk_release` · `jdk_mismatch` · `providers`가 더해졌습니다. 메시지
+    `JcaProvider` · `JdkIdentity`와 열거형 `JcaVersionMethod`가 새로 생겼습니다. CBOM 속성 `pqcota:jca.instances`에도 같은 칸이
+    더해졌습니다.
+  - 프로비저닝(`plan.proto`): `SnapshotContentReference.format_version`이 `pqcota-snapshot-content/v2`도 받습니다.
+  - v0.29.0보다 앞선 수집기의 결과에서는 이 칸들이 비어 있습니다. pqcaton은 이 칸들을 스냅샷과 지문에 담지만 아직 보여 주지는
+    않습니다.
 - **올리는 순서가 있습니다**([여정](docs/journey.ko.md)의 「v0.41.0으로 올릴 때」에도 있습니다).
   1. pqcaton의 흡수에 관련된 명령 · 화면 · 예약 작업(`absorb`, 머지 세션 열기 · 재검토, 반영 제외)을 멈춥니다.
   2. pqcaton 명령을 v0.41.0으로 설치하고, **v0.41.0의** `pqcaton-decide prepare-store`를 기록 저장소 표 소유자의 연결로 돌립니다.

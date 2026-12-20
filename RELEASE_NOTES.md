@@ -86,7 +86,15 @@ the screen.
 ### What changes for the receiving side
 
 - **pqcota: v0.29.0** ([version table](docs/compatibility.md)). Take the five repositories at the same tag. The ruleset is
-  `pqcota-enrich/v5`; the contract is the same as v0.40.0.
+  `pqcota-enrich/v5`.
+- **The upstream contract gained JDK and provider fields.** These are additions; no field was removed or renamed.
+  - Discovery (`cbom.proto`): `JcaAxes` gains `providers` and `providers_summary`, and `jdk_vendor` and `jdk_version`, which were
+    always empty before, are now filled by normalization. `JcaInstance` gains `jdk_runtime`, `jdk_release`, `jdk_mismatch` and
+    `providers`. New are the messages `JcaProvider` and `JdkIdentity` and the enum `JcaVersionMethod`. The CBOM property
+    `pqcota:jca.instances` carries the same new fields.
+  - Provisioning (`plan.proto`): `SnapshotContentReference.format_version` also takes `pqcota-snapshot-content/v2`.
+  - Results from collectors older than v0.29.0 leave these fields empty. pqcaton keeps them in snapshots and fingerprints but does
+    not show them yet.
 - **Upgrade in this order** (also in [the journey](docs/journey.md), "When upgrading to v0.41.0"):
   1. Stop the absorbing commands, screens and scheduled jobs of pqcaton (`absorb`, opening and rereviewing merged sessions,
      absorb exclusions).
