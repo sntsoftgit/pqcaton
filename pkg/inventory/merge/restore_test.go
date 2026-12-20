@@ -208,7 +208,8 @@ func TestRestoredHistoryAfterPruningEveryRestoredObservation(t *testing.T) {
 // 복원해 번호 짝이 같아도 상류가 매긴 복원 시각으로 두 이력을 가른다. 두 이력의 새 적재는 Base가 달라도 같은 기록 번호가 될 수
 // 있으므로, 앞선 복원 이력은 맞지 않는 이력(`superseded-restore`)이다: 그 이력에 새로 적재한 관측을 흡수 · 반영 제외하려 하면 쓰기
 // 전에 멈추고, 머지는 기록 저장소로 만들되 미반영 확인은 `history-mismatch`이며, 다시 복원하는 것도 거절한다. 두 이력에 차례로
-// 적재해 흡수해도 기록 저장소에는 가장 최근 이력의 것만 남는다. 가장 최근 이력의 재실행은 이미 복원했다고 알리고 Base를 바꾸지
+// 적재해 흡수해도 기록 저장소에는 가장 최근 이력의 것만 남는다. 복원 직후의 원래 이력도 같다: 새로 적재한 관측의 흡수 · 반영
+// 제외를 쓰기 전에 거절한다(`superseded-restore`, 복원 번호 0). 가장 최근 이력의 재실행은 이미 복원했다고 알리고 Base를 바꾸지
 // 않는다. 메모리와 Postgres.
 func TestSecondRestoreIntoAnotherEmptyHistory(t *testing.T) {
 	worlds8(t, func(t *testing.T, w world8) {
@@ -231,6 +232,31 @@ func TestSecondRestoreIntoAnotherEmptyHistory(t *testing.T) {
 
 		first, second := w.history(t), w.history(t)
 		r1 := restoreInto(t, w.store, first, keys)
+
+		// 복원 직후의 원래 이력: 새로 적재해도 흡수 · 반영 제외를 쓰기 전에 거절한다. 그 번호는 복원 이력의 새 적재와 겹칠 수 있다.
+		notLatest := func(what string, err error, restore, latest int64) {
+			t.Helper()
+			var m *merge.HistoryMismatchError
+			if !errors.As(err, &m) || m.Field != merge.MismatchSuperseded || m.RestoreBase != restore || m.LatestBase != latest {
+				t.Fatalf("%s: %v", what, err)
+			}
+		}
+		ingestUnder(t, old, "o1", x, opensslResult("web-01", 1700000800, "libcrypto", "libssl"))
+		was := rows(t, w.store)
+		_, err = ab(old).AbsorbNode(ctx, "web-01")
+		notLatest("absorb on the original history", err, 0, r1.Base)
+		_, err = ab(old).Absorb(ctx, lastSeq(t, old, "web-01"))
+		notLatest("absorbing one observation of the original history", err, 0, r1.Base)
+		_, err = (&merge.Excluder{Store: w.store, Ledger: old, Current: x}).Preview(ctx, lastSeq(t, old, "web-01"))
+		notLatest("exclusion preview on the original history", err, 0, r1.Base)
+		notLatest("record numbers on the original history", merge.RecordNumbers(ctx, w.store, old, []merge.WorkNode{{ObservationSeq: 1}}), 0, r1.Base)
+		if now := rows(t, w.store); len(now.Absorptions) != len(was.Absorptions) || len(now.AbsorbExclusions) != len(was.AbsorbExclusions) {
+			t.Fatalf("the original history wrote: %d → %d absorptions", len(was.Absorptions), len(now.Absorptions))
+		}
+		if v, err := merge.Build(ctx, w.store, old, nodes, keys); err != nil || v.Check.Class() != "history-mismatch" || v.Version != before.Version {
+			t.Fatalf("merge on the original history: %+v %v", v.Check, err)
+		}
+
 		r2 := restoreInto(t, w.store, second, keys)
 		if r2.Base <= r1.Base {
 			t.Fatalf("second restore reused base %d (first %d)", r2.Base, r1.Base)
@@ -241,16 +267,13 @@ func TestSecondRestoreIntoAnotherEmptyHistory(t *testing.T) {
 		}
 		superseded := func(what string, err error) {
 			t.Helper()
-			var m *merge.HistoryMismatchError
-			if !errors.As(err, &m) || m.Field != merge.MismatchSuperseded || m.RestoreBase != r1.Base || m.LatestBase != r2.Base {
-				t.Fatalf("%s on the first history: %v", what, err)
-			}
+			notLatest(what+" on the first history", err, r1.Base, r2.Base)
 		}
 
 		// 두 이력에 차례로 적재한다. 같은 이력 번호가 되어, Base만 다른 번호 옮김이면 기록 번호가 겹칠 수 있다.
 		ingestUnder(t, first, "n1", x, opensslResult("web-01", 1700000900, "libcrypto", "libssl"))
 		ingestUnder(t, second, "n2", x, opensslResult("web-01", 1700000900, "libcrypto", "libssl"))
-		was := rows(t, w.store)
+		was = rows(t, w.store)
 		_, err = ab(first).AbsorbNode(ctx, "web-01")
 		superseded("absorb", err)
 		_, err = (&merge.Excluder{Store: w.store, Ledger: first, Current: x}).Preview(ctx, lastSeq(t, first, "web-01")+r1.Base)

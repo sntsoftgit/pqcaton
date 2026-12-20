@@ -322,22 +322,40 @@ func bindLedger(l Ledger, rows *Rows) (Ledger, *Epoch, error) {
 // latestEpochFor — [epochFor]에 「가장 최근 복원이어야 한다」를 더한 것. 이력을 다시 잃고 또 복원하면 앞선 복원 이력은 더 쓰지 않는다:
 // 두 이력의 새 적재는 Base가 달라도 같은 기록 번호가 될 수 있다(앞 이력의 4 + Base 3과 뒤 이력의 3 + Base 4). 앞선 이력에서
 // 흡수하면 뒤 이력의 기록과 섞이고, 뒤 이력에서는 그 기록이 정리로 사라진 관측처럼 보인다.
+//
+// 복원 기록이 하나라도 있으면 가장 최근 복원과 맞는 이력만 쓴다. 맞는 복원 기록이 없는 이력(복원하기 전의 원래 이력, 또는 아직
+// 복원하지 않은 다른 이력)도 같은 까닭으로 막는다: 원래 이력의 새 적재는 복원 이력의 새 적재와 같은 기록 번호가 될 수 있다. 새로
+// 복원할 이력은 [Restorer.Restore]가 따로 판단한다([restoreEpochFor]).
 func latestEpochFor(l Ledger, rows *Rows) (*Epoch, error) {
+	ep, err := restoreEpochFor(l, rows)
+	if err != nil {
+		return nil, err
+	}
+	if ep == nil && len(rows.Epochs) > 0 {
+		return nil, &HistoryMismatchError{Org: l.Org(), Field: MismatchSuperseded, LatestBase: latestBase(rows)}
+	}
+	return ep, nil
+}
+
+// restoreEpochFor — 복원이 이어 쓸 복원 기록. 맞는 것이 없으면 nil이다(새로 복원할 이력). 맞는 것이 가장 최근 복원이 아니면
+// 앞선 복원 이력이라 [MismatchSuperseded]다.
+func restoreEpochFor(l Ledger, rows *Rows) (*Epoch, error) {
 	ep, err := epochFor(l, rows)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrQueryFailed, err)
 	}
-	if ep == nil {
-		return nil, nil
-	}
-	latest := ep.Base
-	for _, e := range rows.Epochs {
-		latest = max(latest, e.Base)
-	}
-	if latest != ep.Base {
-		return nil, &HistoryMismatchError{Org: l.Org(), Field: MismatchSuperseded, RestoreBase: ep.Base, LatestBase: latest}
+	if ep != nil && ep.Base != latestBase(rows) {
+		return nil, &HistoryMismatchError{Org: l.Org(), Field: MismatchSuperseded, RestoreBase: ep.Base, LatestBase: latestBase(rows)}
 	}
 	return ep, nil
+}
+
+func latestBase(rows *Rows) int64 {
+	var b int64
+	for _, e := range rows.Epochs {
+		b = max(b, e.Base)
+	}
+	return b
 }
 
 // bindHistory — [bindLedger]의 History판. 노드 목록을 내는 이력이면 옮긴 것도 낸다.

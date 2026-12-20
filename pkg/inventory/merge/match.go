@@ -49,8 +49,9 @@ const (
 	MismatchSnapshot       MismatchField = "snapshot"
 	// MismatchBehind — 번호가 이력에 없는데, 그 노드에 관해 이력이 가진 가장 큰 번호보다 크다. 이력이 기록보다 뒤처졌다.
 	MismatchBehind MismatchField = "history-behind"
-	// MismatchSuperseded — 기록 저장소에서 복원한 이력인데, 그 뒤 다른 이력으로 다시 복원했다(이슈 #9). 새 흡수 · 반영 제외는 가장
-	// 최근에 복원한 이력에만 한다. 앞선 복원 이력의 번호는 뒤의 것과 겹칠 수 있다.
+	// MismatchSuperseded — 기록 저장소를 다른 이력에 복원했고, 이 이력은 가장 최근에 복원한 이력이 아니다(이슈 #9). 앞선 복원 이력이거나
+	// (RestoreBase가 그 복원), 복원하기 전의 원래 이력이다(RestoreBase 0). 새 흡수 · 반영 제외는 가장 최근에 복원한 이력에만 한다.
+	// 다른 이력의 새 적재는 그 이력의 번호와 겹칠 수 있다.
 	MismatchSuperseded MismatchField = "superseded-restore"
 )
 
@@ -69,6 +70,11 @@ type HistoryMismatchError struct {
 }
 
 func (e *HistoryMismatchError) Error() string {
+	if e.Field == MismatchSuperseded && e.RestoreBase == 0 {
+		return fmt.Sprintf("%v: in organization %s, the record store was restored into another history (restore %d), and this history "+
+			"is not that one (the history before the restore, or another one). Use the history restored last; check that PQCOTA_DSN points to it",
+			ErrHistoryMismatch, e.Org, e.LatestBase)
+	}
 	if e.Field == MismatchSuperseded {
 		return fmt.Sprintf("%v: in organization %s, this history was restored from the record store (restore %d), but a later restore "+
 			"into another history (restore %d) replaced it. Use the history restored last; check that PQCOTA_DSN points to it",

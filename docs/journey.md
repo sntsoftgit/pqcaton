@@ -212,8 +212,9 @@ history before loading anything new, with a `PQCOTA_DSN` account that can load i
 - Left out, each with its reason: observations loaded without sources, absorbed before v0.40.0, whose key basis was not kept, with a part of
   the original missing, and excluded ones. The merge keeps their items from the record store.
 - If it stops, run it again: it continues where it stopped.
-- Restore once. If the history is lost again and restored into another one, only the history restored last can be used: the earlier one
-  stops absorbing and excluding with `superseded-restore`, and its reports say the check was not done (`history-mismatch`).
+- Once restored, only the history restored last can be used. The history from before the restore, and an earlier restore if the history
+  was lost again, stop absorbing and excluding with `superseded-restore`, and their reports say the check was not done (`history-mismatch`).
+  Point `PQCOTA_DSN` at the restored history.
 - At the end it checks that every restored observation is in the history with its key and snapshot, in order, and that nothing of those nodes
   is left unabsorbed. If the check fails, it says what does not match; do not load new results until that is resolved.
 - `-allow-before-retention` also restores observations older than a retention cut of the history.

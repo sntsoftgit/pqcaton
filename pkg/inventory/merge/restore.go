@@ -91,7 +91,7 @@ func (r *Restorer) Restore(ctx context.Context) (RestoreResult, error) {
 		return res, err
 	}
 	// 앞선 복원 이력에는 다시 복원하지 않는다(그 짝은 이미 가장 최근 복원이 아니다).
-	ep, err := latestEpochFor(r.Target, rows)
+	ep, err := restoreEpochFor(r.Target, rows)
 	if err != nil {
 		return res, err
 	}
