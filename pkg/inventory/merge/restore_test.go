@@ -5,7 +5,7 @@ package merge_test
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -203,11 +203,13 @@ func TestRestoredHistoryAfterPruningEveryRestoredObservation(t *testing.T) {
 	})
 }
 
-// IC-MG116 — **잃은 이력을 다른 빈 이력에 다시 복원하면 앞선 복원과 다른 Base로 남기고, 두 이력을 가른다(이슈 #9 요구 6).** 첫
-// 복원 뒤 아무것도 흡수하지 않아 기록이 가리키는 가장 큰 번호가 그대로여도, 두 번째 복원의 Base는 첫 복원의 Base보다 크다. 같은
-// 내용을 같은 번호로 복원해 번호 짝이 같아도 상류가 매긴 복원 시각으로 두 이력을 가른다. 두 번째 이력의 재실행은 이미 복원했다고
-// 알리고 Base를 바꾸지 않는다. 두 이력 모두 머지의 미반영 확인을 마치고, 버전은 같다. 각 이력에 새로 적재한 관측은 서로 다른 기록
-// 번호가 된다. 메모리와 Postgres.
+// IC-MG116 — **잃은 이력을 다른 빈 이력에 다시 복원하면, 가장 최근에 복원한 이력만 쓴다(이슈 #9 요구 6).** 첫 복원 뒤 아무것도
+// 흡수하지 않아 기록이 가리키는 가장 큰 번호가 그대로여도, 두 번째 복원의 Base는 첫 복원의 Base보다 크다. 같은 내용을 같은 번호로
+// 복원해 번호 짝이 같아도 상류가 매긴 복원 시각으로 두 이력을 가른다. 두 이력의 새 적재는 Base가 달라도 같은 기록 번호가 될 수
+// 있으므로, 앞선 복원 이력은 맞지 않는 이력(`superseded-restore`)이다: 그 이력에 새로 적재한 관측을 흡수 · 반영 제외하려 하면 쓰기
+// 전에 멈추고, 머지는 기록 저장소로 만들되 미반영 확인은 `history-mismatch`이며, 다시 복원하는 것도 거절한다. 두 이력에 차례로
+// 적재해 흡수해도 기록 저장소에는 가장 최근 이력의 것만 남는다. 가장 최근 이력의 재실행은 이미 복원했다고 알리고 Base를 바꾸지
+// 않는다. 메모리와 Postgres.
 func TestSecondRestoreIntoAnotherEmptyHistory(t *testing.T) {
 	worlds8(t, func(t *testing.T, w world8) {
 		ctx := context.Background()
@@ -215,7 +217,10 @@ func TestSecondRestoreIntoAnotherEmptyHistory(t *testing.T) {
 		x := policyFile(t, ruleSSL, ruleGnu)
 		ingestUnder(t, old, "x1", x, opensslResult("web-01", 1700000100, "libcrypto"))
 		ingestUnder(t, old, "x2", x, opensslResult("web-01", 1700000200, "libssl"))
-		if _, err := (&merge.Absorber{Store: w.store, Ledger: old, Policies: []merge.Policy{x}}).AbsorbNode(ctx, "web-01"); err != nil {
+		ab := func(l merge.Ledger) *merge.Absorber {
+			return &merge.Absorber{Store: w.store, Ledger: l, Policies: []merge.Policy{x}}
+		}
+		if _, err := ab(old).AbsorbNode(ctx, "web-01"); err != nil {
 			t.Fatal(err)
 		}
 		nodes, keys := []string{"web-01"}, merge.SingleKey(pkOf(x))
@@ -234,21 +239,44 @@ func TestSecondRestoreIntoAnotherEmptyHistory(t *testing.T) {
 		if err != nil || again.Base != r2.Base || len(again.Restored) != 2 || !again.Restored[0].AlreadyPresent {
 			t.Fatalf("rerun on the second history: %+v %v", again, err)
 		}
-		for _, h := range []upLedger{first, second} {
-			v, err := merge.Build(ctx, w.store, h, nodes, keys)
-			if err != nil || !v.Check.Checked || v.Version != before.Version {
-				t.Fatalf("merge: %+v, version %s vs %s, %v", v.Check, v.Version, before.Version, err)
+		superseded := func(what string, err error) {
+			t.Helper()
+			var m *merge.HistoryMismatchError
+			if !errors.As(err, &m) || m.Field != merge.MismatchSuperseded || m.RestoreBase != r1.Base || m.LatestBase != r2.Base {
+				t.Fatalf("%s on the first history: %v", what, err)
 			}
 		}
-		seen := map[int64]bool{}
-		for i, h := range []upLedger{first, second} {
-			ingestUnder(t, h, fmt.Sprintf("n%d", i), x, opensslResult("web-01", 1700000900, "libcrypto", "libssl"))
-			v, err := merge.Build(ctx, w.store, h, nodes, keys)
-			if err != nil || !v.Check.Checked || len(v.Upstream[0].Unabsorbed) != 1 || seen[v.Upstream[0].Unabsorbed[0]] {
-				t.Fatalf("history %d: %+v, %+v, %v", i, v.Check, v.Upstream, err)
-			}
-			seen[v.Upstream[0].Unabsorbed[0]] = true
+
+		// 두 이력에 차례로 적재한다. 같은 이력 번호가 되어, Base만 다른 번호 옮김이면 기록 번호가 겹칠 수 있다.
+		ingestUnder(t, first, "n1", x, opensslResult("web-01", 1700000900, "libcrypto", "libssl"))
+		ingestUnder(t, second, "n2", x, opensslResult("web-01", 1700000900, "libcrypto", "libssl"))
+		was := rows(t, w.store)
+		_, err = ab(first).AbsorbNode(ctx, "web-01")
+		superseded("absorb", err)
+		_, err = (&merge.Excluder{Store: w.store, Ledger: first, Current: x}).Preview(ctx, lastSeq(t, first, "web-01")+r1.Base)
+		superseded("exclusion preview", err)
+		superseded("history check", merge.CheckHistory(ctx, w.store, first, nodes))
+		_, err = (&merge.Restorer{Store: w.store, Target: first.(merge.RestoreTarget)}).Restore(ctx)
+		superseded("restore", err)
+		superseded("record numbers", merge.RecordNumbers(ctx, w.store, first, []merge.WorkNode{{ObservationSeq: 1}}))
+		if now := rows(t, w.store); len(now.Absorptions) != len(was.Absorptions) || len(now.Epochs) != len(was.Epochs) {
+			t.Fatalf("the first history wrote: %d → %d absorptions", len(was.Absorptions), len(now.Absorptions))
 		}
+		v, err := merge.Build(ctx, w.store, first, nodes, keys)
+		if err != nil || v.Check.Class() != "history-mismatch" || v.Version != before.Version {
+			t.Fatalf("merge on the first history: %+v, version %s vs %s, %v", v.Check, v.Version, before.Version, err)
+		}
+		superseded("merge check", v.Check.Err)
+
+		if _, err := ab(second).AbsorbNode(ctx, "web-01"); err != nil {
+			t.Fatal(err)
+		}
+		v, err = merge.Build(ctx, w.store, second, nodes, keys)
+		if err != nil || !v.Check.Checked || len(v.Upstream[0].Unabsorbed) != 0 || v.Version == before.Version {
+			t.Fatalf("merge on the second history: %+v, %+v, %v", v.Check, v.Upstream, err)
+		}
+		_, err = ab(first).AbsorbNode(ctx, "web-01")
+		superseded("absorb after the second absorbed", err)
 	})
 }
 

@@ -90,9 +90,10 @@ func (r *Restorer) Restore(ctx context.Context) (RestoreResult, error) {
 	if err != nil {
 		return res, err
 	}
-	ep, err := epochFor(r.Target, rows)
+	// 앞선 복원 이력에는 다시 복원하지 않는다(그 짝은 이미 가장 최근 복원이 아니다).
+	ep, err := latestEpochFor(r.Target, rows)
 	if err != nil {
-		return res, fmt.Errorf("%w: %w", ErrQueryFailed, err)
+		return res, err
 	}
 	if ep != nil {
 		res.Base = ep.Base
@@ -264,7 +265,7 @@ func (r *Restorer) Verify(ctx context.Context, res RestoreResult, keys Keys) err
 	}
 	h, ep, err := bindHistory(r.Target, rows)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrQueryFailed, err)
+		return err
 	}
 	if len(res.Restored) > 0 && (ep == nil || ep.Base != res.Base) {
 		return fmt.Errorf("%w: the restore record of base %d does not match this history", ErrRestoreVerify, res.Base)

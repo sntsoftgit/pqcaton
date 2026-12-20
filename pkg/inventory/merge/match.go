@@ -49,6 +49,9 @@ const (
 	MismatchSnapshot       MismatchField = "snapshot"
 	// MismatchBehind — 번호가 이력에 없는데, 그 노드에 관해 이력이 가진 가장 큰 번호보다 크다. 이력이 기록보다 뒤처졌다.
 	MismatchBehind MismatchField = "history-behind"
+	// MismatchSuperseded — 기록 저장소에서 복원한 이력인데, 그 뒤 다른 이력으로 다시 복원했다(이슈 #9). 새 흡수 · 반영 제외는 가장
+	// 최근에 복원한 이력에만 한다. 앞선 복원 이력의 번호는 뒤의 것과 겹칠 수 있다.
+	MismatchSuperseded MismatchField = "superseded-restore"
 )
 
 // HistoryMismatchError — 이력과 맞지 않은 기록 하나. 여럿이면 번호가 가장 작은 것이다. [ErrHistoryMismatch]로 가린다.
@@ -61,9 +64,16 @@ type HistoryMismatchError struct {
 	Field        MismatchField
 	// HistoryLatest — Field가 [MismatchBehind]일 때, 이력이 그 노드에 관해 가진 가장 큰 관측 번호(없으면 0).
 	HistoryLatest int64
+	// RestoreBase · LatestBase — Field가 [MismatchSuperseded]일 때, 이 이력의 복원과 가장 최근 복원의 Base.
+	RestoreBase, LatestBase int64
 }
 
 func (e *HistoryMismatchError) Error() string {
+	if e.Field == MismatchSuperseded {
+		return fmt.Sprintf("%v: in organization %s, this history was restored from the record store (restore %d), but a later restore "+
+			"into another history (restore %d) replaced it. Use the history restored last; check that PQCOTA_DSN points to it",
+			ErrHistoryMismatch, e.Org, e.RestoreBase, e.LatestBase)
+	}
 	if e.Field == MismatchBehind {
 		return fmt.Sprintf("%v: in organization %s, observation %d of node %s is recorded (%s), but this history has no observation "+
 			"of that node after %d - the history is behind the record store (restored from an older backup, or another database). "+
@@ -248,7 +258,7 @@ func CheckHistory(ctx context.Context, store Store, l Ledger, nodes []string) er
 		}
 		bl, ep, err := bindLedger(l, all)
 		if err != nil {
-			return fmt.Errorf("%w: %w", ErrQueryFailed, err)
+			return err
 		}
 		err = checkNodes(store.Org(), bl, all, nodes, ep)
 		if errors.Is(err, errChanged) {

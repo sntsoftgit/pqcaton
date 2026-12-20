@@ -358,7 +358,7 @@ func Build(ctx context.Context, store Store, hist History, nodes []string, keys 
 		// 복원한 이력이면 이력 번호를 기록 번호로 옮겨 읽는다(이슈 #9 요구 6).
 		var h History
 		if h, ep, err = bindHistory(hist, all); err != nil {
-			failed = fmt.Errorf("%w: %w", ErrQueryFailed, err)
+			failed = err // ErrQueryFailed이거나 앞선 복원 이력(ErrHistoryMismatch)
 			break
 		}
 		r, err := readUpstream(h, nodes, all)

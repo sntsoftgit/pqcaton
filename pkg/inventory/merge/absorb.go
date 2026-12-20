@@ -120,7 +120,7 @@ func (a *Absorber) bound(ctx context.Context) (*Absorber, error) {
 	}
 	l, _, err := bindLedger(a.Ledger, rows)
 	if err != nil {
-		return nil, queryFailed(err)
+		return nil, err
 	}
 	b := *a
 	b.Ledger = l
