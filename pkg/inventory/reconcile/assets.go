@@ -31,7 +31,8 @@ func observedFromSnapshotAs(snap *history.Snapshot, node string) []Observed {
 	if snap == nil {
 		return nil
 	}
-	loc := SnapshotLocation{SourceNodeID: snap.NodeID, Digest: history.ContentHashV1(snap), RulesetVersion: snap.RulesetVersion}
+	loc := SnapshotLocation{SourceNodeID: snap.NodeID, Digest: history.ContentHashV1(snap), DigestV2: history.ContentHashV2(snap),
+		RulesetVersion: snap.RulesetVersion}
 	out := observedFrom(node, snap.Findings)
 	for i := range out {
 		out[i].Snapshot = loc

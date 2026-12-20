@@ -291,7 +291,7 @@ func judgeStandIn(t ExclusionTarget, rows *Rows, pk string) StandInJudgment {
 	var later []ResultRecord
 	weak, same, untimed := false, false, false
 	for _, r := range rows.Results {
-		if r.NodeID != t.NodeID || r.UnitKey != t.UnitKey || r.IsGap || r.Source.HashRule == LegacyHashRule || r.Source == t.Source {
+		if r.NodeID != t.NodeID || r.UnitKey != t.UnitKey || r.IsGap || IsLegacySource(r.Source) || r.Source == t.Source {
 			continue
 		}
 		weak = weak || r.UnitWeak

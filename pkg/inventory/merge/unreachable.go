@@ -53,6 +53,9 @@ func (u *UnreachableHistory) ObservationSources(int64) ([]history.SourceResult, 
 func (u *UnreachableHistory) ObservationAttempts(int64) ([]history.LoadAttempt, error) {
 	return nil, u.err
 }
+func (u *UnreachableHistory) StoredFingerprints(string) (string, string, bool, error) {
+	return "", "", false, u.err
+}
 func (u *UnreachableHistory) SourceResult(string, string) (*history.SourceResult, error) {
 	return nil, u.err
 }

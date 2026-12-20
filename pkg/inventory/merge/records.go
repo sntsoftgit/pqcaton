@@ -40,9 +40,26 @@ const LegacyHashRule = "pqcaton-legacy-snapshot/v1"
 // 처리 조건이 무엇이든 머지에 들어간다(옛 관측은 어느 조건으로도 재현할 수 없다).
 const LegacyProcessingKey = "pqcaton-legacy-snapshot"
 
-// LegacySource — 옛 관측 스냅샷의 근거 식별.
+// LegacyHashRuleV2 — 이력이 v2 지문을 저장한 옛 관측 스냅샷의 근거 식별 규칙(v0.41.0). v1은 JCA 칸만 다른 스냅샷을 가르지
+// 못하므로, v2가 있으면 v2를 해시 자리에 둔다. v0.41.0 전에 쓴 기록과 v2가 없는 스냅샷은 그대로 [LegacyHashRule]이다.
+const LegacyHashRuleV2 = "pqcaton-legacy-snapshot/v2"
+
+// LegacySource — 옛 관측 스냅샷의 근거 식별(v1).
 func LegacySource(snapshotDigest string) SourceID {
 	return SourceID{HashRule: LegacyHashRule, Hash: snapshotDigest}
+}
+
+// LegacySourceOf — 옛 관측 스냅샷의 근거 식별. 이력이 저장한 v2가 있으면 v2 규칙, 없으면 v1 규칙이다.
+func LegacySourceOf(v1, storedV2 string) SourceID {
+	if storedV2 != "" {
+		return SourceID{HashRule: LegacyHashRuleV2, Hash: storedV2}
+	}
+	return LegacySource(v1)
+}
+
+// IsLegacySource — 옛 관측 스냅샷의 근거 식별인가(v1 · v2 규칙 모두).
+func IsLegacySource(s SourceID) bool {
+	return s.HashRule == LegacyHashRule || s.HashRule == LegacyHashRuleV2
 }
 
 // ItemKind — 검출 항목의 종류.
@@ -219,8 +236,10 @@ type Rows struct {
 	// [Store.PreservedSnapshots]로 읽는다). 흡수 기록에 짝이 없으면 그 관측은 「이력 필요」다.
 	Observations []PreservedObservation
 	// PreservedSourceIDs · PreservedSnapshotDigests — 원문을 보존한 원천 결과 식별과 스냅샷 내용 지문(정렬). 원문은 들지 않는다.
-	PreservedSourceIDs       []SourceID
-	PreservedSnapshotDigests []string
+	// PreservedSnapshotDigests는 v1 칸(저장된 v2가 없던 스냅샷), PreservedSnapshotDigestsV2는 v2 칸이다(v0.41.0).
+	PreservedSourceIDs         []SourceID
+	PreservedSnapshotDigests   []string
+	PreservedSnapshotDigestsV2 []string
 	// Epochs — 이력 복원의 번호 짝([Epoch]). Base 순.
 	Epochs []Epoch
 }
@@ -255,7 +274,7 @@ func (in *AbsorbInput) Validate() error {
 	if legacy {
 		wantPK = LegacyProcessingKey
 		for _, s := range in.Sources {
-			if s.HashRule != LegacyHashRule {
+			if !IsLegacySource(s) {
 				return invalid("legacy observation %d carries a source %s that is not its snapshot", a.Seq, s)
 			}
 		}

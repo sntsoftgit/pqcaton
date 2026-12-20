@@ -421,3 +421,63 @@ func TestCheckHistoryFailures(t *testing.T) {
 type noSnapshots struct{ upLedger }
 
 func (noSnapshots) ByID(string) (*history.Snapshot, error) { return nil, nil }
+
+// IC-MG126 — **옛 관측의 이력 일치는 보존한 v2까지 견준다(v0.41.0).** 출처 없는 옛 관측 1번을 흡수한 뒤 이력을 새로 만들어 같은
+// 번호에 v1은 같고 v2가 다른(JCA 칸만 다른) 옛 관측이 오면, 머지 확인 · 이력 확인 · 노드 흡수 · 관측 흡수가 모두 스냅샷 불일치로
+// 멈춘다. 같은 내용의 옛 관측이면 통과한다. v2를 보존하지 않은 기록(흡수 때 이력에 v2가 없었다)은 종전대로 v1만 견주어 통과한다.
+// 상류의 메모리 원장은 출처 없는 적재를 관측으로 남기지 않으므로 Postgres에서만 돈다.
+func TestLegacyMatchComparesStoredV2(t *testing.T) {
+	const a = int64(1700000100)
+	for _, c := range []struct {
+		name     string
+		stored   bool   // 흡수 때 이력이 v2를 저장했다
+		now      string // 새 이력의 JCA 칸
+		mismatch bool
+	}{
+		{"v2 differs", true, "b", true},
+		{"same content", true, "a", false},
+		{"no v2 recorded", false, "b", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			worlds8(t, func(t *testing.T, w world8) {
+				if !w.legacy {
+					return
+				}
+				wrap := func(h upLedger, summary string, stored bool) *jcaLedger {
+					appendLegacy(t, h, opensslResult("web-01", a, "libssl"))
+					return &jcaLedger{upLedger: h, real: map[string]string{}, legacy: true,
+						summary: map[int64]string{1: summary}, stored: map[int64]bool{1: stored}}
+				}
+				oldH := wrap(w.history(t), "a", c.stored)
+				if _, err := (&merge.Absorber{Store: w.store, Ledger: oldH}).AbsorbNode(ctx, "web-01"); err != nil {
+					t.Fatal(err)
+				}
+				if got := rows(t, w.store).Observations[0].SnapshotDigestV2 != ""; got != c.stored {
+					t.Fatalf("stored v2 kept: %v", got)
+				}
+				newH := wrap(w.history(t), c.now, true)
+				v, err := merge.Build(ctx, w.store, newH, []string{"web-01"}, merge.SingleKey(pkNone))
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, absorbErr := (&merge.Absorber{Store: w.store, Ledger: newH}).Absorb(ctx, 1)
+				_, nodeErr := (&merge.Absorber{Store: w.store, Ledger: newH}).AbsorbNode(ctx, "web-01")
+				errs := map[string]error{"Build": v.Check.Err, "CheckHistory": merge.CheckHistory(ctx, w.store, newH, []string{"web-01"}),
+					"Absorb": absorbErr, "AbsorbNode": nodeErr}
+				if !c.mismatch {
+					for what, err := range errs {
+						if errors.Is(err, merge.ErrHistoryMismatch) {
+							t.Errorf("%s: %v", what, err)
+						}
+					}
+					return
+				}
+				want := merge.HistoryMismatchError{Org: w.org, Seq: 1, RecordedNode: "web-01", HistoryNode: "web-01",
+					Record: merge.MismatchAbsorption, Field: merge.MismatchSnapshot}
+				for what, err := range errs {
+					wantMismatch(t, what, err, want)
+				}
+			})
+		})
+	}
+}

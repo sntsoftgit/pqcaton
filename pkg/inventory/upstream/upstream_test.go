@@ -161,15 +161,21 @@ func TestVerifyChecksNodesLeftWithNoManagedAssets(t *testing.T) {
 	}
 }
 
-// IC-S25 — **규칙 판은 스냅샷 지문의 입력이다. v3로 적재한 이력은 v4 대조를 통과하지 못하고, v4로 다시 적재하면 통과한다.**
-// 같은 수집 결과를 같은 규칙 판으로 정규화하면 지문이 같고(지문 알고리즘은 호환된다), v3와 v4로 정규화하면 지문이 다르다
-// (`ContentHashV1`이 규칙 판을 읽는다). 상류가 v3(pqcota v0.11.0)로 적재해 둔 이력에서 이 판(v4)의 대조 근거는 모두
-// 빠진 것으로 나온다. 같은 결과를 v4로 다시 적재하면 v3 스냅샷이 이력에 남아 있어도 통과한다.
+// IC-S25 — **규칙 판은 스냅샷 지문의 입력이다. 옛 판으로 적재한 이력은 지금 판(v5)의 대조를 통과하지 못하고, v5로 다시 적재하면
+// 통과한다.** 같은 수집 결과를 같은 규칙 판으로 정규화하면 지문이 같고(지문 알고리즘은 호환된다), 다른 판으로 정규화하면 지문이
+// 다르다(`ContentHashV1`이 규칙 판을 읽는다). 상류가 v3(pqcota v0.11.0) · v4(v0.12.0 ~ v0.28.0)로 적재해 둔 이력에서 이 판의
+// 대조 근거는 모두 빠진 것으로 나온다. 같은 결과를 v5로 다시 적재하면 옛 스냅샷이 이력에 남아 있어도 통과한다. v3은 v0.28.0 때
+// 그대로, v4는 v0.41.0에서 더했다.
 func TestVerifyRefusesV3HistoryUnderV4(t *testing.T) {
-	const v3 = "pqcota-enrich/v3"
-	if normalize.RulesetVersion != "pqcota-enrich/v4" {
-		t.Fatalf("this version pins pqcota-enrich/v4, got %q", normalize.RulesetVersion)
+	if normalize.RulesetVersion != "pqcota-enrich/v5" {
+		t.Fatalf("this version pins pqcota-enrich/v5, got %q", normalize.RulesetVersion)
 	}
+	for _, old := range []string{"pqcota-enrich/v3", "pqcota-enrich/v4"} {
+		t.Run(old, func(t *testing.T) { verifyRefusesOldHistory(t, old) })
+	}
+}
+
+func verifyRefusesOldHistory(t *testing.T, v3 string) {
 	dir := t.TempDir()
 	for i, n := range []string{"web-01", "db-01"} {
 		b, _ := protojson.Marshal(result(n))
@@ -192,7 +198,7 @@ func TestVerifyRefusesV3HistoryUnderV4(t *testing.T) {
 		t.Fatal("the same snapshot under the same ruleset hashed differently")
 	}
 	if hash(v3) == hash(normalize.RulesetVersion) {
-		t.Fatal("v3 and v4 snapshots of the same results hashed the same: the ruleset is no longer part of the fingerprint")
+		t.Fatal("old and current snapshots of the same results hashed the same: the ruleset is no longer part of the fingerprint")
 	}
 
 	store := history.NewMemStore()
@@ -216,14 +222,14 @@ func TestVerifyRefusesV3HistoryUnderV4(t *testing.T) {
 		}
 	}
 	if missing, err := upstream.Verify(store, refs); !errors.Is(err, upstream.ErrMissing) || len(missing) != 2 {
-		t.Errorf("v4 evidence against a v3 history: missing %v, err %v; want both missing", missing, err)
+		t.Errorf("current evidence against a %s history: missing %v, err %v; want both missing", v3, missing, err)
 	}
 	time.Sleep(1100 * time.Millisecond)
-	if _, err := ingest.IngestWith(results, ingest.IngestOptions{SnapshotPrefix: "v4", RulesetVersion: normalize.RulesetVersion,
+	if _, err := ingest.IngestWith(results, ingest.IngestOptions{SnapshotPrefix: "now", RulesetVersion: normalize.RulesetVersion,
 		Store: store}); err != nil {
 		t.Fatal(err)
 	}
 	if missing, err := upstream.Verify(store, refs); err != nil || len(missing) != 0 {
-		t.Errorf("after re-ingesting with v4: missing %v, err %v; want none", missing, err)
+		t.Errorf("after re-ingesting with the current ruleset: missing %v, err %v; want none", missing, err)
 	}
 }

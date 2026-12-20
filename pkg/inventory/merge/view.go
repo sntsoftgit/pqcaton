@@ -142,6 +142,7 @@ type RemovalView struct {
 type ItemLookup struct {
 	Item    Item
 	Removed bool // 제거로 머지에서 빠진 항목이다
+	Held    bool // 옮기지 못한 옛 제거가 붙잡아 머지에서 뺀 항목이다([Merged.Held])
 	// Unavailable — 근거의 원천 결과 가운데 보존 정리로 원문을 조회할 수 없는 것(「보존 정리로 근거 조회 불가」).
 	Unavailable []SourceID
 	Removals    []RemovalView // 이 항목의 제거 · 제거 취소 기록(순번 순)
@@ -158,10 +159,13 @@ func (v *View) Lookup(kind ItemKind, key string) (out ItemLookup, ok bool) {
 		return Item{}, false
 	}
 	if out.Item, ok = find(v.Merged.Items); !ok {
-		if out.Item, ok = find(v.Merged.Removed); !ok {
+		if out.Item, ok = find(v.Merged.Removed); ok {
+			out.Removed = true
+		} else if out.Item, ok = find(v.Merged.Held); ok {
+			out.Held = true
+		} else {
 			return ItemLookup{}, false
 		}
-		out.Removed = true
 	}
 	gone := func(s SourceID) bool {
 		_, found := slices.BinarySearchFunc(v.Unavailable, s, compareSource)
@@ -302,9 +306,12 @@ type EvidenceRef struct {
 
 // Location — 근거를 같은 내용으로 담은 상류 스냅샷의 위치.
 type Location struct {
-	Seq            int64  // 그 관측의 순번
-	SourceNodeID   string // 관측의 노드(이력이 스냅샷을 저장한 이름)
-	Digest         string // history.ContentHashV1
+	Seq          int64  // 그 관측의 순번
+	SourceNodeID string // 관측의 노드(이력이 스냅샷을 저장한 이름)
+	Digest       string // history.ContentHashV1
+	// DigestV2 — 그 스냅샷에 이력이 **저장한** v2 지문(v0.41.0). 상류 v0.29.0 전에 쓴 스냅샷이거나 모르면 빈 값이다. 계획은 이것이
+	// 있으면 v2 참조로 적는다: v1 참조는 v1이 같은 스냅샷이 여럿이면 상류가 풀지 않는다.
+	DigestV2       string
 	RulesetVersion string // 그 스냅샷의 규칙 판
 }
 
@@ -379,13 +386,18 @@ func Build(ctx context.Context, store Store, hist History, nodes []string, keys 
 		}
 	}
 	rows := restrict(all, nodes)
+	// 옛 통신 키를 새 키로 옮긴다(v0.41.0). 저장된 행은 그대로이고, 이 머지가 읽은 사본만 바꾼다.
+	rows, mig, err := migrateEdgeKeys(ctx, store, hist, up, rows, keys, nodes)
+	if err != nil {
+		return nil, err
+	}
 	// 머지는 흡수한 기록만으로 계산한다. 옛 관측의 항목도 흡수 때 보존한 스냅샷 기록에서 온다 - 상류의 스냅샷에서 매번
 	// 만들면 상류가 정리할 때 항목이 사라진다. 상류에서 읽은 것은 표시(흡수 안 됨, 정리)에만 쓴다.
 	v := &View{Org: store.Org(), Nodes: nodes, ProcessingKey: keys.Representative(), Keys: keys, Attempts: attempts,
 		Merged: Compute(rows, keys), Check: UpstreamCheck{Checked: up != nil, Err: failed}}
+	v.Merged.hold(mig)
 	v.annotate(up, rows)
 	v.Version = version(v, rows)
-	var err error
 	if v.Locations, err = locate(ctx, store, hist, up, rows, keys); err != nil {
 		return nil, err
 	}
@@ -414,6 +426,7 @@ func locate(ctx context.Context, store Store, hist History, up *upstreamRead, ro
 		node, ruleset string
 		snapshotID    string // 이력에서 읽을 때
 		digest        string // 보존 자료에서 읽을 때
+		digestV2      string // 보존 자료에 저장된 v2가 있으면 그 칸에서 읽는다(v1이 같은 다른 스냅샷과 접히지 않는다)
 	}
 	cands := map[int64]cand{}
 	for _, a := range rows.Absorptions {
@@ -422,7 +435,7 @@ func locate(ctx context.Context, store Store, hist History, up *upstreamRead, ro
 		}
 		if po, ok := preserved[a.Seq]; ok {
 			if po.SnapshotDigest != "" {
-				cands[a.Seq] = cand{node: po.NodeID, ruleset: po.Ruleset, digest: po.SnapshotDigest}
+				cands[a.Seq] = cand{node: po.NodeID, ruleset: po.Ruleset, digest: po.SnapshotDigest, digestV2: po.SnapshotDigestV2}
 			}
 			continue
 		}
@@ -449,33 +462,50 @@ func locate(ctx context.Context, store Store, hist History, up *upstreamRead, ro
 	type content struct {
 		readable bool
 		digest   string
+		digestV2 string            // 저장된 v2(없으면 빈 값)
 		findings map[string]string // finding id → 내용 지문
 	}
 	snaps := map[string]content{}
 	read := func(c cand) (content, error) {
 		key := "id\x1f" + c.snapshotID
-		if c.digest != "" {
+		switch {
+		case c.digestV2 != "":
+			key = "v2\x1f" + c.digestV2
+		case c.digest != "":
 			key = "digest\x1f" + c.digest
 		}
 		if got, ok := snaps[key]; ok {
 			return got, nil
 		}
 		var snap *history.Snapshot
-		if c.digest != "" {
+		v2 := c.digestV2
+		switch {
+		case c.digestV2 != "":
+			m, err := store.PreservedSnapshotsV2(ctx, []string{c.digestV2})
+			if err != nil {
+				return content{}, err
+			}
+			snap = m[c.digestV2]
+		case c.digest != "":
 			m, err := store.PreservedSnapshots(ctx, []string{c.digest})
 			if err != nil {
 				return content{}, err
 			}
 			snap = m[c.digest]
-		} else {
+		default:
 			var err error
 			if snap, err = hist.ByID(c.snapshotID); err != nil {
 				return content{}, fmt.Errorf("%w: %w", ErrQueryFailed, err)
 			}
+			if snap != nil {
+				if _, v2, _, err = hist.StoredFingerprints(c.snapshotID); err != nil {
+					return content{}, fmt.Errorf("%w: %w", ErrQueryFailed, err)
+				}
+			}
 		}
 		out := content{}
 		if snap != nil {
-			out = content{readable: true, digest: history.ContentHashV1(snap), findings: map[string]string{}}
+			out = content{readable: true, digest: history.ContentHashV1(snap), digestV2: v2, findings: map[string]string{}}
 			for _, f := range snap.Findings {
 				out.findings[f.GetId()] = reconcile.Fingerprint(f)
 			}
@@ -502,7 +532,7 @@ func locate(ctx context.Context, store Store, hist History, up *upstreamRead, ro
 			}
 			left = slices.DeleteFunc(left, func(r EvidenceRef) bool {
 				if fp, ok := got.findings[r.FindingID]; ok && fp == r.Fingerprint {
-					out[r] = Location{Seq: seq, SourceNodeID: c.node, Digest: got.digest, RulesetVersion: c.ruleset}
+					out[r] = Location{Seq: seq, SourceNodeID: c.node, Digest: got.digest, DigestV2: got.digestV2, RulesetVersion: c.ruleset}
 					return true
 				}
 				return false
@@ -532,11 +562,11 @@ func (u *upstreamRead) match(o org.ID, all *Rows, nodes []string, ep *Epoch) err
 		}
 		latest[n] = latestOf(list)
 	}
-	if err := matchRecords(o, all, obs, func(x history.Observation) (string, error) {
+	if err := matchRecords(o, all, obs, func(x history.Observation) (string, string, error) {
 		if snap := u.legacy[x.Seq]; snap != nil {
-			return history.ContentHashV1(snap), nil
+			return history.ContentHashV1(snap), history.ContentHashV2(snap), nil
 		}
-		return "", nil
+		return "", "", nil
 	}); err != nil {
 		return err
 	}
@@ -668,11 +698,12 @@ func restrict(all *Rows, nodes []string) *Rows {
 			r.AbsorbedSources = append(r.AbsorbedSources, x)
 		}
 	}
-	snaps := map[string]bool{}
+	snaps, snapsV2 := map[string]bool{}, map[string]bool{}
 	for _, x := range all.Observations {
 		if seqs[x.Seq] {
 			r.Observations = append(r.Observations, x)
 			snaps[x.SnapshotDigest] = true
+			snapsV2[x.SnapshotDigestV2] = true
 		}
 	}
 	for _, x := range all.PreservedSourceIDs {
@@ -683,6 +714,11 @@ func restrict(all *Rows, nodes []string) *Rows {
 	for _, x := range all.PreservedSnapshotDigests {
 		if snaps[x] {
 			r.PreservedSnapshotDigests = append(r.PreservedSnapshotDigests, x)
+		}
+	}
+	for _, x := range all.PreservedSnapshotDigestsV2 {
+		if snapsV2[x] {
+			r.PreservedSnapshotDigestsV2 = append(r.PreservedSnapshotDigestsV2, x)
 		}
 	}
 	return r
@@ -727,7 +763,9 @@ func (v *View) annotate(up *upstreamRead, rows *Rows) {
 		for _, o := range up.obs[n] {
 			if isLegacy(o) {
 				nv.Legacy = append(nv.Legacy, o.Seq)
+				// 기록이 v1 규칙(v0.41.0 전이거나 v2가 없던 스냅샷)인지 v2 규칙인지 여기서는 모르므로 둘 다 있는 것으로 본다.
 				present[LegacySource(history.ContentHashV1(up.legacy[o.Seq]))] = true
+				present[LegacySourceOf("", history.ContentHashV2(up.legacy[o.Seq]))] = true
 			}
 			if !absorbed[o.Seq] && !excluded[o.Seq] {
 				nv.Unabsorbed = append(nv.Unabsorbed, o.Seq)
@@ -787,8 +825,11 @@ func (v *View) annotate(up *upstreamRead, rows *Rows) {
 	// 원문은 기록 저장소에 보존한 것을 먼저 본다. 옛 관측의 스냅샷 기록은 그 스냅샷을 보존했는지로 본다.
 	for _, r := range rows.Results {
 		_, kept := slices.BinarySearchFunc(rows.PreservedSourceIDs, r.Source, compareSource)
-		if r.Source.HashRule == LegacyHashRule {
+		switch r.Source.HashRule {
+		case LegacyHashRule:
 			_, kept = slices.BinarySearch(rows.PreservedSnapshotDigests, r.Source.Hash)
+		case LegacyHashRuleV2:
+			_, kept = slices.BinarySearch(rows.PreservedSnapshotDigestsV2, r.Source.Hash)
 		}
 		if !kept && !present[r.Source] {
 			v.Unavailable = append(v.Unavailable, r.Source)
@@ -862,7 +903,7 @@ func version(v *View, rows *Rows) string {
 		line("%s", r)
 	}
 	items := map[itemID]bool{}
-	for _, it := range slices.Concat(v.Merged.Items, v.Merged.Removed) {
+	for _, it := range slices.Concat(v.Merged.Items, v.Merged.Removed, v.Merged.Held) {
 		items[itemID{it.Kind, it.ItemKey}] = true
 	}
 	removals := map[int64]Removal{}
@@ -885,6 +926,14 @@ func version(v *View, rows *Rows) string {
 	slices.SortFunc(marks, cmp.Compare)
 	for _, m := range marks {
 		line("%s", m)
+	}
+	// 옛 통신 키를 옮기지 못한 것(v0.41.0). 그런 것이 없으면 줄이 없다. 원문을 새로 보존하거나 이력에서
+	// 정리되면 옮길 수 있는지가 바뀌므로 버전도 바뀐다. 옮기지 못한 제거를 취소하면 그 줄이 빠진다.
+	for _, e := range v.Merged.UnmigratedEdges {
+		line("unmigrated-edge\x1f%s\x1f%s\x1f%s", e.Source, e.ItemKey, e.Reason)
+	}
+	for _, r := range v.Merged.UnmigratedRemovals {
+		line("unmigrated-removal\x1f%020d\x1f%s", r.Removal.Seq, r.Reason)
 	}
 	for _, x := range rows.AbsorbExclusions { // 순번 순이다(sortRows)
 		if x.Action == ExclusionCancel {

@@ -170,6 +170,19 @@ const usage = `usage:
         Cancel an exclusion by its number. The exclusion stays on record. If the observation is still in the
         pqcota history, it blocks finalizing again until it is absorbed
 
+  pqcaton-decide remove-item asset <node> <runtime> <component> -decl <declaration.json> -operator <name> -reason <text>
+        [-scope-assets <csv>] [-org <name>] [-upstream-org <name>]
+  pqcaton-decide remove-item edge <key> -decl <declaration.json> -operator <name> -reason <text>
+        [-scope-assets <csv>] [-org <name>] [-upstream-org <name>]
+        Remove one item of the merge, as the screen does: it no longer counts as managed, over the evidence seen
+        now; evidence collected later shows it again. An edge is given by its key as pqcaton-report -merged
+        prints it. Use it after cancel-removal for an item that still has to go. Changes the merge version
+
+  pqcaton-decide cancel-removal <removal> -operator <name> -reason <text> [-org <name>]
+        Cancel a removal by its number. The removal stays on record and its item shows again. An old edge removal
+        that v0.41.0 could not move to the current edge key holds its items and blocks finalizing until it is
+        cancelled (pqcaton-report -merged lists them). Changes the merge version
+
   pqcaton-decide rereview <session.json> -decl <declaration.json> [-o <new-session.json>] [-scope-assets <csv>]
         [-org <name>] [-upstream-org <name>] [-state-dir <dir>]
         Reconcile the merge again for a session opened with -merged, keeping its id. An item whose
@@ -210,18 +223,18 @@ func main() {
 	orgName := fs.String("org", "local", "organization the reconciliation and judgments are bound to")
 	out := fs.String("o", "", "close: file to write the finalized plan to (needed with -judgments); rereview: where to write the session (default: the session file)")
 	stateDir := fs.String("state-dir", "", "close -o, new-round, rereview: state directory (default: .pqcaton next to the session file). Use the one pqcaton-ui uses")
-	declPath := fs.String("decl", "", "new-round, rereview, close of a merged session: declaration (declaration.json) to reconcile against")
+	declPath := fs.String("decl", "", "new-round, rereview, remove-item, close of a merged session: declaration (declaration.json) to reconcile against")
 	reportPath := fs.String("report", "", "new-round: where to write the change report (default: beside the new session)")
 	candidate := fs.String("candidate", "", "activate-scope: the policy finalized on the asset scope screen (asset-scope.csv)")
 	scopeSession := fs.String("scope-session", "", "activate-scope: the asset scope session that finalized -candidate")
 	_ = fs.Bool("verify-upstream", false, "baseline, activate-scope: accepted for compatibility; the pqcota history reconciliation always runs (PQCOTA_DSN)")
 	confirmIngest := fs.Bool("confirm-ingest", false, "baseline, activate-scope: no longer supported (an operator statement does not replace the pqcota history reconciliation)")
-	upstreamOrg := fs.String("upstream-org", "", "baseline, activate-scope, absorb, exclude-observation, restore-history, open -merged, new-round -merged, rereview, close of a merged session: organization in the pqcota history; must be -org (the default), any other value is refused before the lookup")
+	upstreamOrg := fs.String("upstream-org", "", "baseline, activate-scope, absorb, exclude-observation, restore-history, remove-item, open -merged, new-round -merged, rereview, close of a merged session: organization in the pqcota history; must be -org (the default), any other value is refused before the lookup")
 	merged := fs.Bool("merged", false, "open, new-round, delta: reconcile the merge (pqcaton-report -merged) instead of a results folder or this machine")
 	dry := fs.Bool("dry-run", false, "activate-scope: check the local preconditions only; write nothing and do not look upstream. exclude-observation: show what would be recorded; write nothing. restore-history: list what would be restored; write nothing")
 	allowBeforeRetention := fs.Bool("allow-before-retention", false, "restore-history: also restore observations older than a retention cut of the pqcota history")
-	operator := fs.String("operator", "", "exclude-observation, cancel-exclusion: who decides")
-	reason := fs.String("reason", "", "exclude-observation, cancel-exclusion: why")
+	operator := fs.String("operator", "", "exclude-observation, cancel-exclusion, remove-item, cancel-removal: who decides")
+	reason := fs.String("reason", "", "exclude-observation, cancel-exclusion, remove-item, cancel-removal: why")
 	confirm := fs.String("confirm", "", "exclude-observation: the fingerprint -dry-run printed")
 	// 위치 인자를 먼저 걷고 나머지를 플래그로 넘긴다 - 순서를 사람이 외우지 않게.
 	var pos []string
@@ -299,6 +312,13 @@ func main() {
 	case "cancel-exclusion":
 		need(1)
 		err = cancelExclusion(os.Stdout, pos[0], *orgName, *operator, *reason)
+	case "remove-item":
+		need(2)
+		err = removeItem(os.Stdout, removeArgs{kind: pos[0], key: pos[1:], declPath: *declPath, scopeAssets: *scopeAssets,
+			orgName: *orgName, upstreamOrg: *upstreamOrg, operator: *operator, reason: *reason})
+	case "cancel-removal":
+		need(1)
+		err = cancelRemoval(os.Stdout, pos[0], *orgName, *operator, *reason)
 	case "delta":
 		need(2)
 		if *merged {

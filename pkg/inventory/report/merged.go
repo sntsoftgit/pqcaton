@@ -5,6 +5,7 @@ package report
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -220,6 +221,16 @@ func (r *Result) Unabsorbed() map[string][]int64 {
 		}
 	}
 	return out
+}
+
+// UnmigratedRemovals — 옛 통신 키(v0.40.0까지)를 새 키로 옮기지 못한 유효한 제거(merge.Merged.UnmigratedRemovals). 하나라도 있으면
+// 이 머지로 연 세션은 확정하지 못한다. 운영자가 그 제거를 취소하고(pqcaton-decide cancel-removal), 여전히 뺄 항목은 새 키로 다시
+// 제거하면(remove-item) 풀린다.
+func (r *Result) UnmigratedRemovals() []merge.UnmigratedRemoval {
+	if r.Merge == nil {
+		return nil
+	}
+	return r.Merge.Merged.UnmigratedRemovals
 }
 
 // UnabsorbedCount — [Result.Unabsorbed]의 관측 수를 모두 더한 값.
@@ -578,14 +589,17 @@ func assetKeyOf(itemKey, orgName string, nodeOf func(string) string) (reconcile.
 	return reconcile.AssetKey{Org: org.ID(orgName), NodeID: nodeOf(parts[0]), Runtime: parts[1], Component: parts[2]}, nil
 }
 
-// EdgeFromIdentity — 상류 normalize.EdgeIdentity를 관측 기록으로 되살린다. 그 키는 안정 칸 전부(관측 노드 · 상대 노드 ·
-// 상대 주소 · 포트 · 프로토콜 · 역할 · 탐지 방법 · 협상 그룹 · 암호군 · 앱 키 · 앱 키 종류)를 「|」로 이은 것이다. 앱 키만
-// 「|」를 담을 수 있다고 보고 가운데를 앱 키로 읽는다. 되살린 기록의 키가 원래 키와 같지 않으면 거절한다 - 대조가 엉뚱한
-// 통신을 보게 하느니 멈춘다. 횟수와 시각은 키에 없으므로 비어 있다.
+// EdgeFromIdentity — 상류 normalize.EdgeIdentity를 관측 기록으로 되살린다. v0.41.0(상류 v0.29.0)부터 그 키는 안정 칸 전부(관측
+// 노드 · 상대 노드 · 상대 주소 · 포트 · 프로토콜 · 역할 · 탐지 방법 · 협상 그룹 · 암호군 · 앱 키 · 앱 키 종류)의 JSON 배열이다. 옛
+// 키(「|」 이음)는 머지가 원문으로 새 키로 옮긴 뒤에만 여기 온다(merge/edgekey.go). 옮기지 못한 옛 키는 거절한다. 되살린 기록의
+// 키가 원래 키와 같지 않으면 거절한다 - 대조가 엉뚱한 통신을 보게 하느니 멈춘다. 횟수와 시각은 키에 없으므로 비어 있다.
 func EdgeFromIdentity(id string) (*discoveryv1.ObservedEdge, error) {
-	p := strings.Split(id, "|")
-	if len(p) < 11 {
-		return nil, fmt.Errorf("an edge identity with %d fields: %q", len(p), id)
+	if !merge.IsCurrentEdgeKey(id) {
+		return nil, fmt.Errorf("an edge identity that is not a current edge key: %q", id)
+	}
+	var p []string
+	if err := json.Unmarshal([]byte(id), &p); err != nil {
+		return nil, fmt.Errorf("an edge identity that is not a JSON array: %q", id)
 	}
 	port, err := strconv.ParseUint(p[3], 10, 32)
 	if err != nil {
@@ -597,10 +611,9 @@ func EdgeFromIdentity(id string) (*discoveryv1.ObservedEdge, error) {
 	if !ok1 || !ok2 || !ok3 {
 		return nil, fmt.Errorf("an edge identity with unknown enum names: %q", id)
 	}
-	n := len(p)
 	oe := &discoveryv1.ObservedEdge{SrcNodeId: p[0], DstNodeId: p[1], DstAddr: p[2], Port: uint32(port),
 		Protocol: discoveryv1.NetworkProtocol(proto), Role: discoveryv1.EdgeRole(role), DetectionMethod: commonv1.DetectionMethod(method),
-		NegotiatedGroup: p[7], Cipher: p[8], AppKey: strings.Join(p[9:n-1], "|"), AppKeyKind: p[n-1]}
+		NegotiatedGroup: p[7], Cipher: p[8], AppKey: p[9], AppKeyKind: p[10]}
 	if normalize.EdgeIdentity(oe) != id {
 		return nil, fmt.Errorf("an edge identity that does not round-trip: %q", id)
 	}
@@ -628,7 +641,7 @@ func snapshotOf(v *merge.View, e merge.Evidence) reconcile.SnapshotLocation {
 	d := e.Detection
 	loc := reconcile.SnapshotLocation{SourceNodeID: d.NodeID, Pin: pinOf(e)}
 	if l, ok := v.LocationOf(d); ok {
-		loc.Digest, loc.RulesetVersion = l.Digest, l.RulesetVersion
+		loc.Digest, loc.DigestV2, loc.RulesetVersion = l.Digest, l.DigestV2, l.RulesetVersion
 	}
 	return loc
 }

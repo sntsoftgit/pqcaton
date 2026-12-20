@@ -32,6 +32,7 @@ import (
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/pgschema"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/resultid"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
@@ -213,7 +214,7 @@ func (e *MissingError) Remedy() string {
 func verify(l Lookup, refs []Ref, work *revertBasis) ([]Ref, error) {
 	var missing, stale, absent, reload, newer []Ref
 	for _, ref := range refs {
-		snap, err := l.ByContentHashV1(ref.Node, ref.Ruleset, ref.Digest)
+		snap, err := merge.FindByContent(l, ref.Node, ref.Ruleset, ref.Digest, ref.DigestV2)
 		if err != nil {
 			return nil, err
 		}
@@ -221,7 +222,7 @@ func verify(l Lookup, refs []Ref, work *revertBasis) ([]Ref, error) {
 		if err != nil {
 			return nil, err
 		}
-		if snap == nil || latest == nil || history.ContentHashV1(latest) != ref.Digest {
+		if snap == nil || !merge.SameContent(latest, ref.Digest, ref.DigestV2) {
 			missing = append(missing, ref)
 			if snap != nil {
 				stale = append(stale, ref)

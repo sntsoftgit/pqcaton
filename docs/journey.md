@@ -138,6 +138,25 @@ finalizing. When a person decides that the merge will not use it, exclude it fro
   usually clears it. For a unit with a weak deployment key, or a result that does not say what it covered, observing again does not;
   only cancelling the exclusion does.
 - An undeclared item that becomes "not confirmed" moves to the past list and is no longer a required judgment.
+
+A merged item can also be removed, and a removal cancelled, without the screen (from v0.41.0). An edge is named by its key as
+`pqcaton-report -merged` prints it (a JSON array), an asset by node, runtime and component:
+
+```bash
+./bin/pqcaton-decide remove-item edge '<key>' -decl declaration.json -operator <name> -reason <text> -org acme
+```
+
+```bash
+./bin/pqcaton-decide remove-item asset <node> <runtime> <component> -decl declaration.json -operator <name> -reason <text> -org acme
+```
+
+```bash
+./bin/pqcaton-decide cancel-removal <removal> -operator <name> -reason <text> -org acme
+```
+
+- The removal covers every evidence of the item that is visible now and prints the command that undoes it. An item that is not in the
+  merge, or already removed, is refused.
+- Removing and cancelling change the merge version, so open merged sessions need a `rereview`.
 - Excluding and cancelling change the merge version, so open merged sessions need a `rereview`. The exclusion and its reason stay in the
   reports and in the output of `close`. It is not counted as absorbed.
 - A cancellation keeps the record. If the observation is still in the pqcota history, it blocks finalizing again until it is absorbed.
@@ -177,6 +196,37 @@ again while the history still has them: it fills in their originals and keeps th
 Up to v0.39.0 the merge version counted only the absorbed observations still in the upstream history; v0.40.0 counts every absorption. If
 pruning has removed absorbed observations from the history, the upgrade alone changes the version, and open merged sessions can go to
 rereview.
+
+**When upgrading to v0.41.0** (upstream pqcota v0.29.0, ruleset `pqcota-enrich/v5`), go in this order:
+
+1. Stop the absorbing commands, screens and scheduled jobs of pqcaton.
+2. Install the v0.41.0 commands and run **v0.41.0's** `prepare-store` with the table owner's connection. It creates the tables that keep
+   the v2 fingerprint the history stored for each absorbed snapshot (`pqcaton_merge_observation_fingerprints`) and the snapshots kept
+   under it (`pqcaton_merge_snapshot_originals_v2`).
+3. Upgrade the screen and scheduled jobs to a version that uses the v0.41.0 core. Do not resume them yet.
+4. Upgrade every upstream controller program together to v0.29.0 and run upstream `-init-schema` as the schema owner. It adds one
+   column, so the upstream rights stay as they are.
+5. Check that every other reader of the same history (pqcaton screens, tools that read upstream v0.29.0 snapshots) is upgraded.
+6. Resume what you stopped in step 1.
+7. Upgrade the JVM collector (`pqcota-jvmscan` · `collector.jar`) as well. The new JCA fields appear in results loaded after that.
+
+A role that is not the owner needs these rights:
+
+```sql
+GRANT SELECT, INSERT ON pqcaton_merge_observation_fingerprints, pqcaton_merge_snapshot_originals_v2 TO pqcaton_app;
+-- a read-only role needs SELECT only
+```
+
+- The ruleset is part of the processing conditions, so observations loaded under v4 drop out of the merge. Load and absorb again, and
+  open the ruleset change round for open sessions: they stop at the close check.
+- The first load after upgrading upstream makes a new snapshot even when the content is the same.
+- Edge keys changed from values joined with `|` to a JSON array. v0.41.0 moves the detections and removals that v0.40.0 wrote to the new
+  key by reading the original result again. When it cannot (the old key matches two edges, or neither the kept original nor the history
+  has the result), the detection stays out of the merge and the removal holds the items it might have covered, so the session cannot be
+  finalized. `pqcaton-report -merged` lists them. Cancel that removal with `cancel-removal`, then remove what still has to go with
+  `remove-item edge` and its new key.
+- A plan refers to a snapshot by its v2 fingerprint when the history stored one. Snapshots written before upstream v0.29.0 have none
+  and are still referred to by v1.
 
 ### When the record store and the pqcota history do not belong together
 
@@ -271,7 +321,8 @@ REVOKE INSERT ON pqcaton_merge_absorb_exclusions, pqcaton_merge_absorbed_sources
   pqcaton_merge_absorptions, pqcaton_merge_detections, pqcaton_merge_processing,
   pqcaton_merge_removals, pqcaton_merge_results, pqcaton_merge_run_sources,
   pqcaton_merge_observations, pqcaton_merge_source_originals,
-  pqcaton_merge_snapshot_originals, pqcaton_merge_epoch_pairs
+  pqcaton_merge_snapshot_originals, pqcaton_merge_epoch_pairs,
+  pqcaton_merge_observation_fingerprints, pqcaton_merge_snapshot_originals_v2
   FROM pqcaton_acme_old;
 REVOKE INSERT ON pqcota_judgments FROM pqcaton_acme_old;  -- only if this table is in use
 ```

@@ -138,6 +138,13 @@ func warnMerged(r *report.Result) {
 			"until they are (pqcaton-decide absorb), then rereview\n", n)
 	}
 	warnExclusions(r)
+	if n := len(r.UnmigratedRemovals()); n > 0 {
+		fmt.Fprintf(os.Stderr, "⚠ %d old edge removal(s) could not be moved to the current edge key; this session cannot be finalized "+
+			"until they are cancelled (pqcaton-decide cancel-removal, listed by pqcaton-report -merged)\n", n)
+	}
+	if n := len(r.Merge.Merged.UnmigratedEdges); n > 0 {
+		fmt.Fprintf(os.Stderr, "⚠ %d old edge detection(s) could not be moved to the current edge key and are left out; see pqcaton-report -merged\n", n)
+	}
 	if n := len(r.Merge.Merged.Unprocessed); n > 0 {
 		fmt.Fprintf(os.Stderr, "⚠ %d result(s) could not be processed under the current conditions; see pqcaton-report -merged\n", n)
 	}
@@ -355,7 +362,7 @@ func checkMergedClose(sf review.Session, declPath, orgName, upstreamOrg, scopeAs
 	if err != nil {
 		return nil, err
 	}
-	if err := review.CheckMerge(sf, now, in.report.UnabsorbedCount()); err != nil {
+	if err := review.CheckMerge(sf, now, in.report.UnabsorbedCount(), len(in.report.UnmigratedRemovals())); err != nil {
 		return nil, err
 	}
 	warnUnchecked(in.report)

@@ -164,7 +164,7 @@ func BuildWith(dir string, d decl.Declaration, policy *scope.AssetPolicy) (*Resu
 			return nil, fmt.Errorf("normalizing %s: %w", src, err)
 		}
 		out.Snapshots = append(out.Snapshots, reconcile.SnapshotLocation{SourceNodeID: src,
-			Digest: history.ContentHashV1(snap), RulesetVersion: snap.RulesetVersion})
+			Digest: history.ContentHashV1(snap), DigestV2: history.ContentHashV2(snap), RulesetVersion: snap.RulesetVersion})
 		observedAssets = append(observedAssets, eng.AssetsFromSnapshotAs(snap, node)...)
 		// **정책이 뺀 것을 알려면 정책 없이 한 번 더 정규화해야 한다.** 정책은 Normalize 안에서
 		// 걸리고 제외분은 개수만 남기 때문이다. 관리 근거는 위의 snap(상류와 지문이 같은 것)에서

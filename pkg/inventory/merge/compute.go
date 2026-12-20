@@ -177,6 +177,12 @@ type Merged struct {
 	NodeNames map[string][]string
 	// AbsorbExclusions — 유효한 관측 반영 제외와 지금의 판단(순번 순).
 	AbsorbExclusions []ExclusionStatus
+	// UnmigratedEdges · UnmigratedRemovals · Held — 옛 통신 키(v0.40.0까지)를 새 키로 옮기지 못한 검출과 유효한 제거, 그리고 옮기지
+	// 못한 제거가 붙잡은 항목(Items에서 뺀 것, 키 순). [Build]만 채운다. UnmigratedRemovals가 있으면 그 머지로 연 세션은 확정하지
+	// 못한다(edgekey.go).
+	UnmigratedEdges    []UnmigratedEdge
+	UnmigratedRemovals []UnmigratedRemoval
+	Held               []Item
 }
 
 type unitID struct{ node, key string }
@@ -226,12 +232,12 @@ func Compute(rows *Rows, keys Keys) *Merged {
 	units := map[unitID]*Unit{}
 	legacySeq := map[SourceID]int64{}
 	for _, a := range rows.AbsorbedSources {
-		if a.Source.HashRule == LegacyHashRule && (legacySeq[a.Source] == 0 || a.Seq < legacySeq[a.Source]) {
+		if IsLegacySource(a.Source) && (legacySeq[a.Source] == 0 || a.Seq < legacySeq[a.Source]) {
 			legacySeq[a.Source] = a.Seq
 		}
 	}
 	for _, r := range rows.Results {
-		if r.Source.HashRule == LegacyHashRule {
+		if IsLegacySource(r.Source) {
 			continue
 		}
 		if r.IsGap {
@@ -287,7 +293,7 @@ func Compute(rows *Rows, keys Keys) *Merged {
 
 	// 현재 조건으로 처리하지 못한 결과.
 	for _, r := range rows.Results {
-		if r.IsGap || processed[r.Source] || r.Source.HashRule == LegacyHashRule {
+		if r.IsGap || processed[r.Source] || IsLegacySource(r.Source) {
 			continue
 		}
 		st, _, why := rows.ProcessingOf(r.Source, keys.For(r.NodeID))

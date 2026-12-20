@@ -84,6 +84,13 @@ func (s *slowLookup) ByContentHashV1(node, ruleset, digest string) (*history.Sna
 	return s.Lookup.ByContentHashV1(node, ruleset, digest)
 }
 
+// ByContentHashV2 — v0.41.0부터 대조는 v2로 먼저 찾는다(merge.FindByContent). 그 조회도 기다린다.
+func (s *slowLookup) ByContentHashV2(node, ruleset, digest string) (*history.Snapshot, error) {
+	s.calls.Add(1)
+	time.Sleep(s.delay)
+	return s.Lookup.ByContentHashV2(node, ruleset, digest)
+}
+
 func (s *slowLookup) Latest(node string) (*history.Snapshot, error) {
 	s.calls.Add(1)
 	time.Sleep(s.delay)
@@ -99,6 +106,12 @@ func (failLookup) ByContentHashV1(string, string, string) (*history.Snapshot, er
 	return nil, errWithDSN
 }
 func (failLookup) Latest(string) (*history.Snapshot, error) { return nil, errWithDSN }
+func (failLookup) ByContentHashV2(string, string, string) (*history.Snapshot, error) {
+	return nil, errWithDSN
+}
+func (failLookup) SnapshotsByContentHashV1(string, string, string) ([]*history.Snapshot, error) {
+	return nil, errWithDSN
+}
 
 // IC-S22 — **pqcota 이력 대조(Reconcile)는 화면과 명령이 함께 쓰는 판정이다.** 정책 B로 적재한 이력에서 B로 대조하면 통과하고
 // 기록(확인 시각 · 조직 · 노드별 지문)을 돌려준다. 정책 없이만 적재돼 있으면 ErrMissing(지문 불일치)이다. B로 적재한 뒤 정책

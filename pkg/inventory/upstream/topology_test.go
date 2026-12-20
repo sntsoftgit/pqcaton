@@ -204,3 +204,9 @@ func (o lookupOnly) ByContentHashV1(n, r, d string) (*history.Snapshot, error) {
 	return o.l.ByContentHashV1(n, r, d)
 }
 func (o lookupOnly) Latest(n string) (*history.Snapshot, error) { return o.l.Latest(n) }
+func (o lookupOnly) ByContentHashV2(n, r, d string) (*history.Snapshot, error) {
+	return o.l.ByContentHashV2(n, r, d)
+}
+func (o lookupOnly) SnapshotsByContentHashV1(n, r, d string) ([]*history.Snapshot, error) {
+	return o.l.SnapshotsByContentHashV1(n, r, d)
+}

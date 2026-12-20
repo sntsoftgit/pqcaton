@@ -28,24 +28,42 @@ func SetReadFile(f func(string) ([]byte, error)) (restore func()) {
 	return func() { readFile = old }
 }
 
-// PreservedCounts — 보존한 원천 결과 · 스냅샷 원문의 수(시험 전용).
+// PreservedCounts — 보존한 원천 결과 · 스냅샷 원문의 수(시험 전용). 스냅샷은 v1 칸과 v2 칸을 더한 수다.
 func PreservedCounts(ctx context.Context, s Store) (sources, snapshots int, err error) {
+	sources, v1, v2, err := PreservedSnapshotCounts(ctx, s)
+	return sources, v1 + v2, err
+}
+
+// PreservedSnapshotCounts — 보존한 원천 결과의 수와, 스냅샷 원문을 v1 칸 · v2 칸으로 나눈 수(시험 전용).
+func PreservedSnapshotCounts(ctx context.Context, s Store) (sources, v1, v2 int, err error) {
 	switch x := s.(type) {
 	case *MemStore:
 		x.mu.Lock()
 		defer x.mu.Unlock()
-		return len(x.sources), len(x.snapshots), nil
+		return len(x.sources), len(x.snapshots), len(x.snapshotsV2), nil
 	case *PgStore:
 		err = x.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM pqcaton_merge_source_originals WHERE org=$1),
-			(SELECT count(*) FROM pqcaton_merge_snapshot_originals WHERE org=$1)`, x.org).Scan(&sources, &snapshots)
-		return sources, snapshots, err
+			(SELECT count(*) FROM pqcaton_merge_snapshot_originals WHERE org=$1),
+			(SELECT count(*) FROM pqcaton_merge_snapshot_originals_v2 WHERE org=$1)`, x.org).Scan(&sources, &v1, &v2)
+		return sources, v1, v2, err
 	}
-	return 0, 0, nil
+	return 0, 0, 0, nil
 }
 
-// CorruptPreserved — 보존한 원천 결과 하나와 스냅샷 하나의 원문을 다른 바이트로 바꾼다(시험 전용). 표는 추가만 하므로 Postgres는
-// 표 소유자 연결로 바꾼다.
+// SnapshotOf — 보존한 관측의 스냅샷 원문. 저장된 v2가 있으면 v2 칸, 없으면 v1 칸에서 읽는다(시험 전용).
+func SnapshotOf(ctx context.Context, s Store, po PreservedObservation) (*history.Snapshot, error) {
+	if po.SnapshotDigestV2 != "" {
+		m, err := s.PreservedSnapshotsV2(ctx, []string{po.SnapshotDigestV2})
+		return m[po.SnapshotDigestV2], err
+	}
+	m, err := s.PreservedSnapshots(ctx, []string{po.SnapshotDigest})
+	return m[po.SnapshotDigest], err
+}
+
+// CorruptPreserved — 보존한 원천 결과 하나와 스냅샷 하나의 원문을 다른 바이트로 바꾼다(시험 전용). 스냅샷은 v1 칸의 digest와
+// v2 칸의 digest 양쪽에서 바꾼다(없는 칸은 그대로다). 표는 추가만 하므로 Postgres는 표 소유자 연결로 바꾼다.
 func CorruptPreserved(ctx context.Context, s Store, src SourceID, digest string) error {
+	bad := []byte(`{"id":"x","node_id":"x","ruleset_version":"x","findings":[],"edges":[]}`)
 	other, err := encodeResult(&discoveryv1.CollectionResult{Envelope: &commonv1.Envelope{CollectorId: "tampered"}})
 	if err != nil {
 		return err
@@ -57,15 +75,21 @@ func CorruptPreserved(ctx context.Context, s Store, src SourceID, digest string)
 		m := x.sources[src]
 		m.raw = other
 		x.sources[src] = m
-		x.snapshots[digest] = []byte(`{"id":"x","node_id":"x","ruleset_version":"x","findings":[],"edges":[]}`)
+		if _, ok := x.snapshots[digest]; ok {
+			x.snapshots[digest] = bad
+		}
+		if _, ok := x.snapshotsV2[digest]; ok {
+			x.snapshotsV2[digest] = bad
+		}
 	case *PgStore:
 		if _, err := x.pool.Exec(ctx, `UPDATE pqcaton_merge_source_originals SET result=$4 WHERE org=$1 AND hash_rule=$2 AND result_hash=$3`,
 			x.org, src.HashRule, src.Hash, other); err != nil {
 			return err
 		}
-		if _, err := x.pool.Exec(ctx, `UPDATE pqcaton_merge_snapshot_originals SET snapshot=$3 WHERE org=$1 AND digest=$2`,
-			x.org, digest, []byte(`{"id":"x","node_id":"x","ruleset_version":"x","findings":[],"edges":[]}`)); err != nil {
-			return err
+		for _, table := range []string{"pqcaton_merge_snapshot_originals", "pqcaton_merge_snapshot_originals_v2"} {
+			if _, err := x.pool.Exec(ctx, `UPDATE `+table+` SET snapshot=$3 WHERE org=$1 AND digest=$2`, x.org, digest, bad); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -109,4 +133,13 @@ func AsV027(s Store) {
 			}
 		}
 	}
+}
+
+// RestoreInputOf — 보존한 관측 하나로 만든 상류 복원 입력과 빠진 까닭(시험 전용).
+func RestoreInputOf(ctx context.Context, s Store, po PreservedObservation) (history.RestoreInput, string, error) {
+	r, err := s.Rows(ctx)
+	if err != nil {
+		return history.RestoreInput{}, "", err
+	}
+	return (&Restorer{Store: s}).input(ctx, r, po)
 }

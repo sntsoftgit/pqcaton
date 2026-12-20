@@ -252,6 +252,12 @@ func (downLookup) ByContentHashV1(string, string, string) (*history.Snapshot, er
 func (downLookup) Latest(string) (*history.Snapshot, error) {
 	return nil, errors.New("connection refused")
 }
+func (downLookup) ByContentHashV2(string, string, string) (*history.Snapshot, error) {
+	return nil, errors.New("connection refused")
+}
+func (downLookup) SnapshotsByContentHashV1(string, string, string) ([]*history.Snapshot, error) {
+	return nil, errors.New("connection refused")
+}
 
 // IC-D35 — **baseline도 같은 대조를 거친다.** -confirm-ingest는 지원 종료 오류다. 지문이 이미 있는 세션은 거절한다. pqcota가
 // 다른 정책으로 적재돼 있으면 거절하고 아무것도 쓰지 않는다. 지금 정책으로 적재돼 있으면 새 세션이 지금 정책의 지문을 들고

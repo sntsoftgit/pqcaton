@@ -302,12 +302,16 @@ type unpreserved struct{ memMerge }
 func (u unpreserved) Rows(ctx context.Context) (*merge.Rows, error) {
 	r, err := u.memMerge.Rows(ctx)
 	if r != nil {
-		r.Observations, r.PreservedSourceIDs, r.PreservedSnapshotDigests = nil, nil, nil
+		r.Observations, r.PreservedSourceIDs, r.PreservedSnapshotDigests, r.PreservedSnapshotDigestsV2 = nil, nil, nil, nil
 	}
 	return r, err
 }
 
 func (unpreserved) PreservedSnapshots(context.Context, []string) (map[string]*history.Snapshot, error) {
+	return map[string]*history.Snapshot{}, nil
+}
+
+func (unpreserved) PreservedSnapshotsV2(context.Context, []string) (map[string]*history.Snapshot, error) {
 	return map[string]*history.Snapshot{}, nil
 }
 
@@ -325,7 +329,8 @@ func (h hidden) ByID(id string) (*history.Snapshot, error) {
 }
 
 // IC-MG52 — **계획의 근거는 상류 스냅샷을 가리킨다(설계안 5.11 셋째 단계).** 머지 세션의 근거에는 그 원천 결과를 현재 처리
-// 조건으로 재현해 흡수한 가장 늦은 관측의 스냅샷 지문 · 규칙 판 · 원천 노드가 실리고, 그 값이 계획의 근거 참조로 나간다. 스냅샷은
+// 조건으로 재현해 흡수한 가장 늦은 관측의 스냅샷 지문 · 규칙 판 · 원천 노드가 실리고, 그 값이 계획의 근거 참조로 나간다. 이력이 그
+// 스냅샷에 v2 지문을 저장했으면(상류 v0.29.0) 근거에 그 값이 함께 실리고 계획은 v2 참조로 적는다(v0.41.0). 스냅샷은
 // 기록 저장소에 보존한 것이라 이력이 그 스냅샷을 잃어도 지문이 그대로다(이슈 #9). 보존 자료가 없는 기록(이 판 전의 흡수)에서
 // 이력의 스냅샷을 읽을 수 없으면 지문이 비고, 그 항목을 계획에 넣은 확정은 PlanNoSnapshot으로 막힌다. 계획에 넣지 않으면 확정한다.
 func TestMergedEvidencePointsToUpstreamSnapshots(t *testing.T) {
@@ -350,14 +355,19 @@ func TestMergedEvidencePointsToUpstreamSnapshots(t *testing.T) {
 	if len(b.Session.Items) != 1 || len(b.Session.Items[0].Sources) != 1 {
 		t.Fatalf("items %+v", b.Session.Items)
 	}
+	_, v2, ok, err := led.StoredFingerprints(obs[0].SnapshotID)
+	if err != nil || !ok || v2 == "" {
+		t.Fatalf("stored v2 %q %v %v", v2, ok, err)
+	}
 	s := b.Session.Items[0].Sources[0]
-	if s.SnapshotDigest != history.ContentHashV1(snap) || s.SnapshotRuleset != obs[0].RulesetVersion || s.SourceNodeID != "node:ab12" {
-		t.Fatalf("evidence location %+v, want digest %s ruleset %s", s, history.ContentHashV1(snap), obs[0].RulesetVersion)
+	if s.SnapshotDigest != history.ContentHashV1(snap) || s.SnapshotDigestV2 != v2 || s.SnapshotRuleset != obs[0].RulesetVersion ||
+		s.SourceNodeID != "node:ab12" {
+		t.Fatalf("evidence location %+v, want digest %s / %s ruleset %s", s, history.ContentHashV1(snap), v2, obs[0].RulesetVersion)
 	}
 	path := openMergedFile(t, declPath, planned)
 	out, err := stdout(t, func() error { return closeSession(path, "", "local", "", "", "", declPath, "") })
-	if err != nil || !strings.Contains(out, history.ContentHashV1(snap)) {
-		t.Fatalf("the plan does not point to the upstream snapshot: %v\n%s", err, out)
+	if err != nil || !strings.Contains(out, v2) || !strings.Contains(out, history.SnapshotContentFormatV2) {
+		t.Fatalf("the plan does not point to the upstream snapshot by its v2 fingerprint: %v\n%s", err, out)
 	}
 
 	openMergedHistory = func(string, string) (absorbHistory, error) {
@@ -367,7 +377,7 @@ func TestMergedEvidencePointsToUpstreamSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := b.Session.Items[0].Sources[0]; s.SnapshotDigest != history.ContentHashV1(snap) {
+	if s := b.Session.Items[0].Sources[0]; s.SnapshotDigest != history.ContentHashV1(snap) || s.SnapshotDigestV2 != v2 {
 		t.Fatalf("the preserved snapshot was not used: %+v", s)
 	}
 	kept := openMergedStore

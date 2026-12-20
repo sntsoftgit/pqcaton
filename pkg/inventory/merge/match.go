@@ -20,7 +20,9 @@ import (
 // 그 관측인지**를 먼저 본다. 이 검사는 「이미 흡수됨」 · 「이미 제외됨」 판단보다 앞선다.
 //
 //   - 상류는 적재한 관측의 노드 · 관측 키 · 처리 조건 · 규칙 판을 고치지 않는다. 하나라도 다르면 다른 관측이다.
-//   - 관측 키가 없는 옛 관측은 흡수 때 남긴 스냅샷 지문을 지금 스냅샷의 지문과 견준다.
+//   - 관측 키가 없는 옛 관측은 흡수 때 남긴 스냅샷 지문을 지금 스냅샷의 지문과 견준다. 흡수 때 이력이 저장한 v2를 보존했으면
+//     v2도 견준다(v0.41.0): v1은 JCA 칸만 다른 스냅샷을 가르지 못한다. 지금 쪽 v2는 스냅샷 내용으로 계산한다. v2를 보존하지 않은
+//     기록(v0.41.0 전, 또는 v2가 없던 스냅샷)은 v1만 견준다.
 //   - 이력에 없는 번호와 읽을 수 없는 스냅샷은 불일치가 아니다. 보존 정리와 구별할 수 없다.
 //   - 다만 **노드의 최신 번호는 정리로 줄지 않는다**(상류의 최신 불가침: 가장 최근 관측이 가리키는 스냅샷은 지우지 않는다). 그래서 기록이
 //     가리키는 노드의 가장 큰 번호가 이력의 그 노드 가장 큰 번호보다 크면, 이력이 기록보다 뒤처진 것이다(백업에서 되돌린 이력 등, 이슈 #9).
@@ -93,19 +95,28 @@ func (e *HistoryMismatchError) Error() string {
 
 func (e *HistoryMismatchError) Unwrap() error { return ErrHistoryMismatch }
 
-// identity — 관측 하나를 가리는 값. digest는 옛 관측에만 있고, 비면 견주지 않는다.
-type identity struct{ node, key, processing, ruleset, digest string }
+// identity — 관측 하나를 가리는 값. digest · digestV2는 옛 관측에만 있고, 어느 한쪽이 비면 그 지문은 견주지 않는다.
+type identity struct{ node, key, processing, ruleset, digest, digestV2 string }
 
 func (a *Absorption) identity() identity {
-	return identity{a.NodeID, a.ObservationKey, a.ProcessingKey, a.Ruleset, a.SnapshotDigest}
+	return identity{a.NodeID, a.ObservationKey, a.ProcessingKey, a.Ruleset, a.SnapshotDigest, ""}
+}
+
+// identity — 흡수하려는 관측의 값. 보존 자료가 있으면 이력이 저장한 v2를 함께 싣는다.
+func (in *AbsorbInput) identity() identity {
+	id := in.Absorption.identity()
+	if in.Preserved != nil {
+		id.digestV2 = in.Preserved.Observation.SnapshotDigestV2
+	}
+	return id
 }
 
 func (x *AbsorbExclusion) identity() identity {
-	return identity{x.NodeID, x.ObservationKey, x.ObservedProcessingKey, x.ObservedRuleset, ""}
+	return identity{x.NodeID, x.ObservationKey, x.ObservedProcessingKey, x.ObservedRuleset, "", ""}
 }
 
 func observationIdentity(o history.Observation, digest string) identity {
-	return identity{o.NodeID, o.ObservationKey, o.ProcessingKey, o.RulesetVersion, digest}
+	return identity{o.NodeID, o.ObservationKey, o.ProcessingKey, o.RulesetVersion, digest, ""}
 }
 
 // mismatch — 기록 was와 지금의 관측 now가 같은 관측이 아니면 오류.
@@ -122,6 +133,8 @@ func mismatch(o org.ID, seq int64, kind MismatchRecord, was, now identity) error
 		f = MismatchRuleset
 	case was.key == "" && was.digest != "" && now.digest != "" && was.digest != now.digest:
 		f = MismatchSnapshot
+	case was.key == "" && was.digestV2 != "" && now.digestV2 != "" && was.digestV2 != now.digestV2:
+		f = MismatchSnapshot
 	default:
 		return nil
 	}
@@ -137,9 +150,15 @@ type recorded struct {
 // recordedIn — 관측을 가리키는 기록: 흡수와 유효한 반영 제외. 번호 순이다.
 func recordedIn(r *Rows) []recorded {
 	var out []recorded
+	v2 := map[int64]string{}
+	for _, po := range r.Observations {
+		v2[po.Seq] = po.SnapshotDigestV2
+	}
 	for i := range r.Absorptions {
 		a := &r.Absorptions[i]
-		out = append(out, recorded{a.Seq, MismatchAbsorption, a.identity()})
+		id := a.identity()
+		id.digestV2 = v2[a.Seq] // 보존한 v2(없으면 빈 값: v1만 견준다)
+		out = append(out, recorded{a.Seq, MismatchAbsorption, id})
 	}
 	for _, x := range effectiveExclusions(r) {
 		out = append(out, recorded{x.ObservationSeq, MismatchExclusion, x.identity()})
@@ -195,8 +214,8 @@ func sameObservations(l Ledger, moved map[int64]history.Observation) error {
 }
 
 // matchRecords — 조직의 기록 전부(all)를 읽은 관측과 견준다. all은 노드로 거르지 않은 것이어야 한다: 번호가 다른 노드의 것이 되면
-// 그 기록은 대상 노드의 것이 아닐 수 있다. digest는 옛 관측의 지금 스냅샷 지문이고, 읽을 수 없으면 빈 값이다.
-func matchRecords(o org.ID, all *Rows, obs map[int64]history.Observation, digest func(history.Observation) (string, error)) error {
+// 그 기록은 대상 노드의 것이 아닐 수 있다. digest는 옛 관측의 지금 스냅샷 지문(v1과 내용으로 계산한 v2)이고, 읽을 수 없으면 빈 값이다.
+func matchRecords(o org.ID, all *Rows, obs map[int64]history.Observation, digest func(history.Observation) (string, string, error)) error {
 	for _, r := range recordedIn(all) {
 		cur, ok := obs[r.seq]
 		if !ok {
@@ -211,7 +230,7 @@ func matchRecords(o org.ID, all *Rows, obs map[int64]history.Observation, digest
 			continue
 		}
 		var err error
-		if now.digest, err = digest(cur); err != nil {
+		if now.digest, now.digestV2, err = digest(cur); err != nil {
 			return err
 		}
 		if err := mismatch(o, r.seq, r.kind, r.id, now); err != nil {
@@ -301,20 +320,20 @@ func checkNodes(o org.ID, l Ledger, all *Rows, nodes []string, ep *Epoch) error 
 	for seq, x := range moved {
 		obs[seq] = x
 	}
-	if err := matchRecords(o, all, obs, func(x history.Observation) (string, error) { return snapshotDigest(l, x) }); err != nil {
+	if err := matchRecords(o, all, obs, func(x history.Observation) (string, string, error) { return snapshotDigest(l, x) }); err != nil {
 		return err
 	}
 	return checkBehind(o, all, nodes, latest, ep)
 }
 
 // snapshotDigest — 관측의 지금 스냅샷 지문. 정리되어 없으면 빈 값.
-func snapshotDigest(l Ledger, o history.Observation) (string, error) {
+func snapshotDigest(l Ledger, o history.Observation) (string, string, error) {
 	snap, err := l.ByID(o.SnapshotID)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrQueryFailed, err)
+		return "", "", fmt.Errorf("%w: %w", ErrQueryFailed, err)
 	}
 	if snap == nil {
-		return "", nil
+		return "", "", nil
 	}
-	return history.ContentHashV1(snap), nil
+	return history.ContentHashV1(snap), history.ContentHashV2(snap), nil
 }

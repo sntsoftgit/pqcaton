@@ -28,6 +28,9 @@ import (
 type Ledger interface {
 	history.ObservationLedger
 	ByID(id string) (*history.Snapshot, error)
+	// StoredFingerprints — 스냅샷 id에 저장된 v1 · v2 지문(상류 v0.29.0). v2는 그 전에 쓴 행이면 빈 값이다. 흡수가 저장된 v2를
+	// 보존해 복원 · 계획에 넘긴다(v0.41.0).
+	StoredFingerprints(id string) (v1, v2 string, ok bool, err error)
 	Org() org.ID
 }
 
@@ -250,7 +253,8 @@ func (a *Absorber) input(obs *history.Observation) (*AbsorbInput, error) {
 			return nil, err
 		}
 		// 스냅샷을 원천 결과 하나처럼 기록한다(LegacyHashRule). 정책이 뺀 근거는 옛 스냅샷에 없으므로 관리 근거와 통신만 남는다.
-		id := LegacySource(abs.SnapshotDigest)
+		// 이력이 v2를 저장했으면 v2로 식별한다: v1이 같고 v2가 다른 스냅샷의 검출이 한 근거로 접히지 않는다.
+		id := LegacySourceOf(abs.SnapshotDigest, pres.Observation.SnapshotDigestV2)
 		ds := snapshotDetections(eng, snap, snap.NodeID, id, LegacyProcessingKey)
 		return &AbsorbInput{Absorption: abs, Sources: []SourceID{id},
 			Results:    []ResultRecord{{Source: id, NodeID: obs.NodeID}},

@@ -89,8 +89,11 @@ type Observed struct {
 
 // SnapshotLocation — 관측이 속한 스냅샷 상태가 이력의 어디에 있나.
 type SnapshotLocation struct {
-	SourceNodeID   string // 봉투의 target_node_id. 이력이 스냅샷을 저장한 이름
-	Digest         string // history.ContentHashV1 — 같은 결과·같은 규칙·같은 정책이면 상류와 같은 값
+	SourceNodeID string // 봉투의 target_node_id. 이력이 스냅샷을 저장한 이름
+	Digest       string // history.ContentHashV1 — 같은 결과·같은 규칙·같은 정책이면 상류와 같은 값
+	// DigestV2 — 같은 스냅샷의 v2 지문(v0.41.0). 결과 폴더 · 이 기계 스캔은 내용으로 계산한 값이고(상류 대조가 v1이 같고 v2가
+	// 다른 스냅샷을 가른다), 머지 근거는 이력이 **저장한** 값이다(없었으면 빈 값). 계획의 v2 참조는 머지 근거(Pin이 있는 것)만 쓴다.
+	DigestV2       string
 	RulesetVersion string // 그 **스냅샷의** 규칙 판(pqcota-enrich/…). 계획의 결합 판이 아니다
 	// Pin — 머지 근거면 그 근거를 낸 보존 기록(머지 보고서만 채운다). 세션 파일에 실려, 확정한 판정의 근거를 그때 쓴 기록으로만
 	// 되짚게 한다. 결과 폴더 · 이 기계 스캔의 근거는 nil이다.

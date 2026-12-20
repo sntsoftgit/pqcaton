@@ -190,6 +190,21 @@ CREATE TABLE IF NOT EXISTS pqcaton_merge_snapshot_originals (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (org, digest)
 );
+CREATE TABLE IF NOT EXISTS pqcaton_merge_observation_fingerprints (
+    org                TEXT NOT NULL,
+    seq                BIGINT NOT NULL,
+    snapshot_digest_v2 TEXT NOT NULL,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, seq),
+    FOREIGN KEY (org, seq) REFERENCES pqcaton_merge_observations (org, seq)
+);
+CREATE TABLE IF NOT EXISTS pqcaton_merge_snapshot_originals_v2 (
+    org        TEXT NOT NULL,
+    digest     TEXT NOT NULL,
+    snapshot   BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, digest)
+);
 CREATE TABLE IF NOT EXISTS pqcaton_merge_epoch_pairs (
     org         TEXT NOT NULL,
     base        BIGINT NOT NULL CHECK (base > 0),
@@ -225,6 +240,9 @@ var mergeTables = map[string][]string{
 	"pqcaton_merge_source_originals":   {"org", "hash_rule", "result_hash", "node_id", "collector", "collected_at", "stored_at", "result", "created_at"},
 	"pqcaton_merge_snapshot_originals": {"org", "digest", "snapshot", "created_at"},
 	"pqcaton_merge_epoch_pairs":        {"org", "base", "history_seq", "record_seq", "restored_at", "created_at"},
+	// v0.41.0: 관측이 본 스냅샷의 저장된 v2 지문(빈 값 = 없었다)과, 그 지문으로 보존한 스냅샷 원문.
+	"pqcaton_merge_observation_fingerprints": {"org", "seq", "snapshot_digest_v2", "created_at"},
+	"pqcaton_merge_snapshot_originals_v2":    {"org", "digest", "snapshot", "created_at"},
 }
 
 // TableNames — 표의 이름(정해진 순서). 권한 안내와 시험이 쓴다.
@@ -416,12 +434,15 @@ func (p *PgStore) Absorb(ctx context.Context, in *AbsorbInput) (bool, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		// 이미 있는 기록이 이 관측의 것일 때만 「이미 흡수됨」이다. 흡수 기록은 고치지 않으므로 커밋된 값을 그대로 견준다.
 		var was identity
-		if err := tx.QueryRow(ctx, `SELECT node_id, observation_key, processing_key, ruleset, snapshot_digest
-			FROM pqcaton_merge_absorptions WHERE org=$1 AND seq=$2`, p.org, a.Seq).Scan(&was.node, &was.key, &was.processing,
-			&was.ruleset, &was.digest); err != nil {
+		// 보존한 v2가 있으면 함께 견준다(v0.41.0). 없으면 빈 값이고 v1만 견준다.
+		if err := tx.QueryRow(ctx, `SELECT a.node_id, a.observation_key, a.processing_key, a.ruleset, a.snapshot_digest,
+			COALESCE(f.snapshot_digest_v2, '')
+			FROM pqcaton_merge_absorptions a LEFT JOIN pqcaton_merge_observation_fingerprints f ON f.org=a.org AND f.seq=a.seq
+			WHERE a.org=$1 AND a.seq=$2`, p.org, a.Seq).Scan(&was.node, &was.key, &was.processing,
+			&was.ruleset, &was.digest, &was.digestV2); err != nil {
 			return false, fmt.Errorf("absorbing observation %d: %w", a.Seq, err)
 		}
-		if err := mismatch(p.org, a.Seq, MismatchAbsorption, was, a.identity()); err != nil {
+		if err := mismatch(p.org, a.Seq, MismatchAbsorption, was, in.identity()); err != nil {
 			return false, err
 		}
 		// 이미 흡수됨. 보존 자료가 없던 기록이면(「이력 필요」) 이것만 채운다.
@@ -551,7 +572,8 @@ func (p *PgStore) insertPreserved(ctx context.Context, tx pgx.Tx, pr *Preservati
 			return fmt.Errorf("preserving result %s: %w", s.Source, err)
 		}
 	}
-	if pr.Snapshot != nil {
+	// 저장된 v2가 있는 스냅샷은 v2 표에만 둔다(아래). v1 표는 v1이 같고 v2가 다른 스냅샷을 하나로 접으므로 v2가 없는 것만 쓴다.
+	if pr.Snapshot != nil && o.SnapshotDigestV2 == "" {
 		raw, err := encodeSnapshot(pr.Snapshot)
 		if err != nil {
 			return err
@@ -572,6 +594,24 @@ func (p *PgStore) insertPreserved(ctx context.Context, tx pgx.Tx, pr *Preservati
 		p.org, o.Seq, o.NodeID, o.ObservationKey, o.ProcessingKey, o.Ruleset, o.SourcesKey, o.LoadedAt, o.ReprocessOfKey, o.FromSeq,
 		o.FromKey, o.ReturnUnknown, o.SnapshotID, o.SnapshotDigest, atts); err != nil {
 		return fmt.Errorf("preserving observation %d: %w", o.Seq, err)
+	}
+	if pr.Snapshot == nil {
+		return nil
+	}
+	// 저장된 v2(v0.41.0). 빈 값도 쓴다: 그 스냅샷에 v2가 없었다는 사실이다. 행이 없으면 v0.41.0 전에 흡수했다.
+	if _, err := tx.Exec(ctx, `INSERT INTO pqcaton_merge_observation_fingerprints (org, seq, snapshot_digest_v2) VALUES ($1,$2,$3)`,
+		p.org, o.Seq, o.SnapshotDigestV2); err != nil {
+		return fmt.Errorf("preserving the fingerprints of observation %d: %w", o.Seq, err)
+	}
+	if o.SnapshotDigestV2 != "" {
+		raw, err := encodeSnapshot(pr.Snapshot)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO pqcaton_merge_snapshot_originals_v2 (org, digest, snapshot)
+			VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, p.org, o.SnapshotDigestV2, raw); err != nil {
+			return fmt.Errorf("preserving the snapshot of observation %d: %w", o.Seq, err)
+		}
 	}
 	return nil
 }
@@ -640,6 +680,31 @@ func (p *PgStore) PreservedSnapshots(ctx context.Context, digests []string) (map
 			return nil, err
 		}
 		if out[d], err = decodeSnapshot(d, raw); err != nil {
+			return nil, err
+		}
+	}
+	return out, rows.Err()
+}
+
+// PreservedSnapshotsV2 — Store.
+func (p *PgStore) PreservedSnapshotsV2(ctx context.Context, digests []string) (map[string]*history.Snapshot, error) {
+	out := map[string]*history.Snapshot{}
+	if len(digests) == 0 {
+		return out, nil
+	}
+	rows, err := p.pool.Query(ctx, `SELECT digest, snapshot FROM pqcaton_merge_snapshot_originals_v2 WHERE org=$1 AND digest = ANY($2)`,
+		p.org, digests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		var raw []byte
+		if err := rows.Scan(&d, &raw); err != nil {
+			return nil, err
+		}
+		if out[d], err = decodeSnapshotV2(d, raw); err != nil {
 			return nil, err
 		}
 	}
@@ -1046,6 +1111,22 @@ func readRows(ctx context.Context, tx pgx.Tx, o org.ID) (*Rows, error) {
 	}); err != nil {
 		return nil, err
 	}
+	v2 := map[int64]string{}
+	if err := scanAll(ctx, tx, `SELECT seq, snapshot_digest_v2 FROM pqcaton_merge_observation_fingerprints WHERE org=$1`, o,
+		func(row pgx.Rows) error {
+			var seq int64
+			var d string
+			if err := row.Scan(&seq, &d); err != nil {
+				return err
+			}
+			v2[seq] = d
+			return nil
+		}); err != nil {
+		return nil, err
+	}
+	for i := range out.Observations {
+		out.Observations[i].SnapshotDigestV2 = v2[out.Observations[i].Seq]
+	}
 	if err := scanAll(ctx, tx, `SELECT hash_rule, result_hash FROM pqcaton_merge_source_originals WHERE org=$1`, o,
 		func(row pgx.Rows) error {
 			var id SourceID
@@ -1091,6 +1172,16 @@ func readRows(ctx context.Context, tx pgx.Tx, o org.ID) (*Rows, error) {
 			return err
 		}
 		out.PreservedSnapshotDigests = append(out.PreservedSnapshotDigests, d)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := scanAll(ctx, tx, `SELECT digest FROM pqcaton_merge_snapshot_originals_v2 WHERE org=$1`, o, func(row pgx.Rows) error {
+		var d string
+		if err := row.Scan(&d); err != nil {
+			return err
+		}
+		out.PreservedSnapshotDigestsV2 = append(out.PreservedSnapshotDigestsV2, d)
 		return nil
 	}); err != nil {
 		return nil, err

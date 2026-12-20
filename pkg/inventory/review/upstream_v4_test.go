@@ -15,26 +15,36 @@ import (
 
 // v0.28.0까지 이 리포가 쓰던 규칙 판. 상류 pqcota v0.12.0이 규칙 묶음을 v4로 올렸다(JCA 배포본 식별).
 // 다른 시험은 옛 판을 지어낸 값(pqcota-enrich/v0)으로 쓰지만, 여기서는 실제로 지나가는 v3 → v4를 그대로 적는다.
+// v0.40.0까지 쓰던 v4도 같은 자리에 둔다. 상류 pqcota v0.29.0이 규칙 묶음을 v5로 올렸다(JCA 판 · finding id v2).
 const (
 	upstreamV3 = "pqcota-enrich/v3"
 	sessionV3  = upstreamV3 + "+pqcaton-plan/v3"
+	upstreamV4 = "pqcota-enrich/v4"
+	sessionV4  = upstreamV4 + "+pqcaton-plan/v3"
 )
 
-// IC-P51 — **이 판은 상류 규칙 묶음 v4에 묶인다. v3 세션 · 계획은 기존 규칙 판 안전장치가 거절한다.** 결합 판은
-// `pqcota-enrich/v4+pqcaton-plan/v3`이다(계획 규칙 판은 그대로). 결론과 서명이 다 찬 v3 세션도 확정하지 않는다
-// (ErrRulesetChanged). 최상위가 v3인 계획, 최상위는 v4인데 근거 하나가 v3인 계획은 04가 사유를 갈라 거절한다.
+// IC-P51 — **이 판은 상류 규칙 묶음 v5에 묶인다. v3 · v4 세션 · 계획은 기존 규칙 판 안전장치가 거절한다.** 결합 판은
+// `pqcota-enrich/v5+pqcaton-plan/v3`이다(계획 규칙 판은 그대로). 결론과 서명이 다 찬 v3 · v4 세션도 확정하지 않는다
+// (ErrRulesetChanged). 최상위가 옛 판인 계획, 최상위는 v5인데 근거 하나가 옛 판인 계획은 04가 사유를 갈라 거절한다.
+// v3 검사는 v0.28.0 때 그대로 두고, v0.41.0에서 v4를 같은 자리에 더했다.
 func TestV3SessionsAndPlansAreRefusedUnderV4(t *testing.T) {
-	if got := review.UpstreamRuleset(review.RulesetVersion); got != "pqcota-enrich/v4" {
-		t.Fatalf("upstream ruleset = %q, want pqcota-enrich/v4", got)
+	if got := review.UpstreamRuleset(review.RulesetVersion); got != "pqcota-enrich/v5" {
+		t.Fatalf("upstream ruleset = %q, want pqcota-enrich/v5", got)
 	}
-	if review.RulesetVersion != "pqcota-enrich/v4+pqcaton-plan/v3" {
+	if review.RulesetVersion != "pqcota-enrich/v5+pqcaton-plan/v3" {
 		t.Fatalf("combined ruleset = %q", review.RulesetVersion)
 	}
+	for _, old := range []struct{ upstream, session string }{{upstreamV3, sessionV3}, {upstreamV4, sessionV4}} {
+		refusedUnder(t, old.upstream, old.session)
+	}
+}
 
+func refusedUnder(t *testing.T, upstreamOld, sessionOld string) {
+	t.Helper()
 	sf := judgedSession()
-	sf.RulesetVersion = sessionV3
+	sf.RulesetVersion = sessionOld
 	if _, err := review.Finalize(sf); !errors.Is(err, review.ErrRulesetChanged) {
-		t.Errorf("a judged and signed v3 session: err = %v, want ErrRulesetChanged", err)
+		t.Errorf("a judged and signed %s session: err = %v, want ErrRulesetChanged", upstreamOld, err)
 	}
 
 	act := func(ev ...*provisioningv1.ActionEvidenceSource) *provisioningv1.RemediationAction {
@@ -45,20 +55,20 @@ func TestV3SessionsAndPlansAreRefusedUnderV4(t *testing.T) {
 		p    *provisioningv1.FinalizedPlan
 		want string
 	}{
-		"v3 plan":        {&provisioningv1.FinalizedPlan{Id: "p", RulesetVersion: sessionV3, Actions: []*provisioningv1.RemediationAction{act(evidence(upstreamV3))}}, review.PlanRulesetTop},
-		"v3 evidence":    {&provisioningv1.FinalizedPlan{Id: "p", RulesetVersion: review.RulesetVersion, Actions: []*provisioningv1.RemediationAction{act(evidence(now), evidence(upstreamV3))}}, review.PlanRulesetEvidence},
-		"v4 plan passes": {&provisioningv1.FinalizedPlan{Id: "p", RulesetVersion: review.RulesetVersion, Actions: []*provisioningv1.RemediationAction{act(evidence(now))}}, ""},
+		"old plan":            {&provisioningv1.FinalizedPlan{Id: "p", RulesetVersion: sessionOld, Actions: []*provisioningv1.RemediationAction{act(evidence(upstreamOld))}}, review.PlanRulesetTop},
+		"old evidence":        {&provisioningv1.FinalizedPlan{Id: "p", RulesetVersion: review.RulesetVersion, Actions: []*provisioningv1.RemediationAction{act(evidence(now), evidence(upstreamOld))}}, review.PlanRulesetEvidence},
+		"current plan passes": {&provisioningv1.FinalizedPlan{Id: "p", RulesetVersion: review.RulesetVersion, Actions: []*provisioningv1.RemediationAction{act(evidence(now))}}, ""},
 	} {
 		err := review.CheckPlanRuleset(c.p)
 		if c.want == "" {
 			if err != nil {
-				t.Errorf("%s: refused: %v", name, err)
+				t.Errorf("%s %s: refused: %v", upstreamOld, name, err)
 			}
 			continue
 		}
 		var pe *review.PlanRulesetError
 		if !errors.As(err, &pe) || pe.Reason != c.want {
-			t.Errorf("%s: err = %v, want reason %s", name, err, c.want)
+			t.Errorf("%s %s: err = %v, want reason %s", upstreamOld, name, err, c.want)
 		}
 	}
 }

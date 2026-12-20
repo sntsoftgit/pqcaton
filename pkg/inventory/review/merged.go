@@ -128,11 +128,13 @@ func FromMerged(r *report.Result, d decl.Declaration, orgName string, policy *sc
 var ErrMergeStale = errors.New("the session no longer matches the merge")
 
 // CheckMerge — 확정 전에 머지 기반 세션이 지금의 머지와 같은 것을 보고 있는지 견준다(설계안 5.11 셋째 단계). now는 확정 때
-// 다시 만든 머지의 기록([MergeRefOf]), unabsorbed는 상류에 있으나 흡수하지 않은 관측의 수다. 결과 폴더 세션은 견주지 않는다.
+// 다시 만든 머지의 기록([MergeRefOf]), unabsorbed는 상류에 있으나 흡수하지 않은 관측의 수, unmigrated는 옛 통신 키를 옮기지 못한
+// 유효한 제거의 수(report.Result.UnmigratedRemovals, v0.41.0)다. 결과 폴더 세션은 견주지 않는다.
 //
 // 선언이 바뀌었거나 머지 버전 · 처리 조건 · 대상 노드가 바뀌었으면 사람이 본 것과 지금의 근거가 다르다. 흡수하지 않은 관측이
-// 있으면 머지가 상류의 최신을 덮지 못한다. 어느 쪽이든 확정하면 서명이 본 적 없는 상태에 붙는다.
-func CheckMerge(sf Session, now *MergeRef, unabsorbed int) error {
+// 있으면 머지가 상류의 최신을 덮지 못한다. 옮기지 못한 옛 제거가 있으면 그 제거가 빼던 항목이 안전하게 빠졌는지 모른다. 어느
+// 쪽이든 확정하면 서명이 본 적 없는 상태에 붙는다.
+func CheckMerge(sf Session, now *MergeRef, unabsorbed, unmigrated int) error {
 	if sf.Merge == nil {
 		return nil
 	}
@@ -151,6 +153,10 @@ func CheckMerge(sf Session, now *MergeRef, unabsorbed int) error {
 	case unabsorbed > 0:
 		return fmt.Errorf("%w: %d observation(s) in the pqcota history are not absorbed; run pqcaton-decide absorb, then rereview",
 			ErrMergeStale, unabsorbed)
+	case unmigrated > 0:
+		return fmt.Errorf("%w: %d old edge removal(s) could not be moved to the current edge key and hold their items; "+
+			"see pqcaton-report -merged, cancel them (pqcaton-decide cancel-removal), remove again what still has to go (remove-item), "+
+			"then rereview", ErrMergeStale, unmigrated)
 	case m.Version != now.Version:
 		return fmt.Errorf("%w: the merge changed since the session was opened (absorbed, removed or reloaded); run pqcaton-decide rereview",
 			ErrMergeStale)

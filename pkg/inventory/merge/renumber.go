@@ -185,6 +185,11 @@ func (r *renumbered) ObservationAttempts(rec int64) ([]history.LoadAttempt, erro
 	return list, err
 }
 
+// StoredFingerprints — 스냅샷 id는 번호와 무관하다.
+func (r *renumbered) StoredFingerprints(id string) (string, string, bool, error) {
+	return r.l.StoredFingerprints(id)
+}
+
 func (r *renumbered) SourceResult(rule, hash string) (*history.SourceResult, error) {
 	return r.l.SourceResult(rule, hash)
 }

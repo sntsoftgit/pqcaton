@@ -468,6 +468,24 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
 - 대신할 결과가 없는 단위의 항목은 「검출」로 두지 않고 「확인 못 함」(`newer-result-excluded`)으로 보입니다. 다시 관측해 흡수하면
   대개 풀립니다. 배포본 키가 약하거나 무엇을 덮었는지 적지 않은 결과의 단위는 다시 관측해도 풀리지 않고, 제외를 취소해야 풀립니다.
 - 선언하지 않은 항목이 「확인 못 함」이 되면 지난 목록으로 가고 필수 판정에서 빠집니다.
+
+머지 항목은 화면 없이도 제거할 수 있고, 제거도 취소할 수 있습니다(v0.41.0부터). 통신은 `pqcaton-report -merged`가 찍는 키(JSON
+배열)로, 자산은 노드 · 런타임 · 구성 요소로 지정합니다.
+
+```bash
+./bin/pqcaton-decide remove-item edge '<키>' -decl declaration.json -operator <이름> -reason <사유> -org acme
+```
+
+```bash
+./bin/pqcaton-decide remove-item asset <노드> <런타임> <구성 요소> -decl declaration.json -operator <이름> -reason <사유> -org acme
+```
+
+```bash
+./bin/pqcaton-decide cancel-removal <제거 번호> -operator <이름> -reason <사유> -org acme
+```
+
+- 제거는 지금 보이는 그 항목의 근거 전부를 범위로 삼고, 되돌리는 명령을 알려 줍니다. 머지에 없거나 이미 제거된 항목은 거절합니다.
+- 제거와 취소는 머지 버전을 바꾸므로, 열어 둔 머지 세션은 `rereview`가 필요합니다.
 - 제외와 취소는 머지 버전을 바꾸므로 열어 둔 머지 세션은 `rereview`해야 합니다. 제외한 사실과 사유는 보고서와 확정 출력에 계속
   나옵니다. 흡수한 관측으로 세지 않습니다.
 - 취소해도 기록은 남습니다. 관측이 pqcota 이력에 있으면 흡수할 때까지 다시 확정을 막습니다.
@@ -506,6 +524,35 @@ v0.40.0 전에 흡수한 관측은 기록 저장소에 원문이 없어서 보�
 
 v0.39.0까지는 머지 버전에 흡수한 관측 가운데 상류 이력에 남아 있는 것만 넣었고, v0.40.0은 흡수 기록 전부를 넣습니다. 보존 정리로
 흡수한 관측이 이력에서 지워진 적이 있다면 올리는 것만으로 버전이 달라져, 열어 둔 머지 세션이 재검토로 갈 수 있습니다.
+
+**v0.41.0으로 올릴 때**(상류 pqcota v0.29.0, 규칙 묶음 `pqcota-enrich/v5`)는 이 순서를 따릅니다.
+
+1. pqcaton의 흡수 관련 명령 · 화면 · 예약 작업을 멈춥니다.
+2. v0.41.0 명령을 설치하고, **v0.41.0의** `prepare-store`를 표 소유자의 연결로 돌립니다. 흡수한 스냅샷마다 이력이 저장한 v2
+   지문을 남기는 표(`pqcaton_merge_observation_fingerprints`)와 그 지문으로 보존하는 스냅샷 표(`pqcaton_merge_snapshot_originals_v2`)를
+   만듭니다.
+3. 화면과 예약 작업도 v0.41.0 코어를 쓰는 판으로 올립니다. 아직 다시 시작하지 않습니다.
+4. 상류 컨트롤러를 모두 함께 v0.29.0으로 올리고, 스키마 소유자로 상류 `-init-schema`를 돌립니다. 칸 하나만 더하므로 상류 권한은
+   그대로입니다.
+5. 같은 이력을 읽는 다른 프로그램(pqcaton 화면, 상류 v0.29.0 스냅샷을 읽는 도구)이 모두 올라갔는지 확인합니다.
+6. 1에서 멈춘 작업을 다시 시작합니다.
+7. JVM 수집기(`pqcota-jvmscan` · `collector.jar`)도 함께 올립니다. JCA 새 칸은 그 뒤로 적재한 결과부터 생깁니다.
+
+소유자가 아닌 롤로 쓰면 그 롤에 권한을 줍니다.
+
+```sql
+GRANT SELECT, INSERT ON pqcaton_merge_observation_fingerprints, pqcaton_merge_snapshot_originals_v2 TO pqcaton_app;
+-- 조회 전용 롤에는 SELECT만 줍니다
+```
+
+- 규칙 묶음은 처리 조건에 들어가므로, v4로 적재한 관측은 머지에서 빠집니다. 다시 적재해 흡수하고, 열어 둔 세션은 규칙 판 회차를
+  엽니다. 그대로 두면 확정 검사에서 멈춥니다.
+- 상류를 올린 뒤 첫 적재는 내용이 같아도 새 스냅샷을 만듭니다.
+- 통신 키가 `|`로 이은 값에서 JSON 배열로 바뀌었습니다. v0.40.0이 쓴 검출과 제거는 v0.41.0이 원천 결과의 원문을 다시 읽어 새 키로
+  옮깁니다. 옮기지 못하면(옛 키가 통신 둘에 맞거나, 보존 원문에도 이력에도 그 결과가 없으면) 그 검출은 머지에서 빠지고, 그 제거는
+  덮었을 수 있는 항목을 붙잡아 세션을 확정하지 못하게 합니다. `pqcaton-report -merged`가 그 목록을 보여 줍니다. 그 제거를
+  `cancel-removal`로 취소하고, 여전히 뺄 항목은 새 키로 `remove-item edge`를 돌려 제거합니다.
+- 이력이 v2 지문을 저장한 스냅샷은 계획이 v2로 가리킵니다. 상류 v0.29.0 전에 쓴 스냅샷에는 v2가 없어서 지금처럼 v1로 가리킵니다.
 
 ### 기록 저장소와 pqcota 이력이 맞지 않는다고 할 때
 
@@ -595,7 +642,8 @@ REVOKE INSERT ON pqcaton_merge_absorb_exclusions, pqcaton_merge_absorbed_sources
   pqcaton_merge_absorptions, pqcaton_merge_detections, pqcaton_merge_processing,
   pqcaton_merge_removals, pqcaton_merge_results, pqcaton_merge_run_sources,
   pqcaton_merge_observations, pqcaton_merge_source_originals,
-  pqcaton_merge_snapshot_originals, pqcaton_merge_epoch_pairs
+  pqcaton_merge_snapshot_originals, pqcaton_merge_epoch_pairs,
+  pqcaton_merge_observation_fingerprints, pqcaton_merge_snapshot_originals_v2
   FROM pqcaton_acme_old;
 REVOKE INSERT ON pqcota_judgments FROM pqcaton_acme_old;  -- 이 표를 쓰는 설치만
 ```

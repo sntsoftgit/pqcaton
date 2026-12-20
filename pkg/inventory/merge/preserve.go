@@ -75,7 +75,10 @@ type PreservedObservation struct {
 	// SnapshotID · SnapshotDigest — 관측이 가리킨 스냅샷과 그 내용 지문. 흡수하기 전에 스냅샷이 정리됐으면 빈 값이다.
 	SnapshotID     string
 	SnapshotDigest string
-	Attempts       []PreservedAttempt
+	// SnapshotDigestV2 — 원래 이력이 그 스냅샷에 **저장한** v2 지문(history.StoredFingerprints, v0.41.0). 내용으로 다시 계산한 값이
+	// 아니다: 상류 v0.29.0 전에 쓴 스냅샷이면 빈 값이고, 그 「없음」도 복원에 그대로 넘긴다. v0.41.0 전에 흡수한 기록도 빈 값이다.
+	SnapshotDigestV2 string
+	Attempts         []PreservedAttempt
 }
 
 // PreservedSource — 원천 결과 하나의 원문과 메타(상류 history.SourceResult).
@@ -116,6 +119,13 @@ func (p *Preservation) validate(in *AbsorbInput) error {
 		if a.SnapshotDigest != "" && a.SnapshotDigest != o.SnapshotDigest {
 			return invalid("the preserved snapshot of observation %d is not the absorbed one", o.Seq)
 		}
+		if o.SnapshotDigestV2 != "" {
+			if got := history.ContentHashV2(p.Snapshot); got != o.SnapshotDigestV2 {
+				return invalid("the preserved snapshot of observation %d hashes to %s under v2, not %s", o.Seq, got, o.SnapshotDigestV2)
+			}
+		}
+	} else if o.SnapshotDigestV2 != "" {
+		return invalid("the preserved observation %d has a v2 fingerprint without a snapshot", o.Seq)
 	}
 	if o.ObservationKey == "" {
 		if len(p.Sources) != 0 {
@@ -211,6 +221,17 @@ func decodeSnapshot(digest string, b []byte) (*history.Snapshot, error) {
 	if err := json.Unmarshal(b, &in); err != nil {
 		return nil, fmt.Errorf("%w: snapshot %s: %w", ErrPreservedCorrupt, digest, err)
 	}
+	s, err := decodeSnapshotBody(digest, in)
+	if err != nil {
+		return nil, err
+	}
+	if got := history.ContentHashV1(s); got != digest {
+		return nil, fmt.Errorf("%w: snapshot %s hashes to %s", ErrPreservedCorrupt, digest, got)
+	}
+	return s, nil
+}
+
+func decodeSnapshotBody(digest string, in snapshotJSON) (*history.Snapshot, error) {
 	s := &history.Snapshot{ID: in.ID, NodeID: in.NodeID, RulesetVersion: in.RulesetVersion, CreatedAt: in.CreatedAt,
 		ExcludedByScope: in.ExcludedByScope}
 	for _, raw := range in.Findings {
@@ -234,8 +255,21 @@ func decodeSnapshot(digest string, b []byte) (*history.Snapshot, error) {
 		}
 		s.Completeness = c
 	}
-	if got := history.ContentHashV1(s); got != digest {
-		return nil, fmt.Errorf("%w: snapshot %s hashes to %s", ErrPreservedCorrupt, digest, got)
+	return s, nil
+}
+
+// decodeSnapshotV2 — v2 칸에 보존한 스냅샷. 다시 계산한 v2가 칸의 지문과 같아야 한다.
+func decodeSnapshotV2(digest string, b []byte) (*history.Snapshot, error) {
+	var in snapshotJSON
+	if err := json.Unmarshal(b, &in); err != nil {
+		return nil, fmt.Errorf("%w: snapshot %s: %w", ErrPreservedCorrupt, digest, err)
+	}
+	s, err := decodeSnapshotBody(digest, in)
+	if err != nil {
+		return nil, err
+	}
+	if got := history.ContentHashV2(s); got != digest {
+		return nil, fmt.Errorf("%w: snapshot %s hashes to %s under v2", ErrPreservedCorrupt, digest, got)
 	}
 	return s, nil
 }
@@ -250,6 +284,14 @@ func preserve(l Ledger, obs *history.Observation, full []*history.SourceResult, 
 		cp.CreatedAt = us(cp.CreatedAt)
 		p.Snapshot = &cp
 		p.Observation.SnapshotDigest = history.ContentHashV1(snap)
+		// 이력이 저장한 v2를 그대로 남긴다(다시 계산하지 않는다). 상류 v0.29.0 전에 쓴 스냅샷이면 빈 값이다.
+		_, v2, ok, err := l.StoredFingerprints(obs.SnapshotID)
+		if err != nil {
+			return nil, queryFailed(err)
+		}
+		if ok {
+			p.Observation.SnapshotDigestV2 = v2
+		}
 	}
 	if obs.ObservationKey == "" {
 		return p, nil

@@ -205,7 +205,7 @@ func (r *Restorer) input(ctx context.Context, rows *Rows, po PreservedObservatio
 	in := history.RestoreInput{NodeID: po.NodeID, RulesetVersion: po.Ruleset, ObservationKey: po.ObservationKey,
 		ProcessingKey: po.ProcessingKey, SourcesKey: po.SourcesKey, OriginalSeq: po.Seq, LoadedAt: po.LoadedAt,
 		ReprocessOfKey: po.ReprocessOfKey, FromSeq: po.FromSeq, FromKey: po.FromKey, ContentHashV1: po.SnapshotDigest,
-		AllowBeforeRetention: r.AllowBeforeRetention}
+		ContentHashV2: po.SnapshotDigestV2, AllowBeforeRetention: r.AllowBeforeRetention}
 	var ids []SourceID
 	for _, s := range rows.AbsorbedSources {
 		if s.Seq == po.Seq {
@@ -229,11 +229,17 @@ func (r *Restorer) input(ctx context.Context, rows *Rows, po PreservedObservatio
 		full[id] = sr
 		in.Sources = append(in.Sources, sr)
 	}
-	snaps, err := r.Store.PreservedSnapshots(ctx, []string{po.SnapshotDigest})
+	// 저장된 v2가 있으면 그 칸에서 읽는다: v1 칸은 v1이 같고 v2가 다른 스냅샷을 하나로 접는다. 저장된 v2는 그대로 넘긴다(없었으면
+	// 빈 값: 원래 이력과 같이 「v2 없음」으로 복원한다).
+	read, digest := r.Store.PreservedSnapshots, po.SnapshotDigest
+	if po.SnapshotDigestV2 != "" {
+		read, digest = r.Store.PreservedSnapshotsV2, po.SnapshotDigestV2
+	}
+	snaps, err := read(ctx, []string{digest})
 	if err != nil {
 		return in, "", err
 	}
-	if in.Snapshot = snaps[po.SnapshotDigest]; in.Snapshot == nil || len(in.Sources) == 0 || len(po.Attempts) == 0 {
+	if in.Snapshot = snaps[digest]; in.Snapshot == nil || len(in.Sources) == 0 || len(po.Attempts) == 0 {
 		return in, SkipIncomplete, nil
 	}
 	for _, a := range po.Attempts {
@@ -288,7 +294,8 @@ func (r *Restorer) Verify(ctx context.Context, res RestoreResult, keys Keys) err
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrQueryFailed, err)
 		}
-		if snap == nil || history.ContentHashV1(snap) != po.SnapshotDigest {
+		if snap == nil || history.ContentHashV1(snap) != po.SnapshotDigest ||
+			po.SnapshotDigestV2 != "" && history.ContentHashV2(snap) != po.SnapshotDigestV2 {
 			return fmt.Errorf("%w: observation %d of node %s has another snapshot", ErrRestoreVerify, x.Seq, x.NodeID)
 		}
 		byNode[x.NodeID] = append(byNode[x.NodeID], x.Seq)

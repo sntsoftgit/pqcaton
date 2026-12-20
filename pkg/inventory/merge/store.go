@@ -42,6 +42,9 @@ type Store interface {
 	// PreservedSnapshots — 보존한 스냅샷(내용 지문 → 스냅샷). 보존하지 않은 것은 결과에 들지 않는다. 내용 지문이 다르면
 	// ErrPreservedCorrupt다.
 	PreservedSnapshots(ctx context.Context, digests []string) (map[string]*history.Snapshot, error)
+	// PreservedSnapshotsV2 — 보존한 스냅샷 가운데 저장된 v2 지문이 있던 것(v2 → 스냅샷, v0.41.0). v1이 같고 v2가 다른 스냅샷은
+	// [Store.PreservedSnapshots]에서 한 칸으로 접히므로, 관측에 저장된 v2가 있으면 이것으로 읽는다. 다시 계산한 v2가 다르면 오류다.
+	PreservedSnapshotsV2(ctx context.Context, digests []string) (map[string]*history.Snapshot, error)
 	// RecordEpoch — 이력 복원의 번호 짝을 남긴다(이슈 #9 요구 6). 같은 Base의 기록이 있으면 짝을 더한다. 같은 번호에 다른 짝이면
 	// ErrInvalid다.
 	RecordEpoch(ctx context.Context, e Epoch) error
@@ -64,6 +67,14 @@ type MemStore struct {
 	// 보존한 원문(이슈 #9). Postgres와 같은 저장 꼴(바이트)로 두어 읽을 때 같은 검사를 거친다.
 	sources   map[SourceID]memSource
 	snapshots map[string][]byte
+	// snapshotsV2 — 저장된 v2 지문이 있는 스냅샷의 원문(v0.41.0). v1이 같고 v2가 다른 스냅샷이 한 칸으로 접히지 않는다.
+	snapshotsV2 map[string][]byte
+}
+
+// snapKey — 보존할 스냅샷 원문의 자리: v1 지문 칸이거나 v2 지문 칸.
+type snapKey struct {
+	digest string
+	v2     bool
 }
 
 type memSource struct {
@@ -87,7 +98,7 @@ func (m *MemStore) Absorb(_ context.Context, in *AbsorbInput) (bool, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := matchSeq(m.org, &m.rows, in.Absorption.Seq, in.Absorption.identity()); err != nil {
+	if err := matchSeq(m.org, &m.rows, in.Absorption.Seq, in.identity()); err != nil {
 		return false, err
 	}
 	for _, a := range m.rows.Absorptions {
@@ -159,7 +170,7 @@ func (m *MemStore) Absorb(_ context.Context, in *AbsorbInput) (bool, error) {
 	var (
 		pobs   []PreservedObservation
 		psrcs  map[SourceID]memSource
-		psnaps map[string][]byte
+		psnaps map[snapKey][]byte
 	)
 	steps = append(steps, func() error {
 		if in.Preserved == nil {
@@ -182,7 +193,7 @@ func (m *MemStore) Absorb(_ context.Context, in *AbsorbInput) (bool, error) {
 }
 
 // stage — 보존 자료를 저장 꼴로 만든다. 아직 쓰지 않는다. 잠금을 잡은 채 부른다.
-func (m *MemStore) stage(p *Preservation) ([]PreservedObservation, map[SourceID]memSource, map[string][]byte, error) {
+func (m *MemStore) stage(p *Preservation) ([]PreservedObservation, map[SourceID]memSource, map[snapKey][]byte, error) {
 	srcs := map[SourceID]memSource{}
 	for _, s := range p.Sources {
 		if _, ok := m.sources[s.Source]; ok {
@@ -196,30 +207,40 @@ func (m *MemStore) stage(p *Preservation) ([]PreservedObservation, map[SourceID]
 		meta.Result = nil
 		srcs[s.Source] = memSource{meta: meta, raw: raw}
 	}
-	snaps := map[string][]byte{}
+	snaps := map[snapKey][]byte{}
 	if p.Snapshot != nil {
-		if _, ok := m.snapshots[p.Observation.SnapshotDigest]; !ok {
-			raw, err := encodeSnapshot(p.Snapshot)
-			if err != nil {
-				return nil, nil, nil, err
+		raw, err := encodeSnapshot(p.Snapshot)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		// 저장된 v2가 있는 스냅샷은 v2 칸에만 둔다. v1 칸은 v1이 같고 v2가 다른 스냅샷을 하나로 접으므로, v2가 없는
+		// 스냅샷(상류 v0.29.0 전)만 쓴다. 섞으면 v2 없는 관측이 v1 칸에서 다른 스냅샷을 읽는다.
+		if v2 := p.Observation.SnapshotDigestV2; v2 != "" {
+			if _, ok := m.snapshotsV2[v2]; !ok {
+				snaps[snapKey{digest: v2, v2: true}] = raw
 			}
-			snaps[p.Observation.SnapshotDigest] = raw
+		} else if _, ok := m.snapshots[p.Observation.SnapshotDigest]; !ok {
+			snaps[snapKey{digest: p.Observation.SnapshotDigest}] = raw
 		}
 	}
 	return []PreservedObservation{clonePreserved(p.Observation)}, srcs, snaps, nil
 }
 
 // commitPreserved — stage한 것을 쓴다. 잠금을 잡은 채 부른다.
-func (m *MemStore) commitPreserved(obs []PreservedObservation, srcs map[SourceID]memSource, snaps map[string][]byte) {
+func (m *MemStore) commitPreserved(obs []PreservedObservation, srcs map[SourceID]memSource, snaps map[snapKey][]byte) {
 	if m.sources == nil {
-		m.sources, m.snapshots = map[SourceID]memSource{}, map[string][]byte{}
+		m.sources, m.snapshots, m.snapshotsV2 = map[SourceID]memSource{}, map[string][]byte{}, map[string][]byte{}
 	}
 	m.rows.Observations = append(m.rows.Observations, obs...)
 	for k, v := range srcs {
 		m.sources[k] = v
 	}
 	for k, v := range snaps {
-		m.snapshots[k] = v
+		if k.v2 {
+			m.snapshotsV2[k.digest] = v
+		} else {
+			m.snapshots[k.digest] = v
+		}
 	}
 }
 
@@ -253,6 +274,24 @@ func (m *MemStore) PreservedSnapshots(_ context.Context, digests []string) (map[
 			continue
 		}
 		s, err := decodeSnapshot(d, raw)
+		if err != nil {
+			return nil, err
+		}
+		out[d] = s
+	}
+	return out, nil
+}
+
+func (m *MemStore) PreservedSnapshotsV2(_ context.Context, digests []string) (map[string]*history.Snapshot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]*history.Snapshot{}
+	for _, d := range digests {
+		raw, ok := m.snapshotsV2[d]
+		if !ok {
+			continue
+		}
+		s, err := decodeSnapshotV2(d, raw)
 		if err != nil {
 			return nil, err
 		}
@@ -454,6 +493,9 @@ func (m *MemStore) copyRows() *Rows {
 	for d := range m.snapshots {
 		out.PreservedSnapshotDigests = append(out.PreservedSnapshotDigests, d)
 	}
+	for d := range m.snapshotsV2 {
+		out.PreservedSnapshotDigestsV2 = append(out.PreservedSnapshotDigestsV2, d)
+	}
 	sortRows(out)
 	return out
 }
@@ -504,5 +546,6 @@ func sortRows(r *Rows) {
 	slices.SortFunc(r.Observations, func(a, b PreservedObservation) int { return cmp.Compare(a.Seq, b.Seq) })
 	slices.SortFunc(r.PreservedSourceIDs, cmpSource)
 	slices.Sort(r.PreservedSnapshotDigests)
+	slices.Sort(r.PreservedSnapshotDigestsV2)
 	slices.SortFunc(r.Epochs, func(a, b Epoch) int { return cmp.Compare(a.Base, b.Base) })
 }

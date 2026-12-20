@@ -154,7 +154,7 @@ func TestLegacyObservationsSurvivePruning(t *testing.T) {
 			absorbAll(t, s, led)
 			before := item(t, build(t, s, led).Merged, libssl)
 			if before.State != merge.StateUnverifiable || !reflect.DeepEqual(before.Why, []string{merge.WhyLegacy}) || before.LastNs != 0 ||
-				before.Evidence[0].LegacySeq != seq || before.Evidence[0].Detection.Source.HashRule != merge.LegacyHashRule {
+				before.Evidence[0].LegacySeq != seq || before.Evidence[0].Detection.Source.HashRule != merge.LegacyHashRuleV2 { // 상류 v0.29.0이 v2를 저장했다(v0.41.0)
 				t.Fatalf("legacy item %+v", before)
 			}
 
@@ -417,7 +417,7 @@ func TestRunSourcesChangeTheMergeVersion(t *testing.T) {
 				return &review.MergeRef{Version: v.Version, DeclarationDigest: "d", ProcessingKey: v.ProcessingKey, Nodes: v.Nodes,
 					BasisRule: review.BasisRuleMergeV1}
 			}
-			if err := review.CheckMerge(review.Session{Merge: ref(before)}, ref(after), 0); !errors.Is(err, review.ErrMergeStale) {
+			if err := review.CheckMerge(review.Session{Merge: ref(before)}, ref(after), 0, 0); !errors.Is(err, review.ErrMergeStale) {
 				t.Fatalf("a session opened before the link was not sent to rereview: %v", err)
 			}
 			if again := build(t, s, led); again.Version != after.Version {

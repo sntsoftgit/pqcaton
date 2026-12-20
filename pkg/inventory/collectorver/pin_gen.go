@@ -7,7 +7,7 @@ package collectorver
 
 // Pinned holds the upstream modules this repository requires: the version in go.mod and the content hash (h1) in go.sum.
 var Pinned = map[string]Pin{
-	"github.com/randyinthedev-hash/pqcota-common":    {Version: "v0.28.0", Sum: "h1:7/jDcoEyo9F+y5jXKq9D/emwc1/v3EKxgaDMAeCCIP4="},
-	"github.com/randyinthedev-hash/pqcota-discovery": {Version: "v0.28.0", Sum: "h1:+r0xBuX7mkH2jYJ/HzmQD0eCR930QwA9PkEEsd0SUIo="},
-	"github.com/randyinthedev-hash/pqcota-inventory": {Version: "v0.28.0", Sum: "h1:PYrOlanOM9nHKaTdcmYveLRUDU6/yR4hP2jBYcmmf2I="},
+	"github.com/randyinthedev-hash/pqcota-common":    {Version: "v0.29.0", Sum: "h1:cL/KbtRN5u6GgLKqzKcmtC2SBhaxxz8+rRcA+D2OF+I="},
+	"github.com/randyinthedev-hash/pqcota-discovery": {Version: "v0.29.0", Sum: "h1:cDkooh2CpUeB7s5659bqqQ7IWD/TRkTUyvFJqRZApeA="},
+	"github.com/randyinthedev-hash/pqcota-inventory": {Version: "v0.29.0", Sum: "h1:XbYSmTvJ3fMKuHUywGJBnv8Bfxd+Hom4DdaU+fCOwK4="},
 }

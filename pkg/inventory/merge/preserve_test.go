@@ -48,7 +48,7 @@ func TestAbsorbPreservesOriginals(t *testing.T) {
 				lr.Observations[0].Attempts != nil || lr.Observations[0].SnapshotDigest == "" || lr.Absorptions[0].SnapshotDigest != lr.Observations[0].SnapshotDigest {
 				t.Fatalf("legacy preservation: %+v", lr.Observations)
 			}
-			if snaps, err := lst.PreservedSnapshots(ctx, []string{lr.Observations[0].SnapshotDigest}); err != nil || len(snaps) != 1 {
+			if snap, err := merge.SnapshotOf(ctx, lst, lr.Observations[0]); err != nil || snap == nil {
 				t.Fatalf("legacy snapshot: %v", err)
 			}
 
@@ -69,8 +69,11 @@ func TestAbsorbPreservesOriginals(t *testing.T) {
 					!po.LoadedAt.Equal(micro(up.LoadedAt)) || po.SnapshotID != up.SnapshotID || po.SnapshotDigest != history.ContentHashV1(snap) {
 					t.Fatalf("preserved %+v, history %+v", po, up)
 				}
-				snaps, err := st.PreservedSnapshots(ctx, []string{po.SnapshotDigest})
-				if err != nil || snaps[po.SnapshotDigest] == nil || history.ContentHashV1(snaps[po.SnapshotDigest]) != po.SnapshotDigest {
+				// 이 원장(상류 v0.29.0)은 v2를 저장하므로 원문은 v2 칸에 있다.
+				_, v2, _, _ := led.StoredFingerprints(up.SnapshotID)
+				kept, err := merge.SnapshotOf(ctx, st, po)
+				if err != nil || kept == nil || history.ContentHashV1(kept) != po.SnapshotDigest || po.SnapshotDigestV2 != v2 || v2 == "" ||
+					history.ContentHashV2(kept) != v2 {
 					t.Fatalf("preserved snapshot of %d: %v", po.Seq, err)
 				}
 				srcs, err := led.ObservationSources(po.Seq)
@@ -212,14 +215,18 @@ func TestCorruptPreservedOriginalIsRefused(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := rows(t, st)
-			src, digest := r.AbsorbedSources[0].Source, r.Observations[0].SnapshotDigest
+			po := r.Observations[0]
+			src, digest := r.AbsorbedSources[0].Source, po.SnapshotDigestV2
+			if digest == "" {
+				t.Fatal("the history stored no v2")
+			}
 			if err := merge.CorruptPreserved(ctx, st, src, digest); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := st.PreservedSources(ctx, []merge.SourceID{src}); !errors.Is(err, merge.ErrPreservedCorrupt) {
 				t.Fatalf("source: want ErrPreservedCorrupt, got %v", err)
 			}
-			if _, err := st.PreservedSnapshots(ctx, []string{digest}); !errors.Is(err, merge.ErrPreservedCorrupt) {
+			if _, err := merge.SnapshotOf(ctx, st, po); !errors.Is(err, merge.ErrPreservedCorrupt) {
 				t.Fatalf("snapshot: want ErrPreservedCorrupt, got %v", err)
 			}
 		})

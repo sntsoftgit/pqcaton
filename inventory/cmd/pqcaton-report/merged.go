@@ -174,6 +174,7 @@ func printMerged(w io.Writer, r *report.Result, orgName, policyPath, declPath st
 	}
 	printExclusions(w, r)
 	printUnprocessed(w, r)
+	printUnmigrated(w, r)
 	if c := r.UpstreamCheck(); !c.Checked {
 		fmt.Fprintf(w, "\n  ⚠ observations not absorbed yet could not be checked in the pqcota history (%s: %s); the merge above is built from the record store alone\n",
 			c.Class(), upstreamNote(c))
@@ -264,5 +265,40 @@ func printUnprocessed(w io.Writer, r *report.Result) {
 			h = h[:12]
 		}
 		fmt.Fprintf(w, "    node %s · %s · result %s: %s\n", s.NodeID, s.UnitKey, h, what)
+	}
+}
+
+// printUnmigrated — 옛 통신 키(v0.40.0까지)를 새 키로 옮기지 못한 것(v0.41.0). 옮기지 못한 제거는 그 머지로 연 세션의 확정을 막으므로
+// 제거 순번 · 옛 키 · 까닭 · 붙잡은 항목과 푸는 명령을 적는다. 옮기지 못한 검출은 그 근거가 이 보고서에 없다는 것만 알린다.
+func printUnmigrated(w io.Writer, r *report.Result) {
+	if r.Merge == nil {
+		return
+	}
+	m := r.Merge.Merged
+	if len(m.UnmigratedRemovals) > 0 {
+		fmt.Fprintf(w, "\n  ⚠ removals whose old edge key could not be moved to the current key: %d - a session opened from this merge cannot be finalized:\n",
+			len(m.UnmigratedRemovals))
+		for _, u := range m.UnmigratedRemovals {
+			fmt.Fprintf(w, "    removal %d · node %s · old key %s · %s\n", u.Removal.Seq, u.Removal.NodeID, u.Removal.ItemKey, u.Reason)
+			if len(u.Candidates) == 0 {
+				fmt.Fprintf(w, "      holds node %s: no edge in the originals matches the old key\n", u.Removal.NodeID)
+			}
+			for _, k := range u.Candidates {
+				fmt.Fprintf(w, "      holds %s\n", k)
+			}
+		}
+		fmt.Fprintln(w, "    to release them: pqcaton-decide cancel-removal -seq <removal> -reason <text>, then remove what still has to go with "+
+			"pqcaton-decide remove-item -edge <key> -reason <text>")
+	}
+	if len(m.UnmigratedEdges) > 0 {
+		fmt.Fprintf(w, "\n  ⚠ edge detections whose old key could not be moved to the current key: %d - they are not in this report:\n",
+			len(m.UnmigratedEdges))
+		for _, u := range m.UnmigratedEdges {
+			h := u.Source.Hash
+			if len(h) > 12 {
+				h = h[:12]
+			}
+			fmt.Fprintf(w, "    node %s · result %s · old key %s · %s\n", u.NodeID, h, u.ItemKey, u.Reason)
+		}
 	}
 }

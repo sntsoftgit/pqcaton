@@ -698,8 +698,14 @@ func TestExcludingOneOfTwoUnabsorbed(t *testing.T) {
 	}
 }
 
-// IC-MG79 — 제외 기록이 없는 조직의 머지 버전은 이 기능을 넣기 전과 같다. 값은 v0.36.0의 코드로 구했다. 그때의 원장은 원천 결과를
-// v1 규칙으로 저장했으므로 같은 원장(v1Ledger)으로 적재한다.
+// IC-MG79 — 제외 기록이 없는 조직의 머지 버전은 같은 규칙 묶음 안에서 이 기능을 넣기 전과 같다. 규칙 묶음 v4의 값은 v0.36.0의
+// 코드로 구했고 그대로 둔다. v5(v0.41.0 ~)의 값은 v0.41.0의 코드로 구했다. 그때의 원장은 원천 결과를 v1 규칙으로 저장했으므로
+// 같은 원장(v1Ledger)으로 적재한다.
+const (
+	goldenVersionV4 = "pqcaton-merge/v1:b0beeaee0be6fbb72d9f1ecb2340890d2a312cecb25d97ce06d7de39a0fb18a1"
+	goldenVersionV5 = "pqcaton-merge/v1:f88140dc7a792154d6e285da684e602d7418b3495182b8b877a308dc4d307591"
+)
+
 func TestVersionWithoutExclusionsIsUnchanged(t *testing.T) {
 	led := ledgerIn(t, "golden")
 	s, err := merge.NewMemStore("golden")
@@ -708,7 +714,10 @@ func TestVersionWithoutExclusionsIsUnchanged(t *testing.T) {
 	}
 	twoResults(t, v1Ledger{led})
 	absorbAll(t, s, led)
-	if v := build(t, s, led).Version; v != "pqcaton-merge/v1:b0beeaee0be6fbb72d9f1ecb2340890d2a312cecb25d97ce06d7de39a0fb18a1" {
+	if v := build(t, s, led).Version; v != goldenVersionV5 {
 		t.Fatalf("the merge version changed: %s", v)
+	}
+	if goldenVersionV4 == goldenVersionV5 {
+		t.Fatal("the v4 and v5 merge versions are the same: the ruleset no longer reaches the version")
 	}
 }

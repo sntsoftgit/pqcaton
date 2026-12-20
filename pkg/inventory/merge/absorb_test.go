@@ -313,7 +313,11 @@ func TestReproduceOnlyWhenTheConditionsMatch(t *testing.T) {
 					t.Fatalf("%s: processing rows %+v", c.name, r.Processing)
 				}
 				if c.reason == merge.ReasonLegacy {
-					id := merge.LegacySource(a.SnapshotDigest)
+					// 이 원장(상류 v0.29.0)은 v2를 저장하므로 근거는 v2 규칙이다(v0.41.0).
+					id := merge.LegacySourceOf(a.SnapshotDigest, r.Observations[0].SnapshotDigestV2)
+					if id.HashRule != merge.LegacyHashRuleV2 {
+						t.Fatalf("%s: legacy source %v, want the v2 rule", c.name, id)
+					}
 					if a.SnapshotDigest == "" || len(r.Results) != 1 || r.Results[0].Source != id || len(r.Processing) != 1 ||
 						r.Processing[0].ProcessingKey != merge.LegacyProcessingKey || len(r.Detections) == 0 {
 						t.Fatalf("%s: a legacy observation keeps its snapshot as one result: %+v", c.name, r)

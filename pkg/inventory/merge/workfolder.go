@@ -37,7 +37,7 @@ import (
 // WorkLedger — 작업 폴더 대조가 읽는 상류 원장. 상류 메모리 · Postgres 저장소가 다 맞는다.
 type WorkLedger interface {
 	history.ObservationLedger
-	ByContentHashV1(node, ruleset, digest string) (*history.Snapshot, error)
+	ContentLookup
 	Org() org.ID
 }
 
@@ -274,7 +274,7 @@ func sameContent(l WorkLedger, node string, group []*discoveryv1.CollectionResul
 	if err != nil {
 		return false, fmt.Errorf("normalizing the results of %s: %w", node, err)
 	}
-	got, err := l.ByContentHashV1(node, normalize.RulesetVersion, history.ContentHashV1(snap))
+	got, err := FindByContent(l, node, normalize.RulesetVersion, history.ContentHashV1(snap), history.ContentHashV2(snap))
 	if err != nil {
 		return false, err
 	}

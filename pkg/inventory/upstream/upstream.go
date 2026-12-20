@@ -19,15 +19,17 @@ import (
 
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
 
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
 )
 
-// Ref — 상류 이력에서 찾아야 할 스냅샷 하나. 계획의 근거가 상류에서 찾히는 키와 같다.
-type Ref struct{ Node, Ruleset, Digest string }
+// Ref — 상류 이력에서 찾아야 할 스냅샷 하나. 계획의 근거가 상류에서 찾히는 키와 같다. DigestV2는 같은 내용으로 계산한 v2
+// 지문이다(v0.41.0): v1이 같고 JCA 칸만 다른 스냅샷을 가른다. 비면 v1로만 본다.
+type Ref struct{ Node, Ruleset, Digest, DigestV2 string }
 
 // Lookup — 상류 이력. history.PgStore와 history.MemStore가 이것을 만족한다.
 type Lookup interface {
-	ByContentHashV1(node, ruleset, digest string) (*history.Snapshot, error)
+	merge.ContentLookup
 	Latest(node string) (*history.Snapshot, error)
 }
 
@@ -53,11 +55,11 @@ func Refs(r *report.Result) []Ref {
 		out = append(out, ref)
 	}
 	for _, s := range r.Snapshots {
-		add(Ref{Node: s.SourceNodeID, Ruleset: s.RulesetVersion, Digest: s.Digest})
+		add(Ref{Node: s.SourceNodeID, Ruleset: s.RulesetVersion, Digest: s.Digest, DigestV2: s.DigestV2})
 	}
 	for _, a := range r.Assets {
 		for _, s := range a.Sources {
-			add(Ref{Node: s.Snapshot.SourceNodeID, Ruleset: s.Snapshot.RulesetVersion, Digest: s.Snapshot.Digest})
+			add(Ref{Node: s.Snapshot.SourceNodeID, Ruleset: s.Snapshot.RulesetVersion, Digest: s.Snapshot.Digest, DigestV2: s.Snapshot.DigestV2})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

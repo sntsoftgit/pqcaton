@@ -203,6 +203,9 @@ type EvidenceSource struct {
 	SourceNodeID    string `json:"source_node_id"`
 	SnapshotDigest  string `json:"snapshot_digest"`
 	SnapshotRuleset string `json:"snapshot_ruleset"`
+	// SnapshotDigestV2 — 머지 근거의 스냅샷에 pqcota 이력이 저장한 v2 지문(v0.41.0). 있으면 계획이 v2 참조로 적는다. 결과 폴더
+	// 세션과 v0.41.0 전의 세션, 상류 v0.29.0 전에 쓴 스냅샷에는 없다(그때는 v1 참조다). 근거 해시에 들지 않는다.
+	SnapshotDigestV2 string `json:"snapshot_digest_v2,omitempty"`
 	// 머지 근거면 그 근거를 낸 보존 기록(reconcile.EvidencePin). 확정한 판정의 근거를 되짚는 열쇠다([JudgedRefs]). **계약으로
 	// 나가지 않고 근거 해시에도 들지 않는다**: 위치이지 근거가 아니다. 결과 폴더 세션과 v0.36.0 전의 머지 세션에는 없다.
 	Result        string  `json:"source_result,omitempty"`
@@ -341,6 +344,8 @@ func SourcesOf(r reconcile.Reconciled) []EvidenceSource {
 			SourceNodeID: s.Snapshot.SourceNodeID, SnapshotDigest: s.Snapshot.Digest, SnapshotRuleset: s.Snapshot.RulesetVersion}
 		if p := s.Snapshot.Pin; p != nil {
 			e.Result, e.ProcessingKey, e.Observations = p.Result, p.ProcessingKey, slices.Clone(p.Observations)
+			// 머지 근거의 v2는 이력이 저장한 값이다. 결과 폴더의 v2는 내용으로 계산한 값이라 상류가 그 값으로 찾을 수 있는지 모른다.
+			e.SnapshotDigestV2 = s.Snapshot.DigestV2
 		}
 		out = append(out, e)
 	}
@@ -962,10 +967,15 @@ func evidenceOf(it Item) []*provisioningv1.ActionEvidenceSource {
 	for _, s := range it.Sources {
 		e := &provisioningv1.ActionEvidenceSource{FindingId: s.FindingID}
 		if s.SnapshotDigest != "" {
+			// 저장된 v2가 있으면 v2 참조다(v0.41.0): 상류는 v1 참조가 여러 스냅샷에 맞으면 풀지 않는다.
+			format, digest := history.SnapshotContentFormatV1, s.SnapshotDigest
+			if s.SnapshotDigestV2 != "" {
+				format, digest = history.SnapshotContentFormatV2, s.SnapshotDigestV2
+			}
 			e.Snapshot = &provisioningv1.SnapshotReference{
 				SourceNodeId: s.SourceNodeID,
 				Reference: &provisioningv1.SnapshotReference_Content{Content: &provisioningv1.SnapshotContentReference{
-					FormatVersion: history.SnapshotContentFormatV1, Digest: s.SnapshotDigest, RulesetVersion: s.SnapshotRuleset}},
+					FormatVersion: format, Digest: digest, RulesetVersion: s.SnapshotRuleset}},
 			}
 		}
 		out = append(out, e)

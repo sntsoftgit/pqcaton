@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
@@ -31,12 +32,25 @@ const (
 	v038MergeVersion   = "pqcaton-merge/v1:3e17042d90e20c55f3eec750aeec7ac54a71fbdaa7f10075d02cba278953b623"
 	v038MergeRef       = `{"version":"pqcaton-merge/v1:3e17042d90e20c55f3eec750aeec7ac54a71fbdaa7f10075d02cba278953b623","declaration_digest":"sha256:3258c9740efc8c24af4a6c6774be1739368f874cd30166ecf86ee8c45fb5943a","processing_key":"edaf8322681c727a54912aeecb7c73096b1d510108d4f7116a35c7a41bcc1270","nodes":["node:ab12","web-01"],"basis_rule":"pqcaton-basis/merge-v1"}`
 	v038ExclusionPrint = "pqcaton-absorb-exclusion/v1:965d5fcbcb2041ad548f949a32bd32a50f67f2c34de2b8afe1d4bfd4955f4cb6"
+	v038Ruleset        = "pqcota-enrich/v4"
 )
 
-// IC-MG100 — **node 규칙이 없는 정책은 v0.38.0과 같은 값을 내고, v0.38.0이 쓴 세션이 그대로 이어진다.** v0.38.0이 쓴 원장(원천
-// 결과가 v1 행)을 흉내 내 같은 입력을 적재 · 흡수하면, 정책 지문 · 대표 처리 조건 · 머지 버전 · 세션의 머지 기록(JSON 바이트까지) ·
-// 반영 제외 판단 지문이 v0.38.0의 코드로 구한 값과 같다. v0.38.0이 쓴 세션 파일(testdata)은 읽히고, 지금 만든 세션과 머지 기록이
-// 같으며, 확정 검사(checkMergedClose)를 지난다. 세션 파일에 노드별 처리 조건 칸은 없다.
+// v0.41.0의 코드(상류 pqcota v0.29.0, 규칙 묶음 v5)로 위와 같은 입력에서 구한 값. 정책 지문은 규칙 묶음을 읽지 않아 v0.38.0과 같다.
+const (
+	v041ProcessingKey  = "12a1fa357a5d8336e615057de30ae7c68fb6451e8505468101fe423f3e5373fb"
+	v041MergeVersion   = "pqcaton-merge/v1:457589bf738a53ea90240fbcc34cbd806e44fbdfe71f46b280cabd1c3cfb11e2"
+	v041MergeRef       = `{"version":"pqcaton-merge/v1:457589bf738a53ea90240fbcc34cbd806e44fbdfe71f46b280cabd1c3cfb11e2","declaration_digest":"sha256:3258c9740efc8c24af4a6c6774be1739368f874cd30166ecf86ee8c45fb5943a","processing_key":"12a1fa357a5d8336e615057de30ae7c68fb6451e8505468101fe423f3e5373fb","nodes":["node:ab12","web-01"],"basis_rule":"pqcaton-basis/merge-v1"}`
+	v041ExclusionPrint = "pqcaton-absorb-exclusion/v1:32ea60c61c38d9978c70770f8bb0ea25bf823cc15543cdc262343da8c21d6bae"
+)
+
+// IC-MG100 — **node 규칙이 없는 정책은 같은 규칙 묶음 안에서 v0.38.0과 같은 값을 낸다. v0.38.0의 기준값은 그대로 둔다.**
+//   - 규칙 묶음 v4(v0.38.0 ~ v0.40.0): 정책 지문과, 규칙 묶음 판을 v4로 준 대표 처리 조건(`merge.KeysOf`)이 v0.38.0의 코드로 구한
+//     값과 같다. 머지 버전 · 머지 기록 · 반영 제외 지문은 정규화 전체를 거치므로 v5 라이브러리로 v4 값을 다시 만들 수 없다. 그
+//     세 값은 v0.38.0의 상수로 남겨 두고 아래 v5 값과 다르다는 것만 본다.
+//   - 규칙 묶음 v5(v0.41.0 ~): v0.38.0이 쓴 원장(원천 결과가 v1 행)을 흉내 내 같은 입력을 적재 · 흡수하면, 대표 처리 조건 · 머지
+//     버전 · 세션의 머지 기록(JSON 바이트까지) · 반영 제외 판단 지문이 v0.41.0의 기준값과 같다(IC-MG118).
+//   - v0.38.0이 쓴 세션 파일(testdata)은 그대로 읽히고 노드별 처리 조건 칸이 없다. 규칙 묶음이 바뀌었으므로 확정 검사
+//     (checkMergedClose)는 처리 조건이 다르다며 멈춘다(재검토 · 규칙 판 회차로 간다).
 func TestV038BaselineAndOldSession(t *testing.T) {
 	led, st := absorbWorld(t)
 	pol := writeFile(t, "asset-scope.csv", baselinePolicy)
@@ -75,12 +89,22 @@ func TestV038BaselineAndOldSession(t *testing.T) {
 	for _, c := range []struct{ what, got, want string }{
 		{"policy digest", invscope.PolicyDigest(p.Policy), v038PolicyDigest},
 		{"session policy digest", b.Session.ScopePolicyDigestV1, v038PolicyDigest},
-		{"representative processing key", in.report.Merge.ProcessingKey, v038ProcessingKey},
-		{"merge version", in.report.Merge.Version, v038MergeVersion},
-		{"merge record", string(ref), v038MergeRef},
+		{"v4 representative processing key", merge.KeysOf(v038Ruleset, p.Policy).Representative(), v038ProcessingKey},
+		{"representative processing key", in.report.Merge.ProcessingKey, v041ProcessingKey},
+		{"merge version", in.report.Merge.Version, v041MergeVersion},
+		{"merge record", string(ref), v041MergeRef},
 	} {
 		if c.got != c.want {
-			t.Errorf("%s changed from v0.38.0:\n got  %s\n want %s", c.what, c.got, c.want)
+			t.Errorf("%s changed:\n got  %s\n want %s", c.what, c.got, c.want)
+		}
+	}
+	for _, c := range []struct{ what, v4, v5 string }{
+		{"processing key", v038ProcessingKey, v041ProcessingKey},
+		{"merge version", v038MergeVersion, v041MergeVersion},
+		{"exclusion fingerprint", v038ExclusionPrint, v041ExclusionPrint},
+	} {
+		if c.v4 == c.v5 {
+			t.Errorf("the %s is the same under v4 and v5: the ruleset no longer reaches it", c.what)
 		}
 	}
 
@@ -95,11 +119,14 @@ func TestV038BaselineAndOldSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the v0.38.0 session does not read: %v", err)
 	}
-	if !reflect.DeepEqual(was.Merge, b.Session.Merge) {
-		t.Errorf("the v0.38.0 session's merge record %+v differs from the one made now %+v", was.Merge, b.Session.Merge)
+	if was.Merge == nil || was.Merge.Version != v038MergeVersion || was.Merge.ProcessingKey != v038ProcessingKey {
+		t.Errorf("the v0.38.0 session's merge record reads as %+v", was.Merge)
 	}
-	if _, err := checkMergedClose(was, decl, "local", "", pol); err != nil {
-		t.Errorf("the v0.38.0 session does not pass the close check: %v", err)
+	if reflect.DeepEqual(was.Merge, b.Session.Merge) {
+		t.Error("the v0.38.0 session's merge record equals the one made under v5")
+	}
+	if _, err := checkMergedClose(was, decl, "local", "", pol); err == nil || !strings.Contains(err.Error(), "processing conditions") {
+		t.Errorf("the v0.38.0 session under v5: close check err = %v, want the processing conditions to differ", err)
 	}
 
 	// 반영 제외의 판단 지문: 다른 정책으로 적재한 관측은 재현되지 않는다.
@@ -115,7 +142,7 @@ func TestV038BaselineAndOldSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if x.ProcessingKey != v038ProcessingKey || x.Fingerprint != v038ExclusionPrint {
-		t.Errorf("exclusion changed from v0.38.0: key %s · fingerprint %s, want %s · %s", x.ProcessingKey, x.Fingerprint, v038ProcessingKey, v038ExclusionPrint)
+	if x.ProcessingKey != v041ProcessingKey || x.Fingerprint != v041ExclusionPrint {
+		t.Errorf("exclusion changed: key %s · fingerprint %s, want %s · %s", x.ProcessingKey, x.Fingerprint, v041ProcessingKey, v041ExclusionPrint)
 	}
 }

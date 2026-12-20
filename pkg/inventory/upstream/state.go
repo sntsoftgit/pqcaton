@@ -7,6 +7,8 @@ import (
 	"fmt"
 
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
+
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
 )
 
 // NodeState — 기대하는 스냅샷 하나에 대해 pqcota 이력이 지금 말하는 것. **둘을 따로 본다.**
@@ -51,7 +53,7 @@ func states(l Lookup, refs []Ref, withObs bool) ([]NodeState, error) {
 	if err := Within(Timeout, func() error {
 		for _, ref := range refs {
 			st := NodeState{Node: ref.Node, Ruleset: ref.Ruleset, Want: ref.Digest}
-			snap, err := l.ByContentHashV1(ref.Node, ref.Ruleset, ref.Digest)
+			snap, err := merge.FindByContent(l, ref.Node, ref.Ruleset, ref.Digest, ref.DigestV2)
 			if err != nil {
 				qErr = err
 				return nil
@@ -65,7 +67,7 @@ func states(l Lookup, refs []Ref, withObs bool) ([]NodeState, error) {
 			if latest != nil {
 				st.Latest = history.ContentHashV1(latest)
 			}
-			st.Current = st.Body && st.Latest == ref.Digest
+			st.Current = st.Body && merge.SameContent(latest, ref.Digest, ref.DigestV2)
 			if withObs && oc != nil {
 				stats, err := oc.ObservationStats(ref.Node)
 				if err != nil {
