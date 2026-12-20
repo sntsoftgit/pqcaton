@@ -94,7 +94,7 @@ when and by which write the merge changed.
      organizations' records and stops without changing anything. Do not give operating roles `BYPASSRLS`.
   3. Grant roles other than the owner `SELECT, INSERT` on **the new table `pqcaton_merge_commits` only** (`SELECT` for read-only
      roles). UPDATE and DELETE are still not granted.
-  4. Upgrade the screen and scheduled jobs to a version that uses the v0.42.0 core and resume them.
+  4. Upgrade the screen and scheduled jobs to a version that uses the v0.42.0 core, and only then resume them.
 - **After the transition, v0.41.0 and earlier cannot write to the record store.** The fourteen merge tables get a `merge_seq` column and
   a constraint refuses writes that leave it empty. In turn, v0.42.0 stops on a record store not yet converted and says to run
   `prepare-store`.
@@ -103,8 +103,10 @@ when and by which write the merge changed.
   organization's records differs between before and commit 1, everything is rolled back.
 - **The merge itself does not change.** Merge versions, items, sessions and plans stay the same, so open sessions go on as they are.
 - **Library**: no signature of an existing interface or function changed.
-  - `merge.Rows` gains `Head` and `Commits`, and `merge.View` gains `Head`. Code implementing `merge.Store` itself must record a ledger
-    number for each write for replays to be right (`MemStore` and `PgStore` do).
+  - `merge.Rows` gains `Head` and `Commits`, and `merge.View` gains `Head`.
+  - **Replays and the timeline are supported on the provided stores (`merge.MemStore` and `PgStore`) only.** The ledger number on each
+    row is an unexported field, so code implementing `merge.Store` itself cannot set it with the public API. On such a store the latest
+    merge works as before, but replay and timeline results are not guaranteed.
   - Added: `merge.CommitKind`, `CommitRecord`, `CommitTargets`, `Rows.At`, `Rows.TargetsOf`; `merge.BuildAt`, `ReplayView`,
     `ReplayIdentity`, `KeysDigest`, `NodesAt`, `FixedNodes`, `View.Replay`, `Item.IsReplay`; `merge.BuildTimeline`, `Timeline`, `Slot`,
     `TimelineCommit`; `merge.Transition`, `TransitionReport`; errors `ErrReplayReadOnly`, `ErrReplaySeq`, `ErrReplayNoHistory`,
@@ -126,9 +128,10 @@ when and by which write the merge changed.
 - **Timeline**: `pqcaton-report -merged -timeline` shows each run of commits with the same merge version as one slot. Each slot has the
   identity of its replay and, for each ledger line in it, the number, kind, rows, time and targets (nodes, observations, items). A page
   holds 20 slots and is turned with `-before` and `-limit`.
-- **The record store alone**: both commands use only `PQCATON_DSN` and do not open the pqcota history. When the latest commit is
-  replayed with `PQCOTA_DSN` set, the report compares it with the latest merge and shows the difference (such as target nodes widened by
-  the history). Without it, or if the ledger moved in between, the report says it did not compare and why.
+- **The record store alone**: both commands need only `PQCATON_DSN`. The replay itself does not read the pqcota history, and neither
+  does the timeline. Only when `-at` replays the latest commit and `PQCOTA_DSN` is set does the report also read the history, to build
+  the latest merge, compare and show the difference (such as target nodes widened by the history). Without `PQCOTA_DSN`, or if the
+  ledger moved in between, the report says it did not compare and why.
 - New cases IC-MG127 to IC-MG137.
 
 ### Worth knowing

@@ -235,10 +235,17 @@ records already there move into its first slot once. Go in this order:
    runs once for the whole database, and after it commands of v0.41.0 or earlier cannot write to the record store.
 2. Install the v0.42.0 commands and run **v0.42.0's** `prepare-store` with a superuser's connection, or with a role that owns the
    merge tables and has `BYPASSRLS`.
-3. Upgrade the screen and scheduled jobs to a version that uses the v0.42.0 core, and resume them.
+3. If the commands, screen or scheduled jobs use a role that is not the owner, grant that role the rights on the ledger table
+   (`SELECT, INSERT` for the reading and writing account, `SELECT` only for a read-only one).
+4. Upgrade the screen and scheduled jobs to a version that uses the v0.42.0 core, and only then resume them.
 
 ```bash
 ./bin/pqcaton-decide prepare-store -org acme
+```
+
+```sql
+GRANT SELECT, INSERT ON pqcaton_merge_commits TO pqcaton_app;
+-- a read-only role needs SELECT only
 ```
 
 - Row level security is forced on the merge tables, so a plain owner cannot see other organizations' records and cannot convert; it
@@ -248,13 +255,6 @@ records already there move into its first slot once. Go in this order:
   the fingerprint, everything is rolled back. An already converted store is left alone.
 - The order of the records kept before the transition was never recorded and is not guessed. They all belong to line 1, and no earlier
   state is replayed.
-
-A role that is not the owner needs the rights on the ledger table:
-
-```sql
-GRANT SELECT, INSERT ON pqcaton_merge_commits TO pqcaton_app;
--- a read-only role needs SELECT only
-```
 
 ### Looking at a past merge
 
@@ -272,8 +272,9 @@ merge as it was.
 
 - The timeline shows each run of commits with the same merge version as one slot. Lines that left the version unchanged, such as
   absorbing a node outside the targets, fold into the slot before. A page has 20 slots; read older ones with the `-before` it prints.
-- Both commands open the record store only: `PQCATON_DSN` (a read-only account is enough) is all they need, and they do not use
-  `PQCOTA_DSN`.
+- Both commands work from the record store alone: `PQCATON_DSN` (a read-only account is enough) is all they need. The replay itself
+  never reads the pqcota history. Only when `-at` replays the latest commit and `PQCOTA_DSN` is set does the report also read the
+  history, to build the latest merge and compare; the timeline never reads it.
 - For each slot the timeline shows the identity of its replay and, for each ledger line in it, the number, kind, rows added, time
   recorded and targets (nodes, observations, items).
 - A replay uses only what the record store held up to that commit. It does not read the pqcota history, so it does not look for

@@ -100,15 +100,17 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
      못하고 아무것도 바꾸지 않은 채 멈춥니다. 운영 롤에는 `BYPASSRLS`를 주지 않습니다.
   3. 소유자가 아닌 롤에는 **새 표 `pqcaton_merge_commits`에만** `SELECT, INSERT`를 줍니다(조회 전용 롤은 `SELECT`). UPDATE ·
      DELETE는 여전히 주지 않습니다.
-  4. 화면과 예약 작업을 v0.42.0 코어를 쓰는 판으로 올리고 다시 시작합니다.
+  4. 화면과 예약 작업을 v0.42.0 코어를 쓰는 판으로 올린 뒤에 다시 시작합니다.
 - **전환한 뒤에는 v0.41.0 이하가 기록 저장소에 쓰지 못합니다.** 머지 표 열넷에 `merge_seq` 칸이 생기고, 그 칸이 비어 있는 쓰기는
   제약이 거절합니다. 반대로 v0.42.0은 전환하지 않은 기록 저장소를 열면 `prepare-store`를 돌리라고 알리고 멈춥니다.
 - **전환 전 기록은 모두 장부 1번 칸(`transition`)에 듭니다.** 그 기록끼리의 순서는 기록된 적이 없어서 짐작하지 않습니다. 그래서 1번
   칸보다 앞의 상태는 재현하지 않습니다. 전환은 한 트랜잭션이고, 조직마다 전환 전과 1번 칸의 기록 지문이 다르면 전부 되돌립니다.
 - **머지 결과 자체는 그대로입니다.** 머지 버전 · 항목 · 세션 · 계획은 바뀌지 않으므로 열어 둔 세션도 그대로 이어집니다.
 - **라이브러리**: 기존 인터페이스와 함수의 서명은 바뀌지 않았습니다.
-  - `merge.Rows`에 `Head` · `Commits`가, `merge.View`에 `Head`가 더해졌습니다. `merge.Store`를 직접 구현한 코드는 쓸 때마다 장부
-    순번을 남겨야 재현이 맞습니다(`MemStore`와 `PgStore`가 그렇게 합니다).
+  - `merge.Rows`에 `Head` · `Commits`가, `merge.View`에 `Head`가 더해졌습니다.
+  - **재현과 타임라인은 제공하는 구현(`merge.MemStore` · `PgStore`)에서만 지원합니다.** 행마다 붙는 장부 순번은 비공개 칸이라,
+    `merge.Store`를 직접 구현한 코드는 공개 API로 그 순번을 채울 수 없습니다. 그런 저장소에서 지금 머지는 그대로 동작하지만, 재현과
+    타임라인의 결과는 보장하지 않습니다.
   - 더한 것: `merge.CommitKind` · `CommitRecord` · `CommitTargets` · `Rows.At` · `Rows.TargetsOf`, `merge.BuildAt` · `ReplayView` ·
     `ReplayIdentity` · `KeysDigest` · `NodesAt` · `FixedNodes` · `View.Replay` · `Item.IsReplay`, `merge.BuildTimeline` ·
     `Timeline` · `Slot` · `TimelineCommit`, `merge.Transition` · `TransitionReport`, 오류 `ErrReplayReadOnly` · `ErrReplaySeq` ·
@@ -128,9 +130,9 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
 - **타임라인**: `pqcaton-report -merged -timeline`은 머지 버전이 같은 순번 구간을 한 칸으로 보여 줍니다. 칸마다 재현의 식별과, 그
   칸의 장부 줄마다 번호 · 종류 · 행 수 · 시각 · 대상(노드 · 관측 · 항목)을 적습니다. 한 쪽에 20칸이고 `-before` · `-limit`으로
   넘깁니다.
-- **기록 저장소만 씁니다**: 두 명령은 `PQCATON_DSN`만 쓰고 pqcota 이력을 열지 않습니다. 최신 순번을 재현할 때 `PQCOTA_DSN`이 있으면
-  지금 머지와 견주어 차이(이력으로 넓힌 대상 노드 등)를 알립니다. 없거나, 그 사이에 장부가 움직였으면 견주지 않았다고 까닭과 함께
-  적습니다.
+- **기록 저장소만으로 동작합니다**: 두 명령은 `PQCATON_DSN`만 있으면 됩니다. 재현 자체는 pqcota 이력을 읽지 않고, 타임라인도
+  읽지 않습니다. `-at`으로 최신 순번을 재현하면서 `PQCOTA_DSN`이 있을 때만, 지금 머지를 만들어 견주려고 이력을 함께 읽고 차이(이력으로
+  넓힌 대상 노드 등)를 알립니다. `PQCOTA_DSN`이 없거나, 그 사이에 장부가 움직였으면 견주지 않았다고 까닭과 함께 적습니다.
 - 새 케이스 IC-MG127 ~ IC-MG137.
 
 ### 알아 둘 것
