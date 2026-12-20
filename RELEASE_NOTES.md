@@ -91,14 +91,21 @@ reviewer ([#11](https://github.com/sntsoftgit/pqcaton/issues/11)), give the abso
 - **Upgrade in order.**
   1. Stop the commands, screens and scheduled jobs of pqcaton v0.39.0 that absorb (`absorb`, opening and rereviewing merged sessions,
      exclusions).
-  2. Upgrade upstream to v0.28.0. Upstream adds two tables for restoring, so with `PQCOTA_AUTO_DDL=0` run upstream
-     `pqcota-inventory -init-schema` first.
-  3. Run `pqcaton-decide prepare-store` with the table owner's connection. It creates three tables that keep the originals and one that
-     keeps the number pairs of a restore. Give a role that is not the owner `SELECT, INSERT` on the new tables ("When upgrading to v0.40.0"
-     in the [journey](docs/journey.md)). UPDATE and DELETE are still granted to no one.
-  4. Upgrade pqcaton to v0.40.0. Resume the screens, commands and scheduled jobs stopped in 1 only after each is upgraded to a version that
-     uses the v0.40.0 core.
-  5. Running `absorb` once more while the history still has them fills in the originals of observations absorbed before v0.40.0.
+  2. Upgrade every upstream `pqcota-ingest`, on every host and in every scheduled job, to v0.28.0 **together**, and do not mix it with a
+     v0.27.0 ingest. Upstream v0.28.0 changes how the key of a return observation is built, so two versions loading the same node give
+     the same switch different keys and make one more observation. The collectors did not change; their order does not matter.
+  3. Run `pqcota-inventory -init-schema` once as the upstream schema owner, whatever `PQCOTA_AUTO_DDL` is. Until the two restore tables
+     (`pqcota_observation_restores`, `pqcota_restore_closures`) exist, the query commands stop, and with `PQCOTA_AUTO_DDL=0` the writing
+     commands too. Grant the upstream query and writing accounts the new tables: without default privileges (`ALTER DEFAULT PRIVILEGES`),
+     run the `GRANT … ON ALL TABLES` lines of upstream's
+     [cmd/README](https://github.com/randyinthedev-hash/pqcota-inventory/blob/v0.28.0/cmd/README.md) again. `restore-history` connects
+     with the upstream writing account.
+  4. Install the pqcaton commands at v0.40.0 and run **v0.40.0's** `pqcaton-decide prepare-store` with the connection of the record store's
+     table owner. Commands of v0.39.0 and earlier do not create the new tables. It creates three tables that keep the originals and one
+     that keeps the number pairs of a restore. Give a role that is not the owner `SELECT, INSERT` on the new tables ("When upgrading to
+     v0.40.0" in the [journey](docs/journey.md)). UPDATE and DELETE are still granted to no one.
+  5. Resume the screens and scheduled jobs stopped in 1 only after each is upgraded to a version that uses the v0.40.0 core.
+  6. Running `absorb` once more while the history still has them fills in the originals of observations absorbed before v0.40.0.
 - **Finalizing needs the reviewer (#11).** Both judgment and asset-scope sessions require the reviewer and the signature, and a value of
   only spaces counts as empty. The refusal codes are `reviewer` and `signature`; the asset-scope session no longer gives `approval`. A
   screen that reads these codes has to draw the new ones. A session an earlier release finalized with an empty reviewer stays "already
@@ -109,8 +116,9 @@ reviewer ([#11](https://github.com/sntsoftgit/pqcaton/issues/11)), give the abso
   `history-mismatch`, `history-changed`, `history-query-failed`). Absorbing and excluding still stop.
 - **Finalizing is not blocked when the check could not be done.** The close receipt gets an optional `merge` field with the merge version
   and whether the check was done, and if not, its class. No connection details are written.
-- **The merge version counts every absorption.** A prune of the history no longer changes the version, so sessions opened before it need
-  no rereview. A pruned source is read from its kept original and is not shown as unavailable.
+- **The merge version counts every absorption.** Up to v0.39.0 it counted only the absorbed observations still in the upstream history. So
+  in an installation where pruning has removed absorbed observations from the history, **the upgrade alone changes the version, and open
+  merged sessions can go to rereview.** After the upgrade, pruning the history no longer changes the version and causes no rereview. A pruned source is read from its kept original and is not shown as unavailable.
 - **Observations absorbed before v0.40.0 are listed as needing the history.** Their originals are not in the record store, so their
   evidence is read from the history only when the check passes.
 - **After a restore, only the history restored last is used.** In the history from before the restore, or in an earlier restore, absorbing
@@ -124,7 +132,7 @@ reviewer ([#11](https://github.com/sntsoftgit/pqcaton/issues/11)), give the abso
   - On a restored history the observation numbers `merge.WorkFolder` gives are history numbers. Move them to record numbers with
     `merge.RecordNumbers` before passing them to absorbing or excluding.
   - Added: `merge.Restorer`, `RestoreTarget`, `ErrRestoreVerify`, `merge.Unreachable`, `ErrHistoryUnreachable`,
-    `merge.ErrPreservedCorrupt`, `merge.MismatchSuperseded`, `store.ReceiptMerge`, `review.Approval`, and `Reason` in the provisioning run
+    `merge.ErrPreservedCorrupt`, `merge.MismatchSuperseded`, `store.ReceiptMerge`, `decision.Approval`, and `Reason` in the provisioning run
     record.
 
 ### What was built

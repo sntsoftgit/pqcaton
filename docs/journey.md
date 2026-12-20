@@ -161,7 +161,7 @@ GRANT USAGE ON SEQUENCE pqcaton_merge_absorb_exclusions_seq_seq TO pqcaton_app;
 
 Commands of v0.36.0 and earlier do not know exclusions. Upgrade every installation that shares the record store together.
 
-**When upgrading to v0.40.0**, run `prepare-store` again in the same way. It creates the tables in which absorbing keeps the originals
+**When upgrading to v0.40.0**, run `prepare-store` again in the same way, **with the v0.40.0 command**: commands of v0.39.0 and earlier do not create the new tables. It creates the tables in which absorbing keeps the originals
 (`pqcaton_merge_observations`, `pqcaton_merge_source_originals`, `pqcaton_merge_snapshot_originals`) and the one that keeps the number
 pairs of a restore (`pqcaton_merge_epoch_pairs`). A role that is not the owner needs these rights:
 
@@ -173,6 +173,10 @@ GRANT SELECT, INSERT ON pqcaton_merge_observations, pqcaton_merge_source_origina
 
 Observations absorbed before v0.40.0 have no original in the record store, and the report lists them as needing the history. Run `absorb`
 again while the history still has them: it fills in their originals and keeps the absorption and its time.
+
+Up to v0.39.0 the merge version counted only the absorbed observations still in the upstream history; v0.40.0 counts every absorption. If
+pruning has removed absorbed observations from the history, the upgrade alone changes the version, and open merged sessions can go to
+rereview.
 
 ### When the record store and the pqcota history do not belong together
 

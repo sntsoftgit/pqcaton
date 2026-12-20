@@ -491,7 +491,7 @@ GRANT USAGE ON SEQUENCE pqcaton_merge_absorb_exclusions_seq_seq TO pqcaton_app;
 
 v0.36.0 이하의 명령은 제외 기록을 모릅니다. 같은 기록 저장소를 쓰는 설치는 함께 올립니다.
 
-**v0.40.0으로 올릴 때**도 같은 방법으로 `prepare-store`를 한 번 더 돌립니다. 흡수할 때 원문을 보존하는 표
+**v0.40.0으로 올릴 때**도 같은 방법으로 `prepare-store`를 한 번 더 돌립니다. **v0.40.0 명령으로** 돌립니다. v0.39.0 이하의 명령은 새 표를 만들지 않습니다. 흡수할 때 원문을 보존하는 표
 (`pqcaton_merge_observations`, `pqcaton_merge_source_originals`, `pqcaton_merge_snapshot_originals`)와 복원의 번호 짝을 남기는 표
 (`pqcaton_merge_epoch_pairs`)를 만듭니다. 소유자가 아닌 롤로 쓰면 그 롤에 권한을 줍니다.
 
@@ -503,6 +503,9 @@ GRANT SELECT, INSERT ON pqcaton_merge_observations, pqcaton_merge_source_origina
 
 v0.40.0 전에 흡수한 관측은 기록 저장소에 원문이 없어서 보고서가 「이력 필요」로 알립니다. 이력에 그 관측이 남아 있을 때 `absorb`를
 다시 돌리면 원문을 채웁니다. 흡수 기록과 반영 시각은 그대로입니다.
+
+v0.39.0까지는 머지 버전에 흡수한 관측 가운데 상류 이력에 남아 있는 것만 넣었고, v0.40.0은 흡수 기록 전부를 넣습니다. 보존 정리로
+흡수한 관측이 이력에서 지워진 적이 있다면 올리는 것만으로 버전이 달라져, 열어 둔 머지 세션이 재검토로 갈 수 있습니다.
 
 ### 기록 저장소와 pqcota 이력이 맞지 않는다고 할 때
 

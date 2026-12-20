@@ -96,13 +96,19 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
   같습니다. 다섯 리포를 같은 태그로 받습니다.
 - **올리는 순서가 있습니다.**
   1. v0.39.0 pqcaton의 흡수에 관련된 명령 · 화면 · 예약 작업(`absorb`, 머지 세션 열기 · 재검토, 반영 제외)을 멈춥니다.
-  2. 상류를 v0.28.0으로 올립니다. 상류가 복원용 표 둘을 더하므로 `PQCOTA_AUTO_DDL=0`이면 상류 `pqcota-inventory -init-schema`를
-     먼저 돌립니다.
-  3. 표 소유자의 연결로 `pqcaton-decide prepare-store`를 돌립니다. 원문을 보존하는 표 셋과 복원의 번호 짝 표 하나가 생깁니다. 소유자가
-     아닌 롤에는 새 표에 `SELECT, INSERT`를 줍니다([여정](docs/journey.ko.md)의 「v0.40.0으로 올릴 때」). UPDATE · DELETE는 여전히
-     주지 않습니다.
-  4. pqcaton을 v0.40.0으로 올립니다. 1에서 멈춘 화면 · 명령 · 예약 작업은 v0.40.0 코어를 쓰는 판으로 올린 뒤 다시 시작합니다.
-  5. 이력에 남아 있는 동안 `absorb`를 한 번 더 돌리면, v0.40.0 전에 흡수한 관측의 원문이 채워집니다.
+  2. 상류 `pqcota-ingest`를 모든 호스트와 예약 작업에서 **함께** v0.28.0으로 올리고, v0.27.0 ingest와 섞어 쓰지 않습니다. 상류
+     v0.28.0은 되돌림 관측의 키를 만드는 규칙을 바꿔, 두 판이 같은 노드에 적재하면 같은 전환에 다른 키를 매겨 관측이 하나 더
+     생깁니다. 수집기는 바뀌지 않아 순서와 상관없습니다.
+  3. 상류 스키마 소유자로 `pqcota-inventory -init-schema`를 한 번 돌립니다. `PQCOTA_AUTO_DDL` 값과 상관없이 필요합니다. 복원용
+     표 둘(`pqcota_observation_restores`, `pqcota_restore_closures`)이 생기기 전에는 조회 명령이 멈추고, `PQCOTA_AUTO_DDL=0`이면 쓰기
+     명령도 멈춥니다. 상류의 조회 · 쓰기 계정이 새 표를 쓰도록 권한을 줍니다. 기본 권한(`ALTER DEFAULT PRIVILEGES`)을 두지 않았다면
+     상류 [cmd/README](https://github.com/randyinthedev-hash/pqcota-inventory/blob/v0.28.0/cmd/README.ko.md)의 `GRANT … ON ALL TABLES`
+     줄을 다시 실행합니다. `restore-history`는 상류의 쓰기 계정으로 연결합니다.
+  4. pqcaton 명령을 v0.40.0으로 설치하고, **v0.40.0의** `pqcaton-decide prepare-store`를 기록 저장소 표 소유자의 연결로 돌립니다.
+     v0.39.0 이하의 명령은 새 표를 만들지 않습니다. 원문을 보존하는 표 셋과 복원의 번호 짝 표 하나가 생깁니다. 소유자가 아닌 롤에는
+     새 표에 `SELECT, INSERT`를 줍니다([여정](docs/journey.ko.md)의 「v0.40.0으로 올릴 때」). UPDATE · DELETE는 여전히 주지 않습니다.
+  5. 1에서 멈춘 화면 · 예약 작업은 v0.40.0 코어를 쓰는 판으로 올린 뒤 다시 시작합니다.
+  6. 이력에 남아 있는 동안 `absorb`를 한 번 더 돌리면, v0.40.0 전에 흡수한 관측의 원문이 채워집니다.
 - **확정에 승인자가 필요합니다(#11).** 판정 세션과 자산 스코프 세션 모두 승인자와 서명을 함께 요구하고, 공백만 적은 값은 빈 것으로
   봅니다. 거절 코드는 `reviewer` · `signature`로 나뉘고, 자산 스코프 세션이 내던 `approval`은 더 내지 않습니다. 이 코드를 읽는 화면은
   새 코드를 그려야 합니다. 앞 판이 빈 승인자로 확정한 세션은 같은 내용으로 다시 확정해도 「이미 확정함」 그대로이고, 원장에 남은 빈
@@ -113,7 +119,9 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
   반영 제외는 지금처럼 멈춥니다.
 - **확정은 미반영을 확인하지 못해도 막지 않습니다.** 확정 영수증에 생략 가능한 `merge` 칸이 생겨, 머지 버전과 미반영을 확인했는지,
   못 했다면 그 분류를 남깁니다. 연결 정보는 싣지 않습니다.
-- **머지 버전은 흡수 기록 전부로 셉니다.** 이력을 정리해도 버전이 바뀌지 않으므로, 정리 뒤에 열어 둔 세션에 재검토가 필요하지 않습니다.
+- **머지 버전은 흡수 기록 전부로 셉니다.** v0.39.0까지는 흡수한 관측 가운데 상류 이력에 남아 있는 것만 셌습니다. 그래서 보존 정리로
+  흡수한 관측이 이력에서 지워진 적이 있는 설치는 **올리는 것만으로 버전이 달라져, 열어 둔 머지 세션이 재검토로 갈 수 있습니다.**
+  올린 뒤에는 이력을 정리해도 버전이 바뀌지 않으므로, 정리 때문에 재검토가 생기지 않습니다.
   정리된 원천 결과도 보존한 원문으로 읽으므로 「원문 조회 불가」가 붙지 않습니다.
 - **v0.40.0 전에 흡수한 관측은 「이력 필요」로 알립니다.** 원문이 기록 저장소에 없어서, 근거는 이력을 확인했을 때만 이력에서 읽습니다.
 - **이력을 복원한 뒤에는 가장 최근에 복원한 이력만 씁니다.** 복원하기 전의 이력이나 앞선 복원 이력에서는 흡수 · 반영 제외가
@@ -127,7 +135,7 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
   - 복원한 이력에서는 `merge.WorkFolder`가 내는 관측 번호가 이력 번호입니다. 흡수 · 반영 제외에 넘기기 전에 `merge.RecordNumbers`로
     기록 번호로 옮깁니다.
   - 더한 것: `merge.Restorer` · `RestoreTarget` · `ErrRestoreVerify`, `merge.Unreachable` · `ErrHistoryUnreachable`,
-    `merge.ErrPreservedCorrupt`, `merge.MismatchSuperseded`, `store.ReceiptMerge`, `review.Approval`, 적용 실행 기록의 `Reason`.
+    `merge.ErrPreservedCorrupt`, `merge.MismatchSuperseded`, `store.ReceiptMerge`, `decision.Approval`, 적용 실행 기록의 `Reason`.
 
 ### 만든 것
 
