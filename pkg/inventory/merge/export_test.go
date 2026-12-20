@@ -8,6 +8,7 @@ import (
 
 	commonv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/common/v1"
 	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
 )
 
 // SetFailpoint — 흡수 도중 실패를 끼운다(시험 전용).
@@ -83,4 +84,29 @@ func AbsorbWithoutPreservation(ctx context.Context, a *Absorber, seq int64) erro
 	in.Preserved = nil
 	_, err = a.Store.Absorb(ctx, in)
 	return err
+}
+
+// AsV027 — 메모리 기록 저장소의 v2 되돌림 관측을 pqcota v0.27.0이 만든 꼴로 바꾼다: 키는 직전 관측의 번호로 만든 v1이고 근거는
+// FromSeq다. v0.28.0 상류는 v1 키를 더 만들지 않으므로, v0.27.0 이력에서 흡수한 기록을 시험에서 이렇게 만든다.
+func AsV027(s Store) {
+	x := s.(*MemStore)
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	seqOf := map[string]int64{}
+	for _, o := range x.rows.Observations {
+		seqOf[o.ObservationKey] = o.Seq
+	}
+	for i := range x.rows.Observations {
+		o := &x.rows.Observations[i]
+		if o.FromKey == "" {
+			continue
+		}
+		o.FromSeq, o.FromKey = seqOf[o.FromKey], ""
+		o.ObservationKey = history.ReturnObservationKey(history.ObservationKey(o.SourcesKey, o.ProcessingKey), o.FromSeq)
+		for j := range x.rows.Absorptions {
+			if x.rows.Absorptions[j].Seq == o.Seq {
+				x.rows.Absorptions[j].ObservationKey = o.ObservationKey
+			}
+		}
+	}
 }

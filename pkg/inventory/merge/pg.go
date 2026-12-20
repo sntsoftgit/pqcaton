@@ -195,6 +195,7 @@ CREATE TABLE IF NOT EXISTS pqcaton_merge_epoch_pairs (
     base        BIGINT NOT NULL CHECK (base > 0),
     history_seq BIGINT NOT NULL CHECK (history_seq > 0),
     record_seq  BIGINT NOT NULL CHECK (record_seq > 0 AND record_seq < base),
+    restored_at TIMESTAMPTZ,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (org, base, history_seq),
     UNIQUE (org, base, record_seq)
@@ -223,7 +224,7 @@ var mergeTables = map[string][]string{
 		"created_at"},
 	"pqcaton_merge_source_originals":   {"org", "hash_rule", "result_hash", "node_id", "collector", "collected_at", "stored_at", "result", "created_at"},
 	"pqcaton_merge_snapshot_originals": {"org", "digest", "snapshot", "created_at"},
-	"pqcaton_merge_epoch_pairs":        {"org", "base", "history_seq", "record_seq", "created_at"},
+	"pqcaton_merge_epoch_pairs":        {"org", "base", "history_seq", "record_seq", "restored_at", "created_at"},
 }
 
 // TableNames — 표의 이름(정해진 순서). 권한 안내와 시험이 쓴다.
@@ -660,15 +661,19 @@ func (p *PgStore) RecordEpoch(ctx context.Context, e Epoch) error {
 		"pqcaton-merge-epoch\x1f"+string(p.org)); err != nil {
 		return err
 	}
-	have := Epoch{Base: e.Base, Pairs: map[int64]int64{}}
-	if err := scanAll(ctx, tx, `SELECT base, history_seq, record_seq FROM pqcaton_merge_epoch_pairs WHERE org=$1`, p.org,
+	have := Epoch{Base: e.Base, Pairs: map[int64]int64{}, RestoredAt: map[int64]time.Time{}}
+	if err := scanAll(ctx, tx, `SELECT base, history_seq, record_seq, restored_at FROM pqcaton_merge_epoch_pairs WHERE org=$1`, p.org,
 		func(row pgx.Rows) error {
 			var b, h, r int64
-			if err := row.Scan(&b, &h, &r); err != nil {
+			var at *time.Time
+			if err := row.Scan(&b, &h, &r, &at); err != nil {
 				return err
 			}
 			if b == e.Base {
 				have.Pairs[h] = r
+				if at != nil {
+					have.RestoredAt[h] = at.UTC()
+				}
 			}
 			return nil
 		}); err != nil {
@@ -678,8 +683,13 @@ func (p *PgStore) RecordEpoch(ctx context.Context, e Epoch) error {
 		return err
 	}
 	for _, h := range slices.Sorted(maps.Keys(e.Pairs)) {
-		if _, err := tx.Exec(ctx, `INSERT INTO pqcaton_merge_epoch_pairs (org, base, history_seq, record_seq)
-			VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, p.org, e.Base, h, e.Pairs[h]); err != nil {
+		var at *time.Time
+		if t, ok := e.RestoredAt[h]; ok {
+			t = us(t)
+			at = &t
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO pqcaton_merge_epoch_pairs (org, base, history_seq, record_seq, restored_at)
+			VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`, p.org, e.Base, h, e.Pairs[h], at); err != nil {
 			return err
 		}
 	}
@@ -1048,19 +1058,23 @@ func readRows(ctx context.Context, tx pgx.Tx, o org.ID) (*Rows, error) {
 		return nil, err
 	}
 	epochs := map[int64]*Epoch{}
-	if err := scanAll(ctx, tx, `SELECT base, history_seq, record_seq, created_at FROM pqcaton_merge_epoch_pairs WHERE org=$1`, o,
+	if err := scanAll(ctx, tx, `SELECT base, history_seq, record_seq, restored_at, created_at FROM pqcaton_merge_epoch_pairs WHERE org=$1`, o,
 		func(row pgx.Rows) error {
 			var b, h, r int64
+			var restored *time.Time
 			var at time.Time
-			if err := row.Scan(&b, &h, &r, &at); err != nil {
+			if err := row.Scan(&b, &h, &r, &restored, &at); err != nil {
 				return err
 			}
 			e := epochs[b]
 			if e == nil {
-				e = &Epoch{Base: b, Pairs: map[int64]int64{}, CreatedAt: at.UTC()}
+				e = &Epoch{Base: b, Pairs: map[int64]int64{}, RestoredAt: map[int64]time.Time{}, CreatedAt: at.UTC()}
 				epochs[b] = e
 			}
 			e.Pairs[h] = r
+			if restored != nil {
+				e.RestoredAt[h] = restored.UTC()
+			}
 			if at.UTC().Before(e.CreatedAt) {
 				e.CreatedAt = at.UTC()
 			}

@@ -21,18 +21,20 @@ import (
 // pqcota가 관측 번호를 새로 매기므로, 복원한 이력을 읽을 때는 이력 번호를 기록 번호로 옮긴다.
 //
 //   - 복원한 관측: 그 관측의 원래 번호(복원 때 OriginalSeq로 넘긴 기록 번호). 짝은 [Epoch.Pairs]에 남긴다.
-//   - 그 밖의 관측(복원 뒤 보통 적재): 이력 번호 + [Epoch.Base]. Base는 복원을 시작할 때 기록이 가리키던 가장 큰 번호 + 1이라
-//     원래 번호와 겹치지 않는다.
+//   - 그 밖의 관측(복원 뒤 보통 적재): 이력 번호 + [Epoch.Base]. Base는 복원을 시작할 때 기록이 가리키던 가장 큰 번호와 앞선
+//     복원의 Base 가운데 큰 것 + 1이라 원래 번호와도, 앞선 복원과도 겹치지 않는다.
 //
-// 어느 이력이 복원한 그 이력인지는 짝으로 본다. 짝의 이력 번호를 읽어 그 관측의 OriginalSeq가 짝의 기록 번호와 같아야 하고, 하나도
-// 어긋나지 않으며, 맞는 것이 하나 이상이어야 한다. 맞는 복원 기록이 없으면(원래 이력이거나 복원하지 않은 이력) 번호를 옮기지 않는다.
-// 복원 기록이 여럿이면 Base가 큰 것부터 본다(다시 잃어 또 복원한 경우).
+// 어느 이력이 복원한 그 이력인지는 상류의 복원 기록으로 본다([epochMatcher]). 보존 정리가 관측을 지워도 그 기록은 남는다. 짝마다
+// 상류가 매긴 복원 시각도 남겨 견주므로, 같은 내용을 빈 이력 둘에 복원해 번호까지 같아도 두 이력이 갈린다. 맞는 복원 기록이 없으면
+// (원래 이력이거나 복원하지 않은 이력) 번호를 옮기지 않는다. 복원 기록이 여럿이면 Base가 큰 것부터 본다(다시 잃어 또 복원한 경우).
 
 // Epoch — 복원 한 번의 번호 짝. 기록 저장소에 남는다(pqcaton_merge_epoch_pairs).
 type Epoch struct {
-	Base      int64
-	Pairs     map[int64]int64 // 복원한 관측: 이력 번호 → 기록 번호
-	CreatedAt time.Time
+	Base  int64
+	Pairs map[int64]int64 // 복원한 관측: 이력 번호 → 기록 번호
+	// RestoredAt — 짝마다 상류 복원 기록의 복원 시각(history.RestoreRecord.RestoredAt, UTC · 마이크로초). 이력을 가른다.
+	RestoredAt map[int64]time.Time
+	CreatedAt  time.Time
 }
 
 // validate — 짝이 번호 옮김의 규칙에 맞는가: 기록 번호는 Base보다 작고 서로 다르다.
@@ -47,6 +49,11 @@ func (e Epoch) validate() error {
 		}
 		seen[r] = true
 	}
+	for h := range e.RestoredAt {
+		if _, ok := e.Pairs[h]; !ok {
+			return fmt.Errorf("%w: epoch %d has a restore time for history observation %d without a pair", ErrInvalid, e.Base, h)
+		}
+	}
 	return nil
 }
 
@@ -54,6 +61,10 @@ func cloneEpoch(e Epoch) Epoch {
 	e.Pairs = maps.Clone(e.Pairs)
 	if e.Pairs == nil {
 		e.Pairs = map[int64]int64{}
+	}
+	e.RestoredAt = maps.Clone(e.RestoredAt)
+	if e.RestoredAt == nil {
+		e.RestoredAt = map[int64]time.Time{}
 	}
 	return e
 }
@@ -73,6 +84,12 @@ func mergeEpoch(was, add Epoch) (Epoch, error) {
 			return Epoch{}, fmt.Errorf("%w: epoch %d already maps observation %d from history observation %d", ErrInvalid, was.Base, r, got)
 		}
 		out.Pairs[h], inv[r] = r, h
+	}
+	for h, t := range add.RestoredAt {
+		if got, ok := out.RestoredAt[h]; ok && !got.Equal(t) {
+			return Epoch{}, fmt.Errorf("%w: epoch %d already has another restore of history observation %d", ErrInvalid, was.Base, h)
+		}
+		out.RestoredAt[h] = t
 	}
 	return out, out.validate()
 }
@@ -188,12 +205,13 @@ func (r renumberedNodes) Nodes() ([]string, error) {
 	return r.l.(interface{ Nodes() ([]string, error) }).Nodes()
 }
 
-// epochFor — 이력 l에 맞는 복원 기록. 없으면 nil이다. 조회가 실패하면 오류다.
+// epochFor — 이력 l에 맞는 복원 기록. 없으면 nil이다. 조회가 실패하면 오류다. Base가 큰 것부터 본다.
 func epochFor(l Ledger, rows *Rows) (*Epoch, error) {
 	eps := slices.Clone(rows.Epochs)
 	slices.SortFunc(eps, func(a, b Epoch) int { return cmp.Compare(b.Base, a.Base) })
+	m := newEpochMatcher(l, rows)
 	for _, e := range eps {
-		ok, err := epochMatches(l, e)
+		ok, err := m.matches(e)
 		if err != nil {
 			return nil, err
 		}
@@ -204,10 +222,76 @@ func epochFor(l Ledger, rows *Rows) (*Epoch, error) {
 	return nil, nil
 }
 
-func epochMatches(l Ledger, e Epoch) (bool, error) {
+// epochMatcher — 복원 기록이 이 이력의 것인지 본다.
+//
+// 상류의 복원 기록(history.ObservationRestorer.RestoreState)으로 본다. 그 기록은 보존 정리가 관측을 지워도 남으므로(Pruned),
+// 복원한 관측을 모두 정리한 뒤에도 같은 답을 낸다. 짝마다 그 이력 번호의 복원 기록이 있고, 원래 번호와 관측 키가 기록 저장소의
+// 보존 관측과 같아야 한다. 하나라도 없거나 다르면 이 이력의 복원이 아니다(다른 빈 이력으로 다시 복원한 경우도 여기서 갈린다).
+//
+// 복원 기록을 내지 않는 이력이면 남아 있는 관측의 원래 번호로 본다. 그때는 복원한 관측이 하나는 남아 있어야 한다.
+type epochMatcher struct {
+	l      Ledger
+	r      history.ObservationRestorer
+	kept   map[int64]PreservedObservation
+	states map[string]map[int64]history.RestoreRecord
+}
+
+func newEpochMatcher(l Ledger, rows *Rows) *epochMatcher {
+	m := &epochMatcher{l: l, kept: map[int64]PreservedObservation{}, states: map[string]map[int64]history.RestoreRecord{}}
+	m.r, _ = l.(history.ObservationRestorer)
+	for _, o := range rows.Observations {
+		m.kept[o.Seq] = o
+	}
+	return m
+}
+
+func (m *epochMatcher) state(node string) (map[int64]history.RestoreRecord, error) {
+	if st, ok := m.states[node]; ok {
+		return st, nil
+	}
+	rs, err := m.r.RestoreState(node)
+	if err != nil {
+		return nil, err
+	}
+	st := map[int64]history.RestoreRecord{}
+	for _, x := range rs.Records {
+		st[x.ObservationSeq] = x
+	}
+	m.states[node] = st
+	return st, nil
+}
+
+func (m *epochMatcher) matches(e Epoch) (bool, error) {
+	if len(e.Pairs) == 0 {
+		return false, nil
+	}
+	if m.r == nil {
+		return m.byObservations(e)
+	}
+	for _, h := range slices.Sorted(maps.Keys(e.Pairs)) {
+		po, ok := m.kept[e.Pairs[h]]
+		if !ok {
+			return false, nil
+		}
+		st, err := m.state(po.NodeID)
+		if err != nil {
+			return false, err
+		}
+		x, ok := st[h]
+		if !ok || x.OriginalSeq != po.Seq || x.ObservationKey != po.ObservationKey {
+			return false, nil
+		}
+		if at, ok := e.RestoredAt[h]; ok && !at.Equal(us(x.RestoredAt)) {
+			return false, nil // 같은 내용을 다른 이력에 복원했다
+		}
+	}
+	return true, nil
+}
+
+func (m *epochMatcher) byObservations(e Epoch) (bool, error) {
 	matched := 0
 	for _, h := range slices.Sorted(maps.Keys(e.Pairs)) {
-		o, err := l.Observation(h)
+		o, err := m.l.Observation(h)
 		if err != nil {
 			return false, err
 		}

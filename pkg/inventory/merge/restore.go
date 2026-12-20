@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
 )
@@ -117,7 +118,12 @@ func (r *Restorer) Restore(ctx context.Context) (RestoreResult, error) {
 		if err != nil {
 			return res, fmt.Errorf("restoring observation %d of node %s: %w", po.Seq, po.NodeID, err)
 		}
-		if err := r.Store.RecordEpoch(ctx, Epoch{Base: res.Base, Pairs: map[int64]int64{ref.Seq: po.Seq}}); err != nil {
+		at, err := r.restoredAt(po.NodeID, ref.Seq)
+		if err != nil {
+			return res, fmt.Errorf("%w: %w", ErrQueryFailed, err)
+		}
+		if err := r.Store.RecordEpoch(ctx, Epoch{Base: res.Base, Pairs: map[int64]int64{ref.Seq: po.Seq},
+			RestoredAt: map[int64]time.Time{ref.Seq: at}}); err != nil {
 			return res, err
 		}
 		res.Restored = append(res.Restored, RestoredObservation{NodeID: po.NodeID, Seq: po.Seq, HistorySeq: ref.Seq,
@@ -129,7 +135,22 @@ func (r *Restorer) Restore(ctx context.Context) (RestoreResult, error) {
 	return res, nil
 }
 
-// nextBase — 새 복원의 Base: 기록이 가리키는 가장 큰 번호 + 1.
+// restoredAt — 상류가 그 관측에 남긴 복원 시각. 짝과 함께 남겨 이력을 가른다.
+func (r *Restorer) restoredAt(node string, seq int64) (time.Time, error) {
+	st, err := r.Target.RestoreState(node)
+	if err != nil {
+		return time.Time{}, err
+	}
+	for _, x := range st.Records {
+		if x.ObservationSeq == seq {
+			return us(x.RestoredAt), nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("pqcota has no restore record of observation %d of node %s", seq, node)
+}
+
+// nextBase — 새 복원의 Base: 기록이 가리키는 가장 큰 번호와 앞선 복원의 Base 가운데 큰 것 + 1. 앞선 복원의 Base는 그 자체로
+// 넘는다. 그 뒤 흡수가 없어도 다른 빈 이력으로 다시 복원하면 다른 Base가 되어, 이력마다 짝이 섞이지 않는다.
 func nextBase(rows *Rows) int64 {
 	var top int64
 	for _, a := range rows.Absorptions {
@@ -139,7 +160,7 @@ func nextBase(rows *Rows) int64 {
 		top = max(top, x.ObservationSeq)
 	}
 	for _, e := range rows.Epochs {
-		top = max(top, e.Base-1)
+		top = max(top, e.Base)
 	}
 	return top + 1
 }

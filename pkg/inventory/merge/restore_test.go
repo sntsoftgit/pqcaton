@@ -5,6 +5,7 @@ package merge_test
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -131,4 +132,163 @@ func TestRestoreFromTheRecordStore(t *testing.T) {
 			t.Fatalf("the original history: %+v %v", o.Check, err)
 		}
 	})
+}
+
+// restoreInto — 빈 이력 h에 기록 저장소를 복원하고 확인까지 마친다.
+func restoreInto(t *testing.T, s merge.Store, h upLedger, keys merge.Keys) merge.RestoreResult {
+	t.Helper()
+	r := &merge.Restorer{Store: s, Target: h.(merge.RestoreTarget)}
+	res, err := r.Restore(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Verify(context.Background(), res, keys); err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+// IC-MG115 — **복원한 관측을 보존 정리가 모두 지워도 그 이력을 복원한 이력으로 알아본다(이슈 #9 요구 6).** 복원 뒤 새 결과를
+// 적재해 흡수하고, 복원한 관측이 하나도 남지 않게 정리한다. 이력 판별은 정리 뒤에도 남는 상류의 복원 기록으로 하므로, 그 뒤 머지는
+// 미반영 확인을 마치고(뒤처짐 · 불일치로 오판하지 않는다) 흡수한 관측을 기록 번호로 읽는다. 정리 뒤에 적재한 관측도 앞의 기록 번호와
+// 겹치지 않는 번호로 미반영에 나오고 흡수된다. 메모리와 Postgres.
+func TestRestoredHistoryAfterPruningEveryRestoredObservation(t *testing.T) {
+	worlds8(t, func(t *testing.T, w world8) {
+		ctx := context.Background()
+		old := w.history(t)
+		x, y := policyFile(t, ruleSSL, ruleGnu), policyFile(t, ruleGnu, ruleSSL)
+		a := opensslResult("web-01", 1700000100, "libcrypto", "libssl")
+		ingestUnder(t, old, "x1", x, a)
+		ingestUnder(t, old, "y", y, a)
+		ingestUnder(t, old, "x2", x, a)
+		ab := func(l merge.Ledger) *merge.Absorber {
+			return &merge.Absorber{Store: w.store, Ledger: l, Policies: []merge.Policy{x, y}}
+		}
+		if _, err := ab(old).AbsorbNode(ctx, "web-01"); err != nil {
+			t.Fatal(err)
+		}
+		nodes, keys := []string{"web-01"}, merge.SingleKey(pkOf(x))
+
+		fresh := w.history(t)
+		res := restoreInto(t, w.store, fresh, keys)
+		ingestUnder(t, fresh, "n1", x, opensslResult("web-01", 1700000500, "libcrypto"))
+		if _, err := ab(fresh).AbsorbNode(ctx, "web-01"); err != nil {
+			t.Fatal(err)
+		}
+		prune(t, fresh)
+		for _, r := range res.Restored {
+			if o, err := fresh.Observation(r.HistorySeq); err != nil || o != nil {
+				t.Fatalf("restored observation %d (history %d) is still there: %v", r.Seq, r.HistorySeq, err)
+			}
+		}
+
+		v, err := merge.Build(ctx, w.store, fresh, nodes, keys)
+		if err != nil || !v.Check.Checked || len(v.Upstream[0].Unabsorbed) != 0 {
+			t.Fatalf("after pruning every restored observation: %+v, %+v, %v", v.Check, v.Upstream, err)
+		}
+		if err := merge.CheckHistory(ctx, w.store, fresh, nodes); err != nil {
+			t.Fatal(err)
+		}
+		ingestUnder(t, fresh, "n2", x, opensslResult("web-01", 1700000600, "libssl"))
+		v, err = merge.Build(ctx, w.store, fresh, nodes, keys)
+		if err != nil || !v.Check.Checked || len(v.Upstream[0].Unabsorbed) != 1 || v.Upstream[0].Unabsorbed[0] < res.Base {
+			t.Fatalf("a load after the prune: %+v, %+v, %v", v.Check, v.Upstream, err)
+		}
+		if _, err := ab(fresh).AbsorbNode(ctx, "web-01"); err != nil {
+			t.Fatal(err)
+		}
+		if v, err = merge.Build(ctx, w.store, fresh, nodes, keys); err != nil || !v.Check.Checked || len(v.Upstream[0].Unabsorbed) != 0 {
+			t.Fatalf("after absorbing it: %+v, %+v, %v", v.Check, v.Upstream, err)
+		}
+	})
+}
+
+// IC-MG116 — **잃은 이력을 다른 빈 이력에 다시 복원하면 앞선 복원과 다른 Base로 남기고, 두 이력을 가른다(이슈 #9 요구 6).** 첫
+// 복원 뒤 아무것도 흡수하지 않아 기록이 가리키는 가장 큰 번호가 그대로여도, 두 번째 복원의 Base는 첫 복원의 Base보다 크다. 같은
+// 내용을 같은 번호로 복원해 번호 짝이 같아도 상류가 매긴 복원 시각으로 두 이력을 가른다. 두 번째 이력의 재실행은 이미 복원했다고
+// 알리고 Base를 바꾸지 않는다. 두 이력 모두 머지의 미반영 확인을 마치고, 버전은 같다. 각 이력에 새로 적재한 관측은 서로 다른 기록
+// 번호가 된다. 메모리와 Postgres.
+func TestSecondRestoreIntoAnotherEmptyHistory(t *testing.T) {
+	worlds8(t, func(t *testing.T, w world8) {
+		ctx := context.Background()
+		old := w.history(t)
+		x := policyFile(t, ruleSSL, ruleGnu)
+		ingestUnder(t, old, "x1", x, opensslResult("web-01", 1700000100, "libcrypto"))
+		ingestUnder(t, old, "x2", x, opensslResult("web-01", 1700000200, "libssl"))
+		if _, err := (&merge.Absorber{Store: w.store, Ledger: old, Policies: []merge.Policy{x}}).AbsorbNode(ctx, "web-01"); err != nil {
+			t.Fatal(err)
+		}
+		nodes, keys := []string{"web-01"}, merge.SingleKey(pkOf(x))
+		before, err := merge.Build(ctx, w.store, old, nodes, keys)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		first, second := w.history(t), w.history(t)
+		r1 := restoreInto(t, w.store, first, keys)
+		r2 := restoreInto(t, w.store, second, keys)
+		if r2.Base <= r1.Base {
+			t.Fatalf("second restore reused base %d (first %d)", r2.Base, r1.Base)
+		}
+		again, err := (&merge.Restorer{Store: w.store, Target: second.(merge.RestoreTarget)}).Restore(ctx)
+		if err != nil || again.Base != r2.Base || len(again.Restored) != 2 || !again.Restored[0].AlreadyPresent {
+			t.Fatalf("rerun on the second history: %+v %v", again, err)
+		}
+		for _, h := range []upLedger{first, second} {
+			v, err := merge.Build(ctx, w.store, h, nodes, keys)
+			if err != nil || !v.Check.Checked || v.Version != before.Version {
+				t.Fatalf("merge: %+v, version %s vs %s, %v", v.Check, v.Version, before.Version, err)
+			}
+		}
+		seen := map[int64]bool{}
+		for i, h := range []upLedger{first, second} {
+			ingestUnder(t, h, fmt.Sprintf("n%d", i), x, opensslResult("web-01", 1700000900, "libcrypto", "libssl"))
+			v, err := merge.Build(ctx, w.store, h, nodes, keys)
+			if err != nil || !v.Check.Checked || len(v.Upstream[0].Unabsorbed) != 1 || seen[v.Upstream[0].Unabsorbed[0]] {
+				t.Fatalf("history %d: %+v, %+v, %v", i, v.Check, v.Upstream, err)
+			}
+			seen[v.Upstream[0].Unabsorbed[0]] = true
+		}
+	})
+}
+
+// IC-MG117 — **pqcota v0.27.0이 만든 되돌림 키(직전 관측의 번호로 만든 v1)도 복원한 이력의 작업 폴더가 알아본다(이슈 #9).** 조건
+// X → Y → X로 적재해 흡수한 기록이 v0.27.0 꼴이다. 다른 노드의 관측이 먼저 있는 빈 이력에 복원하면 관측 번호가 원래와 달라진다.
+// 작업 폴더는 v1 키를 원래 번호(OriginalSeq)로 계산해, 그 결과 묶음을 마지막 X(되돌림 관측)의 적재로 보고 그 번호를 낸다. 첫 X를
+// 고르거나 「적재 안 됨」으로 내지 않는다. 그 번호는 RecordNumbers로 원래 번호가 된다.
+func TestWorkFolderOnARestoredV027Return(t *testing.T) {
+	ctx := context.Background()
+	o := uniqOrg("mg117")
+	old, st := ledgerIn(t, o), storeKinds()[0].open(t, o)
+	x, y := policyFile(t, ruleSSL, ruleGnu), policyFile(t, ruleGnu, ruleSSL)
+	a := opensslResult("web-01", 1700000100, "libcrypto")
+	ingestUnder(t, old, "x1", x, a)
+	ingestUnder(t, old, "y", y, a)
+	ingestUnder(t, old, "x2", x, a)
+	back := lastSeq(t, old, "web-01")
+	if _, err := (&merge.Absorber{Store: st, Ledger: old, Policies: []merge.Policy{x, y}}).AbsorbNode(ctx, "web-01"); err != nil {
+		t.Fatal(err)
+	}
+	merge.AsV027(st)
+
+	fresh := ledgerIn(t, o)
+	ingestUnder(t, fresh, "d1", x, opensslResult("db-01", 1700000200, "libcrypto"))
+	ingestUnder(t, fresh, "d2", x, opensslResult("db-01", 1700000300, "libssl"))
+	res := restoreInto(t, st, fresh, merge.SingleKey(pkOf(x)))
+	var hist int64
+	for _, r := range res.Restored {
+		if r.Seq == back {
+			hist = r.HistorySeq
+		}
+	}
+	if hist == 0 || hist == back {
+		t.Fatalf("the return observation %d was restored as %d: %+v", back, hist, res)
+	}
+	wf, _, err := merge.WorkFolder(fresh, []*discoveryv1.CollectionResult{a}, x.Policy)
+	if err != nil || len(wf) != 1 || wf[0].Status != merge.LoadLoaded || wf[0].ObservationSeq != hist {
+		t.Fatalf("work folder: %+v (want loaded as %d) %v", wf, hist, err)
+	}
+	if err := merge.RecordNumbers(ctx, st, fresh, wf); err != nil || wf[0].ObservationSeq != back {
+		t.Fatalf("record numbers: %+v (want %d) %v", wf, back, err)
+	}
 }
