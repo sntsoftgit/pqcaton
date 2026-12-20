@@ -74,6 +74,96 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
+## v0.41.0: Upstream pqcota v0.29.0, ruleset v5, new edge keys and v2 snapshot fingerprints (2026-12-20)
+
+**Apache-2.0 conversion: 2030-12-20** (four years from the release date)
+
+**Goal**: take upstream pqcota v0.29.0. Its ruleset is `pqcota-enrich/v5`, its edge keys are JSON arrays instead of values joined with
+`|`, and its history folds snapshots by a v2 content fingerprint that also covers the new JCA fields. Move the records v0.40.0 wrote to
+the new edge keys, keep the v2 fingerprint with what is absorbed, and add commands to remove a merged item and cancel a removal without
+the screen.
+
+### What changes for the receiving side
+
+- **pqcota: v0.29.0** ([version table](docs/compatibility.md)). Take the five repositories at the same tag. The ruleset is
+  `pqcota-enrich/v5`; the contract is the same as v0.40.0.
+- **Upgrade in this order** (also in [the journey](docs/journey.md), "When upgrading to v0.41.0"):
+  1. Stop the absorbing commands, screens and scheduled jobs of pqcaton (`absorb`, opening and rereviewing merged sessions,
+     absorb exclusions).
+  2. Install the v0.41.0 commands and run **v0.41.0's** `pqcaton-decide prepare-store` with the record store's table owner. It creates
+     two tables: `pqcaton_merge_observation_fingerprints` and `pqcaton_merge_snapshot_originals_v2`. A role that is not the owner gets
+     `SELECT, INSERT` on these two tables only (a read-only role `SELECT`); still no UPDATE or DELETE.
+  3. Upgrade the screen and scheduled jobs to a version that uses the v0.41.0 core. Do not resume them yet.
+  4. Upgrade every upstream controller program together to v0.29.0 and run upstream `-init-schema` once as the schema owner. It adds
+     one column, so the upstream rights stay as they are.
+  5. Check that every other reader of the same history is upgraded.
+  6. Resume what you stopped in step 1.
+  7. Upgrade the JVM collector (`pqcota-jvmscan` · `collector.jar`). The new JCA fields appear in results loaded after that.
+     `pqcaton-collectors` now fetches the collectors of upstream v0.29.0.
+- **Load and absorb again, and open the ruleset change round.** The ruleset is part of the processing conditions, so observations
+  loaded under v4 drop out of the merge, and open sessions stop at the close check until the ruleset change round
+  (`pqcota-enrich/v5+pqcaton-plan/v3`) is opened. Sessions and plans of v3 and v4 are refused as before. The first load after
+  upgrading upstream makes a new snapshot even when the content is the same.
+- **Old edge keys are moved, or held.** v0.41.0 moves the edge detections and removals that v0.40.0 wrote to the new key by
+  normalizing their source result again (the kept original first, the history only when it was checked). When it cannot, because the
+  old key matches two edges (`ambiguous-edge`), none (`no-matching-edge`), or the result is in neither place
+  (`original-unavailable`), the detection stays out of the merge and the removal holds the items it might have covered (its node when
+  there are no candidates). Held items are not managed, and finalizing stops (`ErrMergeStale`) until the operator cancels that removal
+  with `cancel-removal` and removes what still has to go with `remove-item edge` and its new key. `pqcaton-report -merged` and the
+  warnings of `close` list them.
+- **Findings whose id holds `|`** in the node id, name, runtime, fork or path get a new id upstream (`pqcota-finding-id/v2`). Judgments
+  and plans that pointed to such an asset do not carry over: judge and plan them again. This is rare.
+- **Plans refer to snapshots by v2** (`pqcota-snapshot-content/v2`) when the history stored a v2 fingerprint for the snapshot of the
+  evidence. Snapshots written before upstream v0.29.0 have none and are referred to by v1 as before.
+- **Library**: things changed.
+  - `merge.Store` gains `PreservedSnapshotsV2`, and `merge.Ledger` gains `StoredFingerprints`. `upstream.Lookup` and
+    `merge.WorkLedger` need `ByContentHashV2` and `SnapshotsByContentHashV1` (`merge.ContentLookup`). Code that implements these
+    interfaces must change with them.
+  - `review.CheckMerge` takes the number of unmigrated removals as a new last argument. Callers, the screen included, must pass it.
+  - `report.EdgeFromIdentity` reads the new JSON key only.
+  - Added: `merge.FindByContent` · `SameContent`, `merge.LegacyHashRuleV2` · `LegacySourceOf` · `IsLegacySource`,
+    `merge.UnmigratedEdge` · `UnmigratedRemoval` with `Merged.UnmigratedEdges` · `UnmigratedRemovals` · `Held` and `ItemLookup.Held`,
+    `report.Result.UnmigratedRemovals`, `merge.IsCurrentEdgeKey` · `LegacyEdgeIdentity`, the v2 fields `Location.DigestV2`,
+    `reconcile.SnapshotLocation.DigestV2`, `review.EvidenceSource.SnapshotDigestV2`, `PreservedObservation.SnapshotDigestV2` and
+    `Rows.PreservedSnapshotDigestsV2`.
+
+### What was built
+
+- **Moving old edge keys**: detections and removals written with keys joined by `|` are read back from the one source result they came
+  from and moved to the JSON key. A legacy observation is read from its snapshot. What cannot be moved is listed with its reason and
+  holds its items, as above.
+- **`remove-item` and `cancel-removal`**: `pqcaton-decide remove-item edge <key>` and `remove-item asset <node> <runtime> <component>`
+  record a removal over every evidence now visible and print the command that undoes it. `cancel-removal <removal>` cancels it once.
+  Old keys, unknown kinds, items not in the merge, items already removed and input without a reason or a declaration are refused and
+  write nothing.
+- **Keeping the v2 fingerprint**: absorbing keeps the v2 fingerprint the history stored for the snapshot (empty when there was none, so
+  that "there was none" is kept too) and keeps such snapshots under v2 only; the v1 table holds only snapshots without a stored v2, so
+  snapshots that v1 folds together stay apart. Restoring passes the stored v2 as it is.
+- **Looking up by v2**: the upstream check and the work folder find snapshots by the stored v2 and, without one, tell the v1 candidates
+  apart by their computed v2. Content is the same only if v2 is the same too.
+- **Legacy evidence by v2**: the evidence of a legacy observation whose snapshot has a stored v2 is identified as
+  `pqcaton-legacy-snapshot/v2`. Records made before v0.41.0 keep their v1 evidence. Checking that the record store and the history
+  belong together also compares the kept v2 of legacy observations; records without one are compared by v1 alone.
+- New cases IC-MG118 to IC-MG126. The descriptions of IC-S25, IC-P51, IC-P53, IC-MG52 and IC-MG100 changed with the behaviour; the v4
+  baseline values of v0.38.0 stay and the v5 values are added beside them.
+
+### Worth knowing
+
+- **The new JCA fields are not shown yet** (JDK and provider versions). They are kept in the snapshots and fingerprints, and showing
+  them is left for a later version.
+- **The demo was not run end to end with upstream v0.29.0** (the end-to-end column of the version table says "not run"). Only the
+  upstream version in the demo guide changed. Moving old edge keys was tested on records built in the tests, not on a record store
+  that v0.40.0 wrote in use.
+- When the test packages run at the same time against one database, the Postgres tests sometimes fail with a deadlock while the
+  upstream history store adds its columns. Run one package at a time (`make test-pg`, `go test -p 1`) and they pass.
+
+### Checked
+
+- The full test suite and the Postgres tests, one package at a time, pass. The case, prose and document gates pass.
+- The results are reported with the summary of the release gate (`make release-check`) when asking for release approval.
+
+---
+
 ## v0.40.0: Kept originals and history restore, reviewer required, absorbed time, with upstream pqcota v0.28.0 (2026-12-20)
 
 **Apache-2.0 conversion: 2030-12-20** (four years from the release date)

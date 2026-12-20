@@ -81,6 +81,87 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
 
 ---
 
+## v0.41.0: 상류 pqcota v0.29.0, 규칙 묶음 v5, 새 통신 키와 v2 스냅샷 지문 (2026-12-20)
+
+**Apache-2.0 전환: 2030-12-20** (발행일부터 4년)
+
+**목표**: 상류 pqcota v0.29.0을 받습니다. 상류는 규칙 묶음이 `pqcota-enrich/v5`이고, 통신 키가 `|`로 이은 값에서 JSON 배열로
+바뀌었으며, 이력은 JCA 새 칸까지 덮는 v2 내용 지문으로 스냅샷을 접습니다. v0.40.0이 쓴 기록을 새 통신 키로 옮기고, 흡수할 때 v2
+지문을 함께 보존하며, 화면 없이 머지 항목을 제거하고 제거를 취소하는 명령을 더합니다.
+
+### 받는 쪽이 달라지는 것
+
+- **함께 쓰는 pqcota: v0.29.0** ([판별 표](docs/compatibility.ko.md)). 다섯 리포를 같은 태그로 받습니다. 규칙 묶음은
+  `pqcota-enrich/v5`이고, 계약은 v0.40.0과 같습니다.
+- **올리는 순서가 있습니다**([여정](docs/journey.ko.md)의 「v0.41.0으로 올릴 때」에도 있습니다).
+  1. pqcaton의 흡수에 관련된 명령 · 화면 · 예약 작업(`absorb`, 머지 세션 열기 · 재검토, 반영 제외)을 멈춥니다.
+  2. pqcaton 명령을 v0.41.0으로 설치하고, **v0.41.0의** `pqcaton-decide prepare-store`를 기록 저장소 표 소유자의 연결로 돌립니다.
+     표 둘(`pqcaton_merge_observation_fingerprints`, `pqcaton_merge_snapshot_originals_v2`)이 생깁니다. 소유자가 아닌 롤에는 **이 두
+     표에만** `SELECT, INSERT`를 줍니다(조회 전용 롤은 `SELECT`). UPDATE · DELETE는 여전히 주지 않습니다.
+  3. 화면과 예약 작업도 v0.41.0 코어를 쓰는 판으로 올립니다. 아직 다시 시작하지 않습니다.
+  4. 상류 컨트롤러를 모두 함께 v0.29.0으로 올리고, 스키마 소유자로 상류 `-init-schema`를 한 번 돌립니다. 칸 하나만 더하므로 상류
+     권한은 그대로입니다.
+  5. 같은 이력을 읽는 다른 프로그램이 모두 올라갔는지 확인합니다.
+  6. 1에서 멈춘 작업을 다시 시작합니다.
+  7. JVM 수집기(`pqcota-jvmscan` · `collector.jar`)를 올립니다. JCA 새 칸은 그 뒤로 적재한 결과부터 생깁니다. `pqcaton-collectors`는
+     이제 상류 v0.29.0의 수집기를 받습니다.
+- **다시 적재해 흡수하고, 규칙 판 회차를 엽니다.** 규칙 묶음은 처리 조건에 들어가므로 v4로 적재한 관측은 머지에서 빠집니다. 열어 둔
+  세션은 규칙 판 회차(`pqcota-enrich/v5+pqcaton-plan/v3`)를 열 때까지 확정 검사에서 멈춥니다. v3 · v4의 세션과 계획은 지금처럼
+  거절합니다. 상류를 올린 뒤 첫 적재는 내용이 같아도 새 스냅샷을 만듭니다.
+- **옛 통신 키는 옮기거나 붙잡습니다.** v0.40.0이 쓴 통신 검출과 제거는 v0.41.0이 그 원천 결과를 다시 정규화해 새 키로 옮깁니다.
+  보존 원문을 먼저 보고, 이력은 확인했을 때만 봅니다. 옛 키가 통신 둘에 맞거나(`ambiguous-edge`) 하나도 맞지 않거나
+  (`no-matching-edge`) 결과가 어디에도 없으면(`original-unavailable`) 옮기지 못합니다. 그 검출은 머지에서 빠지고, 그 제거는 덮었을
+  수 있는 항목(후보가 없으면 그 노드)을 붙잡습니다. 붙잡힌 항목은 관리 항목이 아니고, 운영자가 그 제거를 `cancel-removal`로 취소하고
+  여전히 뺄 항목을 새 키로 `remove-item edge`해 제거할 때까지 확정이 멈춥니다(`ErrMergeStale`). `pqcaton-report -merged`와 `close`의
+  경고가 그 목록을 보여 줍니다.
+- **ID에 `|`가 든 finding**(노드 ID · 이름 · runtime · fork · 경로)은 상류에서 새 ID(`pqcota-finding-id/v2`)를 받습니다. 그런 자산을
+  가리키던 판정과 계획은 이어지지 않으므로 다시 판정하고 계획합니다. 드문 경우입니다.
+- **계획은 v2로 스냅샷을 가리킵니다**(`pqcota-snapshot-content/v2`). 근거 스냅샷에 이력이 v2 지문을 저장했을 때입니다. 상류 v0.29.0
+  전에 쓴 스냅샷에는 v2가 없어서 지금처럼 v1로 가리킵니다.
+- **라이브러리**: 바뀐 것이 있습니다.
+  - `merge.Store`에 `PreservedSnapshotsV2`가, `merge.Ledger`에 `StoredFingerprints`가 더해졌습니다. `upstream.Lookup`과
+    `merge.WorkLedger`는 `ByContentHashV2` · `SnapshotsByContentHashV1`(`merge.ContentLookup`)이 필요합니다. 이 인터페이스를 직접
+    구현한 코드는 함께 고쳐야 합니다.
+  - `review.CheckMerge`는 옮기지 못한 제거 수를 마지막 인자로 더 받습니다. 화면을 포함해 부르는 코드는 그 값을 넘겨야 합니다.
+  - `report.EdgeFromIdentity`는 새 JSON 키만 읽습니다.
+  - 더한 것: `merge.FindByContent` · `SameContent`, `merge.LegacyHashRuleV2` · `LegacySourceOf` · `IsLegacySource`,
+    `merge.UnmigratedEdge` · `UnmigratedRemoval`과 `Merged.UnmigratedEdges` · `UnmigratedRemovals` · `Held`, `ItemLookup.Held`,
+    `report.Result.UnmigratedRemovals`, `merge.IsCurrentEdgeKey` · `LegacyEdgeIdentity`, v2 칸 `Location.DigestV2` ·
+    `reconcile.SnapshotLocation.DigestV2` · `review.EvidenceSource.SnapshotDigestV2` · `PreservedObservation.SnapshotDigestV2` ·
+    `Rows.PreservedSnapshotDigestsV2`.
+
+### 만든 것
+
+- **옛 통신 키 옮기기**: `|`로 이은 키로 쓴 검출과 제거는 그것이 나온 원천 결과 하나에서 다시 읽어 JSON 키로 옮깁니다. 출처 없는 옛
+  관측은 그 스냅샷에서 읽습니다. 옮기지 못한 것은 까닭과 함께 알리고, 위와 같이 항목을 붙잡습니다.
+- **`remove-item`과 `cancel-removal`**: `pqcaton-decide remove-item edge <키>`와 `remove-item asset <노드> <런타임> <구성 요소>`는 지금
+  보이는 근거 전부를 범위로 제거를 기록하고 되돌리는 명령을 알려 줍니다. `cancel-removal <제거 번호>`는 그 제거를 한 번 취소합니다.
+  옛 키, 모르는 종류, 머지에 없거나 이미 제거된 항목, 사유나 선언이 없는 입력은 거절하고 아무것도 쓰지 않습니다.
+- **v2 지문 보존**: 흡수할 때 이력이 그 스냅샷에 저장한 v2 지문을 남깁니다. 없었으면 빈 값으로 남겨 「없었다」는 사실도 보존합니다.
+  v2가 있는 스냅샷은 v2 표에만 두고, v1 표에는 저장된 v2가 없는 스냅샷만 둡니다. 그래서 v1이 한데 접는 스냅샷도 따로 남습니다.
+  복원은 저장된 v2를 그대로 넘깁니다.
+- **v2로 찾기**: 상류 대조와 작업 폴더는 저장된 v2로 스냅샷을 찾고, 없으면 v1 후보를 계산한 v2로 구분합니다. v2까지 같아야 같은
+  내용입니다.
+- **옛 관측 근거의 v2 식별**: 이력이 v2를 저장한 옛 관측 스냅샷의 근거는 `pqcaton-legacy-snapshot/v2`로 식별합니다. v0.41.0 전의
+  기록은 v1 근거를 그대로 씁니다. 기록 저장소와 이력이 맞는지 볼 때도 옛 관측은 보존한 v2까지 견주고, v2가 없는 기록은 v1만 견줍니다.
+- 새 케이스 IC-MG118 ~ IC-MG126. 동작이 바뀐 IC-S25 · IC-P51 · IC-P53 · IC-MG52 · IC-MG100의 설명을 고쳤습니다. v0.38.0의 v4
+  기준값은 그대로 두고 v5 기준값을 옆에 더했습니다.
+
+### 알아 둘 것
+
+- **JCA 새 칸(JDK · 프로바이더 판)은 아직 보이지 않습니다.** 스냅샷과 지문에는 담기고, 보이는 것은 다음 판으로 미룹니다.
+- **데모를 상류 v0.29.0으로 끝까지 돌리지 않았습니다**(판별 표의 종단 검증 칸이 「하지 않음」입니다). 데모 안내는 상류 판만 바꿨습니다.
+  옛 통신 키 옮기기는 시험에서 만든 기록으로 확인했고, v0.40.0이 실제로 쓴 기록 저장소에서는 돌려 보지 않았습니다.
+- 시험 패키지를 한 데이터베이스에 동시에 돌리면, 상류 이력 저장소가 칸을 더하는 동안 Postgres 시험이 가끔 교착으로 실패합니다.
+  패키지를 하나씩 돌리면(`make test-pg`, `go test -p 1`) 통과합니다.
+
+### 확인한 것
+
+- 전체 시험과 Postgres 시험을 패키지마다 차례로 돌려 통과했습니다. 케이스 · 문체 · 문서 관문도 통과했습니다.
+- 결과는 발행 승인 때 발행 관문(`make release-check`) 요약과 함께 보고합니다.
+
+---
+
 ## v0.40.0: 반영 자료 보존과 이력 복원, 승인자 필수, 반영 시각, 상류 pqcota v0.28.0 (2026-12-20)
 
 **Apache-2.0 전환: 2030-12-20** (발행일부터 4년)
