@@ -74,6 +74,80 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
+## v0.42.0: A commit ledger and timeline to replay the merge in record order (2026-12-20)
+
+**Apache-2.0 conversion: 2030-12-20** (four years from the release date)
+
+**Goal**: The record store keeps the order in which merge records were added, and a past merge can be seen again in that order
+([#13](https://github.com/sntsoftgit/pqcaton/issues/13)). Until now the order of records was not kept, so there was no way to tell
+when and by which write the merge changed.
+
+### What changes for the receiving side
+
+- **pqcota stays at v0.29.0** ([version table](docs/compatibility.md)). The upstream version, ruleset, contract and fingerprint rules
+  are the same as v0.41.0, so upstream is not upgraded.
+- **The record store is converted once** (also in [the journey](docs/journey.md), "When upgrading to v0.42.0").
+  1. Stop the absorbing commands, screens and scheduled jobs of **every organization** using the same record store. The transition is
+     once for the whole database.
+  2. Install the v0.42.0 commands and run **v0.42.0's** `pqcaton-decide prepare-store` with a superuser connection or a role that owns
+     the merge tables and has `BYPASSRLS`. The merge tables force row-level security, so an ordinary owner cannot see other
+     organizations' records and stops without changing anything. Do not give operating roles `BYPASSRLS`.
+  3. Grant roles other than the owner `SELECT, INSERT` on **the new table `pqcaton_merge_commits` only** (`SELECT` for read-only
+     roles). UPDATE and DELETE are still not granted.
+  4. Upgrade the screen and scheduled jobs to a version that uses the v0.42.0 core and resume them.
+- **After the transition, v0.41.0 and earlier cannot write to the record store.** The fourteen merge tables get a `merge_seq` column and
+  a constraint refuses writes that leave it empty. In turn, v0.42.0 stops on a record store not yet converted and says to run
+  `prepare-store`.
+- **Records from before the transition all go into ledger commit 1 (`transition`).** Their order among themselves was never recorded,
+  so it is not guessed, and no state before commit 1 is replayed. The transition is one transaction; if the fingerprint of an
+  organization's records differs between before and commit 1, everything is rolled back.
+- **The merge itself does not change.** Merge versions, items, sessions and plans stay the same, so open sessions go on as they are.
+- **Library**: no signature of an existing interface or function changed.
+  - `merge.Rows` gains `Head` and `Commits`, and `merge.View` gains `Head`. Code implementing `merge.Store` itself must record a ledger
+    number for each write for replays to be right (`MemStore` and `PgStore` do).
+  - Added: `merge.CommitKind`, `CommitRecord`, `CommitTargets`, `Rows.At`, `Rows.TargetsOf`; `merge.BuildAt`, `ReplayView`,
+    `ReplayIdentity`, `KeysDigest`, `NodesAt`, `FixedNodes`, `View.Replay`, `Item.IsReplay`; `merge.BuildTimeline`, `Timeline`, `Slot`,
+    `TimelineCommit`; `merge.Transition`, `TransitionReport`; errors `ErrReplayReadOnly`, `ErrReplaySeq`, `ErrReplayNoHistory`,
+    `ErrSchemaNeedsTransition`, `ErrTransitionRole`, `ErrTransitionMismatch`; `report.BuildReplay`, `FromReplay`, `ReplayTargets`,
+    `TimelineOf`, `CompareReplay`, `ReplayDiff`, `Result.Replay`, `Result.IsReplay`.
+
+### What was built
+
+- **Commit ledger**: when absorbing, filling preserved originals, a removal or its cancellation, an absorb exclusion or its
+  cancellation, linking run sources, or a pair of restored numbers adds records, one per-organization number is taken, attached to
+  those rows, and the ledger keeps the number, kind, rows added and time recorded. A write that adds no row takes no number. The
+  number is taken under a per-organization lock, so concurrent absorbs neither overlap nor leave gaps.
+- **Replaying a past merge**: `pqcaton-report -merged -at <commit>` computes the merge again from the records up to that commit and
+  reconciles it with the declaration. Its targets also come from the declaration and the records up to that commit, so a later absorb
+  does not change a past replay. The report states which line it is and the identity of the replay (organization, commit, computation
+  version, processing conditions, declaration and policy digests, target nodes).
+- **Read-only**: a replayed merge and its report cannot open a session or be used to rereview, finalize or remove
+  (`ErrReplayReadOnly`). The replay mark is inside the merge, so it follows a report rebuilt from the replayed merge.
+- **Timeline**: `pqcaton-report -merged -timeline` shows each run of commits with the same merge version as one slot. Each slot has the
+  identity of its replay and, for each ledger line in it, the number, kind, rows, time and targets (nodes, observations, items). A page
+  holds 20 slots and is turned with `-before` and `-limit`.
+- **The record store alone**: both commands use only `PQCATON_DSN` and do not open the pqcota history. When the latest commit is
+  replayed with `PQCOTA_DSN` set, the report compares it with the latest merge and shows the difference (such as target nodes widened by
+  the history). Without it, or if the ledger moved in between, the report says it did not compare and why.
+- New cases IC-MG127 to IC-MG137.
+
+### Worth knowing
+
+- **The processing conditions are today's policy.** If the policy changed since, the replay is the merge seen under different
+  conditions from then; the policy digest in the identity tells them apart.
+- **A replay does not read the pqcota history.** Observations not absorbed then are not shown, and neither the target nodes the latest
+  merge widens with the history nor the old edge keys it moves are reflected.
+- **The demo was not run end to end** (the end-to-end column of the version table says "not run"). The transition was run once on a
+  test database (about 17,000 organizations and 170,000 rows) and took 13 seconds; it was not run on a record store in operation. The
+  merge tables are locked while it runs.
+
+### Checked
+
+- The whole test suite and the Postgres tests, one package at a time, passed. The case, prose and documentation gates passed.
+- The results are reported with the summary of the release gate (`make release-check`) when asking for release approval.
+
+---
+
 ## v0.41.0: Upstream pqcota v0.29.0, ruleset v5, new edge keys and v2 snapshot fingerprints (2026-12-20)
 
 **Apache-2.0 conversion: 2030-12-20** (four years from the release date)
