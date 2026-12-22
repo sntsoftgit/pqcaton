@@ -328,7 +328,7 @@ const (
 	bypassRole = "pqcaton_merge_bypass_test"
 )
 
-// IC-MG134 — **v0.41.0 이하의 표를 한 트랜잭션으로 커밋 장부로 바꾼다**(결정 5). 옛 표는 이 판이 열지 않고 전환을 안내한다. 일반
+// IC-MG134 · IC-MG144 — **v0.41.0 이하의 표를 한 트랜잭션으로 커밋 장부로 바꾼다**(결정 5). 옛 표는 이 판이 열지 않고 전환을 안내한다. 일반
 // 소유자는 강제된 행 수준 보안 때문에 바꾸지 못하고 아무것도 바뀌지 않는다. 소유자이면서 BYPASSRLS인 롤과 슈퍼유저는 바꾼다: 기존
 // 행이 있는 조직마다 순번 1의 전환 줄이 생기고, 그 칸의 재현은 전환 전 기록으로 만든 머지와 같다. 전환 뒤 옛 판의 쓰기는 막히고,
 // 이 판의 쓰기는 순번 2부터 이어 간다. 두 번째 전환은 바꿀 것이 없다.
@@ -434,8 +434,17 @@ func TestTransitionOnPostgres(t *testing.T) {
 				NodeID: "web-01", FileName: "f.json", FileSHA256: "x", RunStartedNs: 7, LinkedBy: "kim"}}); err != nil {
 				t.Fatal(err)
 			}
-			if r := rows(t, s); r.Head != 2 || r.Commits[1].Kind != merge.CommitRunSource {
+			r = rows(t, s)
+			if r.Head != 2 || r.Commits[1].Kind != merge.CommitRunSource {
 				t.Fatalf("%s: after the transition %+v", o, r.Commits)
+			}
+			// IC-MG144: 전환 전 행(순번 0)은 장부 1번 칸이다. 1부터의 구간에는 들어 At과 같고, 2부터의 구간에는 들지 않는다.
+			at2, _ := r.At(2)
+			if from1, err := r.Range(1, 2); err != nil || !reflect.DeepEqual(merge.WithoutLedger(from1), merge.WithoutLedger(at2)) {
+				t.Fatalf("%s: the range from 1 after the transition: %v", o, err)
+			}
+			if from2, err := r.Range(2, 2); err != nil || len(from2.Absorptions) != 0 || len(from2.Results) != 0 || len(at2.Absorptions) == 0 {
+				t.Fatalf("%s: the range from 2 holds records from before the transition: %v", o, err)
 			}
 		}
 		// 옛 판의 쓰기(merge_seq 없이)는 막힌다.

@@ -24,7 +24,13 @@ func ReplayTargets(d decl.Declaration) merge.NodesAt {
 // BuildReplay — 순번 at의 머지를 재현해 선언과 대조한다(이슈 #13). 대상 노드는 [ReplayTargets]로, 처리 조건은 지금 정책으로 정한다.
 // 이력은 읽지 않으므로 미반영 확인은 하지 않는다. 결과는 열람 전용이다.
 func BuildReplay(ctx context.Context, store merge.Store, d decl.Declaration, policy *scope.AssetPolicy, at int64) (*Result, error) {
-	rv, err := merge.BuildAt(ctx, store, at, ReplayTargets(d), merge.CurrentKeys(policy))
+	return BuildReplayRange(ctx, store, d, policy, 1, at)
+}
+
+// BuildReplayRange — 장부 순번 from ~ to 구간의 기록으로 재현한 머지를 선언과 대조한다(이슈 #14, merge.BuildRange). 대조는 지금 선언 ·
+// 정책으로 한다. 구간에 흡수가 없는 대상 노드는 Result.Replay.NoAbsorbInRange에 있다. 결과는 열람 전용이다.
+func BuildReplayRange(ctx context.Context, store merge.Store, d decl.Declaration, policy *scope.AssetPolicy, from, to int64) (*Result, error) {
+	rv, err := merge.BuildRange(ctx, store, from, to, ReplayTargets(d), merge.CurrentKeys(policy))
 	if err != nil {
 		return nil, err
 	}
@@ -70,11 +76,13 @@ type ReplayDiff struct {
 	ReplayVersion, CurrentVersion string
 }
 
-// CompareReplay — 재현 보고서 replay와 지금의 머지 보고서 current를 견준다. 재현이 최신 칸(At = Head)이 아니면 견주지 않는다(빈 값).
+// CompareReplay — 재현 보고서 replay와 지금의 머지 보고서 current를 견준다. 재현이 처음부터의 최신 칸(From = 1, At = Head)이 아니면
+// 견주지 않는다(빈 값).
 // 두 머지가 읽은 장부 순번이 다르면(재현한 뒤 지금 머지를 만들기 전에 다른 쓰기가 커밋됐으면) 견주지 않고 그 까닭을 남긴다: 그 차이를
 // 이력의 영향으로 설명하면 틀린다.
 func CompareReplay(replay, current *Result) ReplayDiff {
-	if replay == nil || replay.Replay == nil || current == nil || current.Merge == nil || replay.Replay.At != replay.Replay.Head {
+	if replay == nil || replay.Replay == nil || current == nil || current.Merge == nil || replay.Replay.At != replay.Replay.Head ||
+		replay.Replay.From != 1 {
 		return ReplayDiff{}
 	}
 	if h := current.Merge.Head; h != replay.Replay.At {

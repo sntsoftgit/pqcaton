@@ -9,11 +9,11 @@
 //	results-dir: *.json (pqcota-nodescan / pqcota-netcap 산출) 모음
 //	declaration.json: 고객 선언(assets·edges·scope) — 대조 기준
 //
-// usage: pqcaton-report -merged [-org 이름] [-upstream-org 이름] [-dot 파일] [-at 순번] <declaration.json>
+// usage: pqcaton-report -merged [-org 이름] [-upstream-org 이름] [-dot 파일] [[-from 순번] -at 순번] <declaration.json>
 //
 //	결과 폴더 대신 머지(pqcaton 기록 저장소, PQCATON_DSN)와 pqcota 이력(PQCOTA_DSN)으로 만든다(설계안 5.11 결정 3).
 //	흡수하지 않는다 - 흡수는 pqcaton-decide absorb가 한다. -at은 장부 순번의 과거 머지를 기록 저장소만으로 재현한다(이슈 #13).
-//	최신 순번이면 PQCOTA_DSN이 있을 때만 지금 머지와 견준다.
+//	최신 순번이면 PQCOTA_DSN이 있을 때만 지금 머지와 견준다. -from S를 더하면 순번 S ~ -at의 기록만으로 재현한다(이슈 #14).
 //
 // usage: pqcaton-report -merged -timeline [-org 이름] [-before 순번] [-limit 수] <declaration.json>
 //
@@ -40,13 +40,14 @@ func main() {
 	upstreamOrg := fs.String("upstream-org", "", "-merged: organization in the pqcota history; must be -org")
 	dotFlag := fs.String("dot", "topology.dot", "-merged: where to write the topology DOT")
 	at := fs.Int64("at", 0, "-merged: replay the merge as of commit N of the commit ledger (read-only, does not read the pqcota history)")
+	from := fs.Int64("from", 0, "-at: replay only the records committed from commit S to the -at commit (read-only)")
 	timeline := fs.Bool("timeline", false, "-merged: list the merge timeline (commits that changed the merge version) and stop")
 	before := fs.Int64("before", 0, "-timeline: list the slots that start before commit N (the next page)")
 	limit := fs.Int("limit", 20, "-timeline: slots per page")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: pqcaton-report <results-dir> <declaration.json> [topology-out.dot]   (env PQCATON_SCOPE_ASSETS = the scope-assets.csv given to pqcota-ingest)")
 		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged [-org <name>] [-upstream-org <name>] [-dot <file>] <declaration.json>   (env PQCOTA_DSN, PQCATON_DSN, PQCATON_SCOPE_ASSETS)")
-		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged -at <commit> [-org <name>] [-upstream-org <name>] [-dot <file>] <declaration.json>   (env PQCATON_DSN, PQCATON_SCOPE_ASSETS; PQCOTA_DSN only to compare the latest commit)")
+		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged [-from <commit>] -at <commit> [-org <name>] [-upstream-org <name>] [-dot <file>] <declaration.json>   (env PQCATON_DSN, PQCATON_SCOPE_ASSETS; PQCOTA_DSN only to compare the latest commit)")
 		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged -timeline [-org <name>] [-before <commit>] [-limit <n>] <declaration.json>   (env PQCATON_DSN, PQCATON_SCOPE_ASSETS)")
 	}
 	if err := fs.Parse(os.Args[1:]); err != nil {
@@ -78,6 +79,13 @@ func main() {
 	if set["at"] && (*timeline || *at <= 0) {
 		fmt.Fprintln(os.Stderr, "❌ -at takes a commit number (1 or more) of the commit ledger and does not go with -timeline")
 		os.Exit(2)
+	}
+	if set["from"] && (!set["at"] || *from <= 0 || *from > *at) {
+		fmt.Fprintln(os.Stderr, "❌ -from goes with -at and takes a commit number from 1 to the -at commit")
+		os.Exit(2)
+	}
+	if !set["from"] {
+		*from = 1
 	}
 
 	// 자산 스코프 정책 — 상류 pqcota-ingest에 준 것과 **같은 파일**을 PQCATON_SCOPE_ASSETS로 준다.
@@ -111,7 +119,7 @@ func main() {
 			printTimeline(os.Stdout, t, args[0], *orgName)
 			return
 		case *at > 0:
-			if r, replayDiff, notCompared, err = buildReplay(d, policy, *orgName, *upstreamOrg, *at); err != nil {
+			if r, replayDiff, notCompared, err = buildReplay(d, policy, *orgName, *upstreamOrg, *from, *at); err != nil {
 				fmt.Fprintln(os.Stderr, "❌", err)
 				os.Exit(1)
 			}

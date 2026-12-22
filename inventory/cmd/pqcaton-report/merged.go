@@ -84,17 +84,18 @@ func buildMerged(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstrea
 
 // buildReplay — 순번 at의 머지를 재현한 보고서(이슈 #13). **기록 저장소만 연다**(결정 2): PQCOTA_DSN이 없어도 된다. 최신 칸이면
 // 지금 머지와 견주는데, 지금 머지는 이력을 읽어 만들므로 PQCOTA_DSN이 있고 이력을 열 수 있을 때만 견준다. 못 견주면 그 까닭을 남긴다.
-func buildReplay(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstreamOrg string, at int64) (*report.Result, report.ReplayDiff, string, error) {
+func buildReplay(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstreamOrg string, from, at int64) (*report.Result, report.ReplayDiff, string, error) {
 	var r *report.Result
 	var diff report.ReplayDiff
 	var notCompared string
 	err := withRecordStore(d, orgName, func(st mergedStore) error {
 		ctx := context.Background()
 		var err error
-		if r, err = report.BuildReplay(ctx, st, d, policy, at); err != nil {
+		if r, err = report.BuildReplayRange(ctx, st, d, policy, from, at); err != nil {
 			return err
 		}
-		if r.Replay.At != r.Replay.Head {
+		// 지금 머지와 견주는 것은 처음부터의 최신 칸뿐이다(구간 재현은 지금 머지와 견줄 대상이 아니다).
+		if r.Replay.At != r.Replay.Head || r.Replay.From != 1 {
 			return nil
 		}
 		uorg, err := upstream.OrgFor(upstreamOrg, orgName)
@@ -395,11 +396,24 @@ func printUnmigrated(w io.Writer, r *report.Result) {
 // printReplay — 재현 보고서의 머리말(이슈 #13): 어느 순번의 머지인지, 무엇을 읽지 않았는지, 최신 칸이면 지금 머지와의 차이.
 func printReplay(w io.Writer, r *report.Result, diff report.ReplayDiff, notCompared string) {
 	rv := r.Replay
-	fmt.Fprintf(w, "\n──────── ⑤ Replay — the merge as of commit %d of %d ────────\n", rv.At, rv.Head)
+	if rv.From > 1 {
+		fmt.Fprintf(w, "\n──────── ⑤ Replay — the merge of commits %d to %d (the ledger ends at %d) ────────\n", rv.From, rv.At, rv.Head)
+		f := rv.FromCommit
+		fmt.Fprintf(w, "  from commit %d: %s, %d row(s), recorded %s\n", f.Seq, f.Kind, f.RowsAdded, f.At.Format(time.RFC3339))
+	} else {
+		fmt.Fprintf(w, "\n──────── ⑤ Replay — the merge as of commit %d of %d ────────\n", rv.At, rv.Head)
+	}
 	c := rv.Commit
 	fmt.Fprintf(w, "  commit %d: %s, %d row(s), recorded %s\n", c.Seq, c.Kind, c.RowsAdded, c.At.Format(time.RFC3339))
-	if c.Kind == merge.CommitTransition {
-		fmt.Fprintln(w, "  this is the transition point: every record kept before v0.42.0, whose order was never recorded")
+	if rv.From == 1 && rv.FromCommit.Kind == merge.CommitTransition {
+		fmt.Fprintln(w, "  includes commit 1, the transition point: every record kept before v0.42.0, whose order was never recorded")
+	}
+	if rv.From > 1 {
+		fmt.Fprintln(w, "  only the absorbs and run links of these commits are replayed, with what they brought; removals and absorb exclusions "+
+			"apply as they stood at the last commit")
+		if len(rv.NoAbsorbInRange) > 0 {
+			fmt.Fprintf(w, "  no observation absorbed in this range: %s (not the same as never observed)\n", strings.Join(rv.NoAbsorbInRange, ", "))
+		}
 	}
 	writeIdentity(w, "  ", rv.Identity, rv.Version)
 	fmt.Fprintln(w, "  read-only: sessions, rereviews, finalizing and removals take the latest merge only")
@@ -422,8 +436,8 @@ func printReplay(w io.Writer, r *report.Result, diff report.ReplayDiff, notCompa
 
 // writeIdentity — 재현의 식별(결정 3). 둘이 같으면 같은 머지다.
 func writeIdentity(w io.Writer, indent string, id merge.ReplayIdentity, version string) {
-	fmt.Fprintf(w, "%sidentity: organization %s · commit %d · %s · %s · processing %s · declaration %s · policy %s · nodes %s · merge version %s\n",
-		indent, id.Org, id.Seq, id.VersionRule, id.ReplayRule, short(id.KeysDigest), short(id.DeclDigest), short(id.PolicyDigest),
+	fmt.Fprintf(w, "%sidentity: organization %s · commits %d-%d · %s · %s · processing %s · declaration %s · policy %s · nodes %s · merge version %s\n",
+		indent, id.Org, id.From, id.Seq, id.VersionRule, id.ReplayRule, short(id.KeysDigest), short(id.DeclDigest), short(id.PolicyDigest),
 		strings.Join(id.Nodes, ", "), version)
 }
 

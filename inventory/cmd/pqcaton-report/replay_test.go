@@ -49,7 +49,7 @@ func TestReplayReport(t *testing.T) {
 	absorbAs(t, led, st, "web-01", "a", 1700000100)
 	absorbAs(t, led, st, "web-01", "b", 1700000900)
 
-	r, diff, notCompared, err := buildReplay(d, nil, "local", "", 1)
+	r, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestReplayReport(t *testing.T) {
 	printMerged(&out, r, "local", "", "declaration.json")
 	printReplay(&out, r, diff, notCompared)
 	got := out.String()
-	for _, want := range []string{"Replay — the merge as of commit 1 of 2", "commit 1: absorb", "identity: organization local · commit 1 · ",
+	for _, want := range []string{"Replay — the merge as of commit 1 of 2", "commit 1: absorb", "identity: organization local · commits 1-1 · ",
 		"read-only", "the pqcota history is not read"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in\n%s", want, got)
@@ -90,17 +90,17 @@ func TestReplayReport(t *testing.T) {
 	}
 
 	// 최신 칸: PQCOTA_DSN이 없으면 견주지 않고 그렇다고 적는다. 있으면 지금 머지와 견준다.
-	latest, diff, notCompared, err := buildReplay(d, nil, "local", "", 2)
+	latest, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 2)
 	if err != nil || latest.Replay.At != 2 || diff.Compared || !strings.Contains(notCompared, upstream.DSNEnv) || opened != 0 {
 		t.Fatalf("the latest commit without the history: %+v %q %v", diff, notCompared, err)
 	}
 	t.Setenv(upstream.DSNEnv, secret)
-	if _, diff, notCompared, err := buildReplay(d, nil, "local", "", 2); err != nil || !diff.Compared || diff.Differs || notCompared != "" ||
+	if _, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 2); err != nil || !diff.Compared || diff.Differs || notCompared != "" ||
 		diff.CurrentVersion != latest.Replay.Version || opened != 1 {
 		t.Fatalf("the latest commit: %+v %q %v", diff, notCompared, err)
 	}
 	t.Setenv(upstream.DSNEnv, "")
-	if _, _, _, err := buildReplay(d, nil, "local", "", 3); !errors.Is(err, merge.ErrReplaySeq) {
+	if _, _, _, err := buildReplay(d, nil, "local", "", 1, 3); !errors.Is(err, merge.ErrReplaySeq) {
 		t.Fatalf("a commit past the ledger: %v", err)
 	}
 
@@ -114,7 +114,7 @@ func TestReplayReport(t *testing.T) {
 	out.Reset()
 	printTimeline(&out, tl, "declaration.json", "local")
 	got = out.String()
-	for _, want := range []string{"the ledger ends at commit 2", "slot 2-2", "identity: organization local · commit 2 · ",
+	for _, want := range []string{"the ledger ends at commit 2", "slot 2-2", "identity: organization local · commits 1-2 · ",
 		"commit 2 absorb, ", " · nodes web-01 · observations 2", "-timeline -before 2 declaration.json"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in\n%s", want, got)
@@ -137,7 +137,7 @@ func TestReplayTargetsComeFromTheRecordsThen(t *testing.T) {
 
 	d := decl.Declaration{Scope: []string{"web-01"}, Nodes: []decl.Node{{Name: "web-01"}}}
 	absorbAs(t, led, st, "web-01", "a", 1700000100)
-	before, _, _, err := buildReplay(d, nil, "local", "", 1)
+	before, _, _, err := buildReplay(d, nil, "local", "", 1, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,14 +147,14 @@ func TestReplayTargetsComeFromTheRecordsThen(t *testing.T) {
 	}
 	absorbAs(t, led, st, "node:ab12", "b", 1700000900) // fqdn web-01: 선언 노드의 새 별칭
 
-	after, _, _, err := buildReplay(d, nil, "local", "", 1)
+	after, _, _, err := buildReplay(d, nil, "local", "", 1, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if after.Replay.Version != before.Replay.Version || !reflect.DeepEqual(after.Replay.Identity, before.Replay.Identity) {
 		t.Fatalf("commit 1 changed after a later absorb: %+v → %+v", before.Replay.Identity, after.Replay.Identity)
 	}
-	second, _, _, err := buildReplay(d, nil, "local", "", 2)
+	second, _, _, err := buildReplay(d, nil, "local", "", 1, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestReplayIsNotComparedAcrossCommits(t *testing.T) {
 		absorbAs(t, led, st, "web-01", "b", 1700000900) // 두 조회 사이의 흡수
 		return memHistory{led}, nil
 	}
-	r, diff, notCompared, err := buildReplay(d, nil, "local", "", 1)
+	r, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,8 +202,51 @@ func TestReplayIsNotComparedAcrossCommits(t *testing.T) {
 
 	// 다시 최신 순번을 재현하면 같은 순번끼리 견준다.
 	openMergedHistory = func(string, string) (mergedHistory, error) { return memHistory{led}, nil }
-	if _, diff, notCompared, err := buildReplay(d, nil, "local", "", 2); err != nil || !diff.Compared || diff.Differs || notCompared != "" {
+	if _, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 2); err != nil || !diff.Compared || diff.Differs || notCompared != "" {
 		t.Fatalf("the same commit: %+v %q %v", diff, notCompared, err)
+	}
+}
+
+// IC-MG145 — **-from S -at E는 구간의 기록만으로 재현하고, 지금 머지와 견주지 않는다**(이슈 #14 요구 2 · 4, 결정 5). PQCOTA_DSN이
+// 있어도 이력을 열지 않는다. 보고서는 구간과 그 첫 줄 · 식별(commits S-E)을 적고, 제거 · 반영 제외는 끝 순번 기준이라고 밝힌다. 그
+// 보고서로는 세션을 열지 못한다. -from 1은 지금처럼 최신 칸을 지금 머지와 견준다.
+func TestReplayRangeReport(t *testing.T) {
+	t.Setenv(upstream.DSNEnv, "test")
+	t.Setenv(decision.DSNEnv, "test")
+	led, st := replayStores(t)
+	opened := 0
+	oh, os_ := openMergedHistory, openMergedStore
+	t.Cleanup(func() { openMergedHistory, openMergedStore = oh, os_ })
+	openMergedHistory = func(string, string) (mergedHistory, error) { opened++; return memHistory{led}, nil }
+	openMergedStore = func(context.Context, string, org.ID) (mergedStore, error) { return memMerge{st}, nil }
+	d := decl.Declaration{Scope: []string{"web-01"}, Nodes: []decl.Node{{Name: "web-01"}}}
+	absorbAs(t, led, st, "web-01", "a", 1700000100)
+	absorbAs(t, led, st, "web-01", "b", 1700000900)
+
+	r, diff, notCompared, err := buildReplay(d, nil, "local", "", 2, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Replay.From != 2 || r.Replay.At != 2 || diff.Compared || notCompared != "" || opened != 0 {
+		t.Fatalf("range %+v diff %+v %q, history opened %d time(s)", r.Replay.Identity, diff, notCompared, opened)
+	}
+	var out bytes.Buffer
+	printReplay(&out, r, diff, notCompared)
+	got := out.String()
+	for _, want := range []string{"the merge of commits 2 to 2 (the ledger ends at 2)", "from commit 2: absorb",
+		"identity: organization local · commits 2-2 · ", "apply as they stood at the last commit", "read-only"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in\n%s", want, got)
+		}
+	}
+	if _, err := review.FromReport(r, d, "local"); !errors.Is(err, merge.ErrReplayReadOnly) {
+		t.Fatalf("a session from a range replay: %v", err)
+	}
+	if _, diff, _, err := buildReplay(d, nil, "local", "", 1, 2); err != nil || !diff.Compared || opened != 1 {
+		t.Fatalf("from 1: %+v %v (opened %d)", diff, err, opened)
+	}
+	if _, _, _, err := buildReplay(d, nil, "local", "", 3, 2); !errors.Is(err, merge.ErrReplaySeq) {
+		t.Fatalf("from past the end: %v", err)
 	}
 }
 

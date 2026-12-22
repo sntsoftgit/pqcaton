@@ -287,6 +287,21 @@ merge as it was.
   conditions than then.
 - A replayed report is read-only: it cannot open a session or serve as the basis of a rereview, a finalization or a removal.
 
+From v0.43.0 a start commit given with `-from` replays only the records committed from that commit to the `-at` commit.
+
+```bash
+./bin/pqcaton-report -merged -from <start commit> -at <end commit> -org acme declaration.json
+```
+
+- It uses the observations absorbed in the range and the results, processing and detections they brought. A source first absorbed
+  before the range keeps its results, and its run links up to the end commit are included. Processing and detections are only those
+  made under the processing conditions of the absorbs in the range.
+- Removals and absorb exclusions apply as they stood at the end commit, so an item removed before the range does not come back.
+- Target nodes with nothing absorbed in the range are listed apart as "no observation absorbed in this range", which is not the same
+  as a node never observed.
+- A range replay is not compared with the latest merge and does not read the history. `-from 1` is the same as leaving `-from` out.
+  Commit 1 holds every record from before the transition, so those records cannot be split into ranges.
+
 ### When the record store and the pqcota history do not belong together
 
 `the pqcaton record store and the pqcota history do not belong together` means that a number the record store points to is another

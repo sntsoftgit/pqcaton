@@ -256,6 +256,97 @@ func (r *Rows) At(n int64) (*Rows, error) {
 	return out, nil
 }
 
+// Range — 장부 순번 from ~ to 구간의 기록만으로 만든 사본(이슈 #14 결정 1). 먼저 [Rows.At](to)로 자른 뒤 다음처럼 거른다.
+//
+//   - 흡수: 흡수 행의 순번이 from ~ to인 것. 전환 전 행(순번 0)은 장부 1번 칸의 기록이므로 1로 본다.
+//   - 흡수한 원천 · 보존 관측 메타: 위 흡수의 관측 번호에 딸린 것.
+//   - 원천 결과: 위 흡수가 가져온 원천의 것을 to까지 모두(처음 쓴 순번으로 거르지 않는다).
+//   - 실행 출처 연결: 위 흡수가 가져온 원천의 것을 to까지 모두(결정 2), 그리고 from ~ to에 커밋된 것(아직 흡수하지 않은 원천의 연결도
+//     사건으로 구간에 든다. 그래야 from = 1이면 At(to)와 같다). 이것은 기록 사본의 뜻이다. 머지를 계산할 때는 [Build]가 대상 노드의
+//     결과가 없는 연결을 빼므로(restrict), 결과 없는 원천의 연결은 머지 항목 · 버전에 들지 않는다.
+//   - 처리 · 검출: 위 흡수가 가져온 (원천, 그 흡수의 처리 조건) 짝의 것을 to까지 모두.
+//   - 제거와 그 취소, 반영 제외와 그 취소: to까지 전부(그 시점에 유효한 것을 건다).
+//   - 보존 원문(원천 결과 · 스냅샷의 목록): to까지 전부. 근거가 되는 것은 검출 행이고 원문 목록은 원문을 읽을 수 있는지만 알리므로,
+//     구간 밖 원천의 원문이 구간의 근거가 되지는 않는다. 구간 전에 옛 통신 키로 쓴 제거를 옮기려면 그 범위의 원천 결과 원문이
+//     필요하다(이슈 #14 검토).
+//   - 장부 줄: from ~ to.
+//
+// from = 1이면 At(to)와 같다. from · to는 장부에 있는 순번이어야 하고 from ≤ to다. 아니면 ErrReplaySeq다.
+func (r *Rows) Range(from, to int64) (*Rows, error) {
+	if from > to || !r.hasCommit(from) || !r.hasCommit(to) {
+		return nil, ErrReplaySeq
+	}
+	cut, err := r.At(to)
+	if err != nil {
+		return nil, err
+	}
+	slot := func(seq int64) int64 { return max(seq, 1) }
+	obs := map[int64]bool{}
+	pairs := map[procKey]bool{}
+	sources := map[SourceID]bool{}
+	var absorptions []Absorption
+	for _, a := range cut.Absorptions {
+		if slot(cut.seq.absorptions[a.Seq]) < from {
+			continue
+		}
+		absorptions = append(absorptions, a)
+		obs[a.Seq] = true
+	}
+	pkOf := map[int64]string{}
+	for _, a := range absorptions {
+		pkOf[a.Seq] = a.ProcessingKey
+		if a.Reason == ReasonLegacy {
+			pkOf[a.Seq] = LegacyProcessingKey
+		}
+	}
+	var absorbed []AbsorbedSource
+	for _, x := range cut.AbsorbedSources {
+		if obs[x.Seq] {
+			absorbed = append(absorbed, x)
+			sources[x.Source] = true
+			pairs[procKey{x.Source, pkOf[x.Seq]}] = true
+		}
+	}
+	out := &Rows{Head: to, seq: cut.seq, Absorptions: absorptions, AbsorbedSources: absorbed, Removals: cut.Removals,
+		AbsorbExclusions: cut.AbsorbExclusions, PreservedSourceIDs: cut.PreservedSourceIDs,
+		PreservedSnapshotDigests: cut.PreservedSnapshotDigests, PreservedSnapshotDigestsV2: cut.PreservedSnapshotDigestsV2}
+	for _, x := range cut.Results {
+		if sources[x.Source] {
+			out.Results = append(out.Results, x)
+		}
+	}
+	for _, x := range cut.Processing {
+		if pairs[procKey{x.Source, x.ProcessingKey}] {
+			out.Processing = append(out.Processing, x)
+		}
+	}
+	for _, x := range cut.Detections {
+		if pairs[procKey{x.Source, x.ProcessingKey}] {
+			out.Detections = append(out.Detections, x)
+		}
+	}
+	for _, x := range cut.RunSources {
+		if sources[x.Source] || slot(cut.seq.runSources[runKey{x.RunID, x.Source}]) >= from {
+			out.RunSources = append(out.RunSources, x)
+		}
+	}
+	for _, x := range cut.Observations {
+		if obs[x.Seq] {
+			out.Observations = append(out.Observations, x)
+		}
+	}
+	for _, c := range cut.Commits {
+		if c.Seq >= from {
+			out.Commits = append(out.Commits, c)
+		}
+	}
+	return out, nil
+}
+
+func (r *Rows) hasCommit(seq int64) bool {
+	return slices.ContainsFunc(r.Commits, func(c CommitRecord) bool { return c.Seq == seq })
+}
+
 // CommitTargets — 장부 줄 하나가 더한 기록이 가리키는 노드 · 관측 번호 · 항목(이슈 #13 요구 2). 전환 줄은 비어 있다(그 전의 기록 전부라
 // 하나하나 들지 않는다).
 type CommitTargets struct {

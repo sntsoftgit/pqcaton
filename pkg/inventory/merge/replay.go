@@ -20,9 +20,12 @@ import (
 // 과거 머지 재현(이슈 #13 결정 2 · 3 · 4 · 7). 순번 N의 머지는 장부 순번이 N 이하인 기록만으로 [Build]가 만든 머지다. 이력은 읽지
 // 않는다: 이력을 확인하지 못했을 때의 Build와 같다. 그래서 최신 칸(N = Head)의 재현은 지금 머지와 다를 수 있다. 지금 머지가 이력으로
 // 대상 노드를 넓혔거나 옛 통신 키를 이력의 원문으로 옮겼을 때다. 그 차이는 보고서가 표시한다.
+//
+// 구간 재현(이슈 #14): 순번 S ~ E의 머지는 [Rows.Range](S, E)의 기록으로 만든 머지다. S = 1이면 순번 E의 재현과 같다.
 
 // ReplayRule — 재현 계산식의 판. 같은 기록 · 같은 순번 · 같은 조건이면 같은 판에서는 같은 머지가 나온다.
-const ReplayRule = "pqcaton-merge-replay/v1"
+// v2(이슈 #14): 식별에 시작 순번(From)이 들고, 구간 재현을 더했다. 1 ~ N은 v1의 순번 N 재현과 같은 머지다.
+const ReplayRule = "pqcaton-merge-replay/v2"
 
 // ErrReplayNoHistory — 재현은 이력을 읽지 않는다. 재현한 머지의 [View.Check]는 이 까닭으로 「확인하지 않음」이다.
 var ErrReplayNoHistory = errors.New("a replayed merge does not read the pqcota history")
@@ -31,7 +34,8 @@ var ErrReplayNoHistory = errors.New("a replayed merge does not read the pqcota h
 // 정한 선언 · 정책 파일의 지문이고, 보고서가 채운다.
 type ReplayIdentity struct {
 	Org          org.ID   `json:"org"`
-	Seq          int64    `json:"seq"`
+	From         int64    `json:"from"` // 시작 순번(1이면 처음부터)
+	Seq          int64    `json:"seq"`  // 끝 순번
 	VersionRule  string   `json:"version_rule"`
 	ReplayRule   string   `json:"replay_rule"`
 	KeysDigest   string   `json:"keys_digest"`
@@ -55,10 +59,16 @@ func KeysDigest(k Keys) string {
 // 세션 · 재검토 · 확정은 보고서 층에서 거절한다.
 type ReplayView struct {
 	*View
-	At       int64        // 재현한 순번
-	Head     int64        // 읽은 시점의 마지막 순번
-	Commit   CommitRecord // 순번 At의 장부 줄(At이 0이면 빈 값)
-	Identity ReplayIdentity
+	From   int64        // 시작 순번(1이면 처음부터)
+	At     int64        // 재현한 순번(끝 순번)
+	Head   int64        // 읽은 시점의 마지막 순번
+	Commit CommitRecord // 순번 At의 장부 줄(At이 0이면 빈 값)
+	// FromCommit — 순번 From의 장부 줄. From이 1이고 그 줄이 전환(transition)이면 전환 전 기록 전부가 구간에 든다(결정 6).
+	FromCommit CommitRecord
+	// NoAbsorbInRange — 대상 노드 가운데 구간 안에 흡수가 하나도 없는 노드(정렬, 이슈 #14 결정 3). 「한 번도 관측되지 않음」과 가르려고
+	// 따로 둔다. From이 1이면 「순번 At까지 흡수가 없음」이다.
+	NoAbsorbInRange []string
+	Identity        ReplayIdentity
 }
 
 // NodesAt — 재현할 순번까지로 좁힌 기록에서 대상 노드를 고른다(이슈 #13 검토). 대상을 전체 기록에서 고르면, 나중에 흡수한 결과가
@@ -73,23 +83,41 @@ func FixedNodes(nodes []string) NodesAt {
 // BuildAt — 순번 at의 머지를 재현한다. 대상 노드는 nodes가 순번 at까지의 기록에서 고르고, 처리 조건은 호출하는 쪽이 정한다(이력으로
 // 넓히지 않는다). at이 장부에 없으면 ErrReplaySeq다.
 func BuildAt(ctx context.Context, store Store, at int64, nodes NodesAt, keys Keys) (*ReplayView, error) {
+	return BuildRange(ctx, store, 1, at, nodes, keys)
+}
+
+// BuildRange — 장부 순번 from ~ to 구간의 기록으로 머지를 재현한다(이슈 #14). 기록은 [Rows.Range]로 고르고, 대상 노드는 nodes가
+// **순번 to까지의 기록**에서 고른다(구간 사본이 아니다: from = 1이면 BuildAt(to)와 같다). 열람 전용이다. from · to가 장부에 없거나
+// from > to면 ErrReplaySeq다.
+func BuildRange(ctx context.Context, store Store, from, to int64, nodes NodesAt, keys Keys) (*ReplayView, error) {
 	all, err := store.Rows(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return buildAt(ctx, store, all, at, nodes, keys)
+	return buildRange(ctx, store, all, from, to, nodes, keys)
 }
 
 func buildAt(ctx context.Context, store Store, all *Rows, at int64, nodes NodesAt, keys Keys) (*ReplayView, error) {
+	return buildRange(ctx, store, all, 1, at, nodes, keys)
+}
+
+func buildRange(ctx context.Context, store Store, all *Rows, from, at int64, nodes NodesAt, keys Keys) (*ReplayView, error) {
 	// 재현할 수 있는 것은 장부의 줄이다. 전환 전의 기록(순번 0으로 읽음)만 따로 재현하지 않는다: 그 기록은 전환 줄(순번 1)의 칸이다.
 	if !slices.ContainsFunc(all.Commits, func(c CommitRecord) bool { return c.Seq == at }) {
 		return nil, fmt.Errorf("%w: %d (the ledger ends at %d)", ErrReplaySeq, at, all.Head)
+	}
+	if !slices.ContainsFunc(all.Commits, func(c CommitRecord) bool { return c.Seq == from }) || from > at {
+		return nil, fmt.Errorf("%w: from %d to %d (the ledger ends at %d)", ErrReplaySeq, from, at, all.Head)
 	}
 	cut, err := all.At(at)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %d (the ledger ends at %d)", ErrReplaySeq, at, all.Head)
 	}
-	v, err := Build(ctx, &atStore{Store: store, rows: cut}, Unreachable(store.Org(), ErrReplayNoHistory), nodes(cut), keys)
+	rows, err := all.Range(from, at)
+	if err != nil {
+		return nil, fmt.Errorf("%w: from %d to %d (the ledger ends at %d)", ErrReplaySeq, from, at, all.Head)
+	}
+	v, err := Build(ctx, &atStore{Store: store, rows: rows}, Unreachable(store.Org(), ErrReplayNoHistory), nodes(cut), keys)
 	if err != nil {
 		return nil, err
 	}
@@ -102,11 +130,23 @@ func buildAt(ctx context.Context, store Store, all *Rows, at int64, nodes NodesA
 	mark(v.Merged.Items)
 	mark(v.Merged.Removed)
 	mark(v.Merged.Held)
-	r := &ReplayView{View: v, At: at, Head: all.Head, Identity: ReplayIdentity{Org: store.Org(), Seq: at, VersionRule: VersionRule,
-		ReplayRule: ReplayRule, KeysDigest: KeysDigest(keys), Nodes: slices.Clone(v.Nodes)}}
+	r := &ReplayView{View: v, From: from, At: at, Head: all.Head, Identity: ReplayIdentity{Org: store.Org(), From: from, Seq: at,
+		VersionRule: VersionRule, ReplayRule: ReplayRule, KeysDigest: KeysDigest(keys), Nodes: slices.Clone(v.Nodes)}}
+	absorbed := map[string]bool{}
+	for _, a := range rows.Absorptions {
+		absorbed[a.NodeID] = true
+	}
+	for _, n := range v.Nodes {
+		if !absorbed[n] {
+			r.NoAbsorbInRange = append(r.NoAbsorbInRange, n)
+		}
+	}
 	for _, c := range all.Commits {
 		if c.Seq == at {
 			r.Commit = c
+		}
+		if c.Seq == from {
+			r.FromCommit = c
 		}
 	}
 	// 표지는 View에도 둔다: View만 떼어 보고서를 만들어도(report.FromMerge) 재현이라는 것이 따라간다.
