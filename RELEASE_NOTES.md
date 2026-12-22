@@ -74,6 +74,59 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
+## v0.43.0: Replaying the merge over a range of the commit ledger (2026-12-22)
+
+**Apache-2.0 conversion: 2030-12-22** (four years from the release date)
+
+**Goal**: The replay of v0.42.0 only went from the start to commit N. It now also takes a start commit, makes the merge from the
+records committed in between and reconciles it with the declaration ([#14](https://github.com/sntsoftgit/pqcaton/issues/14)).
+
+### What changes for the receiving side
+
+- **From v0.42.0, only install the new commands.** pqcota stays at v0.29.0 ([version table](docs/compatibility.md)), and the tables
+  and rights of the record store do not change, so `prepare-store` is not run again. When upgrading straight from v0.41.0 or earlier,
+  do the transition in [the v0.42.0 section](#v0420-a-commit-ledger-and-timeline-to-replay-the-merge-in-record-order-2026-12-20)
+  first; the `prepare-store` of v0.43.0 can be used for it.
+- **The merge itself does not change.** Merge versions, items, sessions and plans stay the same, so open sessions go on as they are.
+- **The identity of a replay changes.** It now includes the start commit, and the replay rule becomes `pqcaton-merge-replay/v2`. The
+  identity line of the report and the timeline reads `commits S-E` instead of `commit N`. Do not compare an identity noted down with
+  v0.42.0 against one from v0.43.0 as is; replay the same commit again and compare that. The replay of commit N is the same merge as
+  in v0.42.0.
+- **Library**: no signature of an existing interface or function changed.
+  - `merge.ReplayIdentity` gains `From`, and `merge.ReplayView` gains `From`, `FromCommit` and `NoAbsorbInRange`.
+  - Added: `merge.Rows.Range`, `merge.BuildRange`, `report.BuildReplayRange`.
+  - Range replays, too, are supported on the provided stores (`merge.MemStore` and `PgStore`) only.
+
+### What was built
+
+- **Range replay**: `pqcaton-report -merged -from <start commit> -at <end commit>` makes the merge from the observations absorbed in
+  between and the results, processing and detections they brought. A source first absorbed before the range keeps its results.
+  Processing and detections are only those made under the processing conditions of the absorbs in the range. `-from 1` is the same as
+  leaving `-from` out.
+- **Removals and absorb exclusions apply as they stood at the end commit.** An item removed before the range does not come back, and a
+  removal cancelled inside the range is lifted.
+- **Run source links** of the sources the absorbs in the range use are all included up to the end commit, so a source linked before the
+  range and absorbed again in it keeps its run.
+- **Target nodes with nothing absorbed in the range** are listed apart from nodes never observed.
+- **Read-only**: a range replay, too, cannot open a session or be used to rereview, finalize or remove.
+- New cases IC-MG138 to IC-MG145.
+
+### Worth knowing
+
+- **Records from before the transition cannot be split into ranges.** They are all in ledger commit 1: `-from 1` includes all of them
+  and `-from 2` or later none. The results used by absorbs in the range, and the removals and exclusions in force at the end commit,
+  still apply.
+- **A range replay is not compared with the latest merge.** To see what differs between two points, replay each with `-at` and compare.
+- The processing conditions are today's policy, as with the replay of v0.42.0.
+- **The demo was not run end to end** (the end-to-end column of the version table says "not run").
+
+### Checked
+
+- The whole test suite and the Postgres tests, one package at a time, passed. The case, prose and documentation gates passed.
+- The results are reported with the summary of the release gate (`make release-check`) when asking for release approval.
+
+---
+
 ## v0.42.0: A commit ledger and timeline to replay the merge in record order (2026-12-20)
 
 **Apache-2.0 conversion: 2030-12-20** (four years from the release date)
