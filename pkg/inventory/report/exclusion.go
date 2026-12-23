@@ -17,6 +17,10 @@ import (
 func WriteExclusion(w io.Writer, indent string, x merge.ExclusionStatus, note string) {
 	fmt.Fprintf(w, "%sexclusion %d · node %s · observation %d%s: %s - %q by %s at %s\n", indent, x.Seq, x.NodeID, x.ObservationSeq, note,
 		x.NotReproduced, x.Reason, x.Operator, x.At.UTC().Format(time.RFC3339))
+	if x.Absorbable {
+		fmt.Fprintf(w, "%s  this observation can be absorbed now: absorbing no longer needs the policy it was loaded under. "+
+			"The exclusion still applies until it is cancelled (pqcaton-decide cancel-exclusion %d)\n", indent, x.Seq)
+	}
 	for i, t := range x.Targets {
 		now := t.Judgment
 		if i < len(x.Now) {

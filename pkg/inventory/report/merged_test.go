@@ -22,10 +22,12 @@ import (
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/reconcile"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
 )
 
 func mAt(sec int64) *timestamppb.Timestamp { return timestamppb.New(time.Unix(sec, 0).UTC()) }
@@ -595,10 +597,9 @@ func TestMergedReportShowsExclusions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	put := func(prefix string, pol merge.Policy, rs ...*discoveryv1.CollectionResult) int64 {
+	put := func(prefix, ruleset string, rs ...*discoveryv1.CollectionResult) int64 {
 		t.Helper()
-		if _, err := ingest.IngestWith(rs, ingest.IngestOptions{SnapshotPrefix: prefix, RulesetVersion: normalize.RulesetVersion,
-			Store: led, AssetPolicy: pol.Policy}); err != nil {
+		if _, err := ingest.IngestWith(rs, ingest.IngestOptions{SnapshotPrefix: prefix, RulesetVersion: ruleset, Store: led}); err != nil {
 			t.Fatal(err)
 		}
 		obs, err := led.Observations("web-01")
@@ -607,25 +608,17 @@ func TestMergedReportShowsExclusions(t *testing.T) {
 		}
 		return obs[len(obs)-1].Seq
 	}
-	path := filepath.Join(t.TempDir(), "gone.csv")
-	if err := os.WriteFile(path, []byte("action,runtime,lib,app_key,note\nexclude,openssl,libzzz*,*,x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gone, err := merge.LoadPolicy(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := (&merge.Absorber{Store: s, Ledger: led}).Absorb(ctx, put("a", merge.Policy{},
+	if _, err := (&merge.Absorber{Store: s, Ledger: led}).Absorb(ctx, put("a", normalize.RulesetVersion,
 		mOpenssl("web-01", nil, 1700000100, "libcrypto", "libfoo", "libz"), mNet("web-01", 1700000100, "10.0.0.2:443"))); err != nil {
 		t.Fatal(err)
 	}
 	// 다른 기준 단위도 libz를 본다. 제외한 뒤에도 이 단위 덕분에 검출로 남지만, 대신할 결과가 없는 단위의 근거는 섞이지 않아야 한다.
 	second := mOpenssl("web-01", nil, 1700000200, "libz")
 	second.Envelope.CollectorId = "openssl-collector-b"
-	if _, err := (&merge.Absorber{Store: s, Ledger: led}).Absorb(ctx, put("b", merge.Policy{}, second)); err != nil {
+	if _, err := (&merge.Absorber{Store: s, Ledger: led}).Absorb(ctx, put("b", normalize.RulesetVersion, second)); err != nil {
 		t.Fatal(err)
 	}
-	seq := put("x", gone, mOpenssl("web-01", nil, 1700000900, "libcrypto"), mNet("web-01", 1700000900, "10.0.0.2:443"))
+	seq := put("x", "pqcota-enrich/v3", mOpenssl("web-01", nil, 1700000900, "libcrypto"), mNet("web-01", 1700000900, "10.0.0.2:443"))
 	d := webDecl("libcrypto")
 	d.Edges = []decl.Edge{{Src: "web-01", Dst: "db-01", Port: 443, Proto: "TLS"}}
 	r, err := report.BuildMerged(ctx, s, led, d, nil)
@@ -666,5 +659,56 @@ func TestMergedReportShowsExclusions(t *testing.T) {
 	ed := edgeOf(t, r, "db-01", 443)
 	if ed.State != reconcile.Unobserved || r.EdgeSides[ed.Key].Client != report.SideNewerExcluded || r.EdgeSides[ed.Key].Server != report.SideNoResult {
 		t.Fatalf("443 %+v, sides %+v", ed, r.EdgeSides[ed.Key])
+	}
+}
+
+// IC-MG158 — **관리 여부를 모르는 자산은 결론은 낼 수 있어도 계획에는 넣지 못한다(이슈 #15 결정 4).** 머지에서 UNKNOWN으로 읽힌 자산은
+// 대조에서 관측된 상태로 남고, 세션에서 필수 판정이다. 계획에 넣은 확정은 management-unknown으로 막히고 남은 일에도 같은 사유로
+// 나온다. 계획에서 빼면 확정한다.
+func TestUnknownManagementCannotBePlanned(t *testing.T) {
+	d := webDecl("libssl")
+	r := mergedFrom(t, d, mOpenssl("web-01", nil, 1700000100, "libssl"))
+	for i := range r.Merge.Merged.Items {
+		it := &r.Merge.Merged.Items[i]
+		it.Managed, it.Management = false, merge.ManagementUnknown
+		for j := range it.Evidence {
+			it.Evidence[j].Management, it.Evidence[j].Detection.Managed = merge.ManagementUnknown, false
+		}
+	}
+	r, err := report.FromMerge(r.Merge, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := assetOf(t, r, "web-01", "libssl"); a.State != reconcile.Confirmed || a.Managed != reconcile.ManagementUnknown {
+		t.Fatalf("libssl %s %s", a.State, a.Managed)
+	}
+	b, err := review.FromMerged(r, d, "local", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sf := b.Session
+	i := slices.IndexFunc(sf.Items, func(it review.Item) bool { return strings.HasSuffix(it.ID, "/libssl") })
+	if i < 0 || !sf.Items[i].Mandatory {
+		t.Fatalf("items %+v", sf.Items)
+	}
+	for pol := range sf.PolicyDecisions {
+		sf.PolicyDecisions[pol] = "replace"
+	}
+	for j := range sf.Items {
+		sf.Items[j].Conclusion = "kept"
+	}
+	sf.Reviewer, sf.Signature = "kim", "sig"
+	if _, err := review.Finalize(sf); err != nil {
+		t.Fatalf("a conclusion alone: %v", err)
+	}
+	it := &sf.Items[i]
+	it.Plan, it.Level, it.Kind, it.TargetAlgorithm = true, "L2", "REMEDIATION_KIND_CONFIG_ONLY", "ML-KEM (FIPS 203)"
+	if _, err := review.Finalize(sf); err == nil || !strings.Contains(err.Error(), "asset-scope policy manages it is unknown") {
+		t.Fatalf("a plan with it: %v", err)
+	}
+	if p := review.Pending(sf); !slices.ContainsFunc(p, func(m decision.Missing) bool {
+		return m.Reason == decision.PlanManagementUnknown && m.Subject == it.ID
+	}) {
+		t.Fatalf("pending %+v", p)
 	}
 }

@@ -81,7 +81,7 @@ func mergedReport(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstre
 
 // mergedError — 이 리포의 패키지가 만든 문장은 그대로, 드라이버 오류는 연결 정보 없는 분류로.
 func mergedError(err error) error {
-	for _, known := range []error{merge.ErrSchemaNotReady, merge.ErrOrgMismatch, merge.ErrHistoryChanged, merge.ErrHistoryMismatch,
+	for _, known := range []error{merge.ErrSchemaNotReady, merge.ErrSchemaNeedsTransition, merge.ErrOrgMismatch, merge.ErrHistoryChanged, merge.ErrHistoryMismatch,
 		report.ErrMergeOrg, decision.ErrRLSInert, org.ErrEmpty} {
 		if errors.Is(err, known) {
 			return err
@@ -136,6 +136,10 @@ func warnMerged(r *report.Result) {
 	if n := r.UnabsorbedCount(); n > 0 {
 		fmt.Fprintf(os.Stderr, "⚠ %d observation(s) in the pqcota history are not absorbed yet; this session cannot be finalized "+
 			"until they are (pqcaton-decide absorb), then rereview\n", n)
+	}
+	if n := len(r.Unreprocessed()); n > 0 {
+		fmt.Fprintf(os.Stderr, "⚠ %d absorbed observation(s) are not reprocessed yet, so the current policy cannot be applied to them; this session "+
+			"cannot be finalized until they are (pqcaton-decide reprocess, or absorb if their originals are only in the pqcota history), then rereview\n", n)
 	}
 	warnExclusions(r)
 	if n := len(r.UnmigratedRemovals()); n > 0 {

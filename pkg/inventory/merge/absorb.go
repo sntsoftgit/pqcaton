@@ -34,7 +34,7 @@ type Ledger interface {
 	Org() org.ID
 }
 
-// Policy — 운영자가 가진 자산 스코프 정책 하나. 처리 조건을 재현하는 후보다.
+// Policy — 운영자가 가진 자산 스코프 정책 하나.
 type Policy struct {
 	Path   string
 	SHA256 string // 파일 내용의 해시
@@ -72,11 +72,9 @@ var ErrOrgMismatch = errors.New("the upstream history and the merge store belong
 // 다시 읽는 규칙(설계안 5.6)은 머지 계산 단계에서 붙인다.
 var ErrLedgerChanged = errors.New("the upstream history changed while the observation was being read")
 
-// UnretriedNotice — 재현하지 못한 채 흡수한 관측은 맞는 정책을 나중에 주어도 다시 처리하지 않는다(설계안 5.9).
-// 같은 결과를 다시 적재하라고 하지 않는다: 같은 결과 · 같은 조건의 재적재는 상류가 기존 관측을 돌려준다.
-const UnretriedNotice = "observation %d was absorbed earlier without reproducing its processing conditions; " +
-	"this version does not retry the same observation. Collect and ingest a new observation, " +
-	"then absorb it with the matching policy file"
+// UnretriedNotice — 처리하지 못한 채 흡수한 관측을 지금은 처리할 수 있다. 흡수는 같은 관측을 다시 처리하지 않는다. 재처리가 한다.
+const UnretriedNotice = "observation %d was absorbed earlier without being processed, and this version can process it: " +
+	"run pqcaton-decide reprocess"
 
 // Outcome — 관측 하나를 흡수한 결과.
 type Outcome struct {
@@ -84,8 +82,10 @@ type Outcome struct {
 	Absorbed   bool // 이번에 썼다
 	Reproduced bool
 	Reason     string
-	// Unretried — 이미 재현 실패로 흡수돼 있는데, 지금 가진 정책으로는 재현할 수 있었다. 다시 처리하지 않았다.
+	// Unretried — 이미 처리하지 못한 채 흡수돼 있는데 지금은 처리할 수 있다. 재처리하지 않았다.
 	Unretried bool
+	// Refilled — 이미 흡수한 관측의 원문을 이력에서 채웠다. Reprocessed — 채운 원문으로 이어서 다시 처리했다.
+	Refilled, Reprocessed bool
 	// Excluded — 반영 제외가 유효해 건너뛰었다. 흡수한 것도 이미 흡수된 것도 아니다.
 	Excluded bool
 }
@@ -102,9 +102,12 @@ func (o Outcome) Notice() string {
 type Absorber struct {
 	Store  Store
 	Ledger Ledger
-	// Policies — 운영자가 명시한 정책 파일들. 정책 없이 적재한 관측은 언제나 재현된다(빈 정책 후보가 늘 있다).
-	// `.prev`는 자동으로 넣지 않는다 - 운영자가 명시해야 후보가 된다.
+	// Policies — 쓰지 않는다(이슈 #15). 흡수는 정책과 무관하게 모든 자산을 기록하고, 정책은 머지를 읽을 때 적용한다. 받던 쪽이 그대로
+	// 컴파일되도록 남겨 둔다.
 	Policies []Policy
+	// DeferReprocess — 원문을 채운 관측을 이어서 재처리하지 않고 Outcome.Refilled로만 알린다. 여러 노드를 흡수하는 쪽이 끝에서
+	// [Reprocess]를 한 번 불러 커밋을 하나로 만든다.
+	DeferReprocess bool
 }
 
 // sameOrg — 원장과 저장소의 조직이 같은가. 흡수의 첫 일이다.
@@ -166,7 +169,42 @@ func (a *Absorber) AbsorbNode(ctx context.Context, node string) ([]Outcome, erro
 		}
 		out = append(out, oc)
 	}
-	return out, nil
+	return out, a.reprocessRefilled(ctx, out)
+}
+
+// reprocessRefilled — 이력에서 원문을 채운 관측을 이어서 다시 처리한다(커밋 하나). 원문을 채우는 커밋과 따로이므로, 여기서 멈추면 뒤에
+// [Reprocess]가 마저 한다.
+func (a *Absorber) reprocessRefilled(ctx context.Context, out []Outcome) error {
+	var seqs []int64
+	for _, o := range out {
+		if o.Refilled {
+			seqs = append(seqs, o.Seq)
+		}
+	}
+	if a.DeferReprocess || len(seqs) == 0 {
+		return nil
+	}
+	if _, err := Reprocess(ctx, a.Store, seqs...); err != nil {
+		return fmt.Errorf("the originals were filled in from the history, but reprocessing them failed: %w", err)
+	}
+	rows, err := a.Store.Rows(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range out {
+		if out[i].Refilled && rows.linked(out[i].Seq) {
+			out[i].Reprocessed, out[i].Unretried = true, false
+			if out[i].Reason != ReasonLegacy {
+				out[i].Reproduced, out[i].Reason = true, ""
+			}
+		}
+	}
+	return nil
+}
+
+// linked — 관측 seq를 정책 없이 처리한 연결이 있는가.
+func (r *Rows) linked(seq int64) bool {
+	return slices.ContainsFunc(r.Processed, func(l ProcessedObservation) bool { return l.Seq == seq })
 }
 
 // Absorb — 관측 하나를 흡수한다. 이미 흡수돼 있으면 아무것도 쓰지 않는다. 같은 번호의 기록이 다른 관측의 것이면
@@ -192,7 +230,13 @@ func (a *Absorber) Absorb(ctx context.Context, seq int64) (Outcome, error) {
 	if err := CheckHistory(ctx, a.Store, a.Ledger, []string{obs.NodeID}); err != nil {
 		return Outcome{}, err
 	}
-	return a.absorb(ctx, seq)
+	oc, err := a.absorb(ctx, seq)
+	if err != nil {
+		return Outcome{}, err
+	}
+	out := []Outcome{oc}
+	err = a.reprocessRefilled(ctx, out)
+	return out[0], err
 }
 
 // absorb — [Absorber.Absorb]에서 이력 검사를 뺀 것. 부르는 쪽이 그 노드로 [CheckHistory]를 먼저 불렀어야 한다.
@@ -208,13 +252,17 @@ func (a *Absorber) absorb(ctx context.Context, seq int64) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
+	before, err := a.Store.Rows(ctx)
+	if err != nil {
+		return Outcome{}, err
+	}
 	wrote, err := a.Store.Absorb(ctx, in)
 	if err != nil {
 		return Outcome{}, err
 	}
 	oc := Outcome{Seq: seq, Absorbed: wrote, Reproduced: in.Absorption.Reproduced, Reason: in.Absorption.Reason}
 	if !wrote {
-		// 이미 흡수됨: 그때의 기록을 돌려준다. 그때 재현하지 못했는데 지금은 할 수 있으면 알린다.
+		// 이미 흡수됨: 그때의 기록을 돌려준다. 그때 처리하지 못했고 그 뒤 재처리하지도 않았는데 지금은 할 수 있으면 알린다.
 		rows, err := a.Store.Rows(ctx)
 		if err != nil {
 			return Outcome{}, err
@@ -223,10 +271,19 @@ func (a *Absorber) absorb(ctx context.Context, seq int64) (Outcome, error) {
 		if i >= 0 {
 			was := rows.Absorptions[i]
 			oc.Reproduced, oc.Reason = was.Reproduced, was.Reason
-			oc.Unretried = !was.Reproduced && in.Absorption.Reproduced
+			oc.Unretried = !was.Reproduced && in.Absorption.Reproduced && !rows.linked(seq)
+			if !was.Reproduced && was.Reason != ReasonLegacy && rows.linked(seq) {
+				oc.Reproduced, oc.Reason = true, "" // 흡수할 때는 처리하지 못했으나 그 뒤 재처리했다
+			}
+			oc.Refilled = rows.preserves(seq) && !before.preserves(seq)
 		}
 	}
 	return oc, nil
+}
+
+// preserves — 관측 seq의 보존 자료가 있는가.
+func (r *Rows) preserves(seq int64) bool {
+	return slices.ContainsFunc(r.Observations, func(o PreservedObservation) bool { return o.Seq == seq })
 }
 
 // input — 원장에서 관측 하나의 행을 만든다. 저장소에는 아직 쓰지 않는다.
@@ -252,14 +309,14 @@ func (a *Absorber) input(obs *history.Observation) (*AbsorbInput, error) {
 		if err != nil {
 			return nil, err
 		}
-		// 스냅샷을 원천 결과 하나처럼 기록한다(LegacyHashRule). 정책이 뺀 근거는 옛 스냅샷에 없으므로 관리 근거와 통신만 남는다.
+		// 스냅샷을 원천 결과 하나처럼 기록한다(LegacyHashRule). 적재할 때 정책이 뺀 자산은 옛 스냅샷에 없고 수만 있다.
 		// 이력이 v2를 저장했으면 v2로 식별한다: v1이 같고 v2가 다른 스냅샷의 검출이 한 근거로 접히지 않는다.
 		id := LegacySourceOf(abs.SnapshotDigest, pres.Observation.SnapshotDigestV2)
-		ds := snapshotDetections(eng, snap, snap.NodeID, id, LegacyProcessingKey)
+		ds := snapshotDetections(eng, snap, snap.NodeID, id, UnfilteredLegacyKey)
 		return &AbsorbInput{Absorption: abs, Sources: []SourceID{id},
 			Results:    []ResultRecord{{Source: id, NodeID: obs.NodeID}},
-			Processing: []ProcessingRecord{{Source: id, ProcessingKey: LegacyProcessingKey, Ruleset: obs.RulesetVersion, Detections: len(ds)}},
-			Detections: ds, Preserved: pres}, nil
+			Processing: []ProcessingRecord{{Source: id, ProcessingKey: UnfilteredLegacyKey, Ruleset: obs.RulesetVersion, Detections: len(ds)}},
+			Detections: ds, UnknownExcluded: snap.ExcludedByScope, Preserved: pres}, nil
 	}
 
 	ids, recs, full, err := a.sources(obs)
@@ -280,24 +337,24 @@ func (a *Absorber) input(obs *history.Observation) (*AbsorbInput, error) {
 	}
 	in := &AbsorbInput{Sources: ids, Results: recs, Preserved: pres}
 
-	pol, reason := a.reproduce(obs)
-	if reason != "" {
+	if reason := unprocessable(obs); reason != "" {
 		abs.Reason = reason
 		in.Absorption = abs
 		return in, nil
 	}
-	abs.Reproduced, abs.PolicySHA256 = true, pol.SHA256
+	abs.Reproduced = true
 	in.Absorption = abs
+	pk := UnfilteredKey(obs.RulesetVersion)
 	eng, err := reconcile.For(a.Store.Org())
 	if err != nil {
 		return nil, err
 	}
 	for i, res := range results {
-		ds, err := detectionsOf(eng, in.Sources[i], obs.ProcessingKey, res, pol.Policy)
+		ds, err := detectionsOf(eng, in.Sources[i], pk, res)
 		if err != nil {
 			return nil, err
 		}
-		in.Processing = append(in.Processing, ProcessingRecord{Source: in.Sources[i], ProcessingKey: obs.ProcessingKey,
+		in.Processing = append(in.Processing, ProcessingRecord{Source: in.Sources[i], ProcessingKey: pk,
 			Ruleset: obs.RulesetVersion, Detections: len(ds)})
 		in.Detections = append(in.Detections, ds...)
 	}
@@ -337,18 +394,13 @@ func (a *Absorber) sources(obs *history.Observation) (ids []SourceID, recs []Res
 	return ids, recs, results, nil
 }
 
-// reproduce — 관측의 처리 조건을 재현할 정책을 고른다. 규칙 판이 pqcaton이 링크한 판과 같고, 후보 정책으로 다시 계산한
-// ProcessingKey가 관측의 값과 같을 때만 재현이다. 현재 정책으로 만든 검출에 과거의 처리 조건을 붙이지 않는다.
-func (a *Absorber) reproduce(obs *history.Observation) (Policy, string) {
+// unprocessable — 관측을 처리할 수 없는 까닭. 처리할 수 있으면 빈 값이다. 처리는 규칙 판에만 의존한다(이슈 #15): 이 빌드가 링크한 판과
+// 같으면 어느 정책으로 적재한 관측이든 원천 결과를 정책 없이 처리한다.
+func unprocessable(obs *history.Observation) string {
 	if obs.RulesetVersion != normalize.RulesetVersion {
-		return Policy{}, ReasonRulesetDiffers
+		return ReasonRulesetDiffers
 	}
-	for _, p := range append([]Policy{{}}, a.Policies...) {
-		if normalize.ProcessingKey(normalize.RulesetVersion, obs.NodeID, p.Policy) == obs.ProcessingKey {
-			return p, ""
-		}
-	}
-	return Policy{}, ReasonNoPolicy
+	return ""
 }
 
 // weakKinds — 상류 jvm 수집기가 「약한 키」라 부르는 배포본 키 종류.
@@ -414,44 +466,43 @@ func resultRecord(id SourceID, res *discoveryv1.CollectionResult) (ResultRecord,
 	return r, nil
 }
 
-// detectionsOf — 결과 하나를 그 정책으로 처리한 검출 기록. **관측 쪽 키**를 쓴다: 자산은 원천 노드의 이름으로,
-// 통신은 상류 EdgeIdentity로. 정책이 뺀 자산도 managed=false로 남긴다(보고서가 제외 근거를 보이기 때문이다).
+// detectionsOf — 결과 하나를 정책 없이 처리한 검출 기록. **관측 쪽 키**를 쓴다: 자산은 원천 노드의 이름으로,
+// 통신은 상류 EdgeIdentity로. 자산마다 정책 판정에 쓸 값(PolicyInput)을 싣는다. pk는 [UnfilteredKey]다.
 // 결과마다 따로 정규화해도 묶음 정규화와 키 집합이 같다는 것은 설계안 5.8 검증 3에서 쟀다.
-func detectionsOf(eng *reconcile.Engine, id SourceID, pk string, res *discoveryv1.CollectionResult,
-	pol *scope.AssetPolicy) ([]DetectionRecord, error) {
+func detectionsOf(eng *reconcile.Engine, id SourceID, pk string, res *discoveryv1.CollectionResult) ([]DetectionRecord, error) {
 	node := res.GetEnvelope().GetTargetNodeId()
-	group := []*discoveryv1.CollectionResult{res}
-	snap, err := normalize.Normalize(group, "merge:"+id.Hash, node, normalize.RulesetVersion, nil, pol)
+	snap, err := normalize.Normalize([]*discoveryv1.CollectionResult{res}, "merge:"+id.Hash, node, normalize.RulesetVersion, nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("normalizing result %s: %w", id, err)
 	}
-	out := snapshotDetections(eng, snap, node, id, pk)
-	if pol != nil {
-		all, err := normalize.Normalize(group, "merge:"+id.Hash, node, normalize.RulesetVersion, nil, nil)
-		if err != nil {
-			return nil, fmt.Errorf("normalizing result %s without the policy: %w", id, err)
-		}
-		// 제외 근거 형에는 설치 경로가 없다. 관리 근거와 같은 값(openssl 경로)을 필터 없는 정규화 결과에서 finding id로 찾는다.
-		paths := map[string]string{}
-		for _, f := range all.Findings {
-			paths[f.GetId()] = f.GetOpenssl().GetPath()
-		}
-		for _, x := range eng.ExcludedFromSnapshotAs(all, node, pol) {
-			out = addDetection(out, DetectionRecord{Source: id, ProcessingKey: pk, Kind: ItemAsset, ItemKey: assetKey(x.Key),
-				EvidenceID: x.Source.FindingID, NodeID: node, Managed: false, Summary: DetectionSummary{FindingID: x.Source.FindingID, Fingerprint: x.Source.Fingerprint,
-					Path: paths[x.Source.FindingID], Evidence: x.Source.Evidence}})
-		}
-	}
-	return out, nil
+	return snapshotDetections(eng, snap, node, id, pk), nil
 }
 
-// snapshotDetections — 정규화한 스냅샷 하나의 관리 자산과 통신을 검출 기록으로 낸다. 흡수(결과 하나의 스냅샷)와 머지의
-// 옛 관측(상류에 남은 스냅샷, 원천 결과 없음)이 같은 키를 쓰도록 한 자리에 둔다.
+// judgedAt — 정책 없이 처리한 검출을 정책 pol로 판정한 꼴로 바꾼다. 처리 키는 상류 처리 조건 pk다. 이력에 적재하지 않은 결과를 보일 때
+// 쓴다(기록 저장소에는 쓰지 않는다).
+func judgedAt(ds []DetectionRecord, pk string, pol *scope.AssetPolicy) []DetectionRecord {
+	out := make([]DetectionRecord, 0, len(ds))
+	for _, d := range ds {
+		d.ProcessingKey = pk
+		if d.PolicyInput != nil {
+			d.Managed, d.PolicyInput = d.PolicyInput.Managed(pol), nil
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// snapshotDetections — 정책 없이 정규화한 스냅샷 하나의 자산과 통신을 검출 기록으로 낸다. 흡수(결과 하나의 스냅샷)와 옛 관측(보존한
+// 스냅샷, 원천 결과 없음)이 같은 키를 쓰도록 한 자리에 둔다.
 func snapshotDetections(eng *reconcile.Engine, snap *history.Snapshot, node string, id SourceID, pk string) []DetectionRecord {
 	var out []DetectionRecord
+	inputs := map[string]*PolicyInput{}
+	for _, f := range snap.Findings {
+		inputs[f.GetId()] = policyInputOf(node, f)
+	}
 	for _, o := range eng.AssetsFromSnapshotAs(snap, node) {
 		out = addDetection(out, DetectionRecord{Source: id, ProcessingKey: pk, Kind: ItemAsset, ItemKey: assetKey(o.Key), EvidenceID: o.FindingID,
-			NodeID: node, Managed: true, Summary: DetectionSummary{FindingID: o.FindingID, Fingerprint: o.Fingerprint, Path: o.Path,
+			NodeID: node, PolicyInput: inputs[o.FindingID], Summary: DetectionSummary{FindingID: o.FindingID, Fingerprint: o.Fingerprint, Path: o.Path,
 				Evidence: o.Evidence}})
 	}
 	for _, e := range snap.Edges {
@@ -468,7 +519,7 @@ func snapshotDetections(eng *reconcile.Engine, snap *history.Snapshot, node stri
 	return out
 }
 
-// addDetection — 같은 항목의 근거는 버리지 않는다: 같은 libssl이 두 경로에서 검출되거나 일부만 정책에서 빠지면 근거가 여럿이다.
+// addDetection — 같은 항목의 근거는 버리지 않는다: 같은 libssl이 두 경로에서 검출되면 근거가 여럿이다.
 // 같은 근거(항목 · 근거 식별)가 두 번 나올 때만 하나로 둔다.
 func addDetection(out []DetectionRecord, d DetectionRecord) []DetectionRecord {
 	if slices.ContainsFunc(out, func(x DetectionRecord) bool {

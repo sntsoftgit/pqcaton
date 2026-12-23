@@ -65,8 +65,8 @@ func missingDSN() error {
 	return fmt.Errorf("set %s; nothing was read or written", strings.Join(miss, " and "))
 }
 
-// absorb — 선언 노드에 이어지는 상류 노드의 관측을 머지 저장소로 흡수한다(설계안 5.11 둘째 단계). 정책 파일은 운영자가 명시한
-// 것만 재현 후보가 된다. 결과는 노드마다 새로 흡수한 수 · 이미 흡수된 수 · 재현하지 못한 수와 그 이유로 나눠 적는다. 재현하지
+// absorb — 선언 노드에 이어지는 상류 노드의 관측을 머지 저장소로 흡수한다(설계안 5.11 둘째 단계). 정책은 쓰지 않는다: 모든
+// 자산을 기록하고 정책은 머지를 읽을 때 적용한다(이슈 #15). 받은 정책 파일은 읽을 수 있는지만 본다. 결과는 노드마다 새로 흡수한 수 · 이미 흡수된 수 · 재현하지 못한 수와 그 이유로 나눠 적는다. 재현하지
 // 못한 관측은 기록으로 보존되지만 처리 조건을 재현한 것으로 세지 않는다. 그 검출은 머지에 들지 않고, 옛 관측만 「확인 불가」
 // 근거로 든다.
 func absorb(w io.Writer, declPath string, policyPaths []string, orgName, upstreamOrg string) error {
@@ -139,17 +139,19 @@ func absorbWith(w io.Writer, declPath string, policyPaths []string, orgName, ups
 	}
 
 	fmt.Fprintf(w, "organization %s · %d node(s) in the pqcota history link to the declaration\n", orgName, len(targets))
-	if len(pols) == 0 {
-		fmt.Fprintln(w, "policy files: none given (only observations ingested without a policy can be reproduced)")
-	} else {
-		for _, p := range pols {
-			fmt.Fprintf(w, "policy file: %s (sha256 %s)\n", p.Path, p.SHA256[:12])
-		}
+	if len(pols) > 0 {
+		fmt.Fprintf(w, "the %d policy file(s) given are not needed: absorbing records every asset, and the asset-scope policy is applied when the merge is read\n", len(pols))
 	}
-	a := &merge.Absorber{Store: st, Ledger: hist, Policies: pols}
+	a := &merge.Absorber{Store: st, Ledger: hist, DeferReprocess: true}
 	var total absorbCount
+	var refilled []int64
 	for _, n := range targets {
 		outs, err := a.AbsorbNode(ctx, n)
+		for _, o := range outs {
+			if o.Refilled {
+				refilled = append(refilled, o.Seq)
+			}
+		}
 		c := countAbsorb(outs)
 		total.add(c)
 		c.write(w, n)
@@ -159,6 +161,14 @@ func absorbWith(w io.Writer, declPath string, policyPaths []string, orgName, ups
 		}
 	}
 	fmt.Fprintf(w, "total: %d newly absorbed · %d already absorbed · %d not reproduced\n", total.added, total.already, total.failed())
+	if len(refilled) > 0 {
+		n, err := merge.Reprocess(ctx, st, refilled...)
+		if err != nil {
+			return fmt.Errorf("the originals of %d observation(s) absorbed earlier were filled in from the history, but reprocessing them stopped: %s "+
+				"(run pqcaton-decide reprocess to finish)", len(refilled), recordStoreError(err))
+		}
+		fmt.Fprintf(w, "filled in the originals of %d observation(s) absorbed earlier; %d reprocessed\n", len(refilled), n)
+	}
 	if resultsDir == "" {
 		return nil
 	}
@@ -197,7 +207,7 @@ func absorbWith(w io.Writer, declPath string, policyPaths []string, orgName, ups
 func recordStoreError(err error) string {
 	switch {
 	case errors.Is(err, merge.ErrSchemaNeedsOwner), errors.Is(err, merge.ErrSchemaNotReady), errors.Is(err, merge.ErrSchemaNeedsTransition),
-		errors.Is(err, merge.ErrTransitionRole), errors.Is(err, merge.ErrTransitionMismatch), errors.Is(err, merge.ErrOrgMismatch), errors.Is(err, merge.ErrLedgerChanged),
+		errors.Is(err, merge.ErrTransitionRole), errors.Is(err, merge.ErrTransitionOwner), errors.Is(err, merge.ErrPreservedCorrupt), errors.Is(err, merge.ErrTransitionMismatch), errors.Is(err, merge.ErrOrgMismatch), errors.Is(err, merge.ErrLedgerChanged),
 		errors.Is(err, merge.ErrHistoryMismatch), errors.Is(err, merge.ErrHistoryChanged),
 		errors.Is(err, decision.ErrRLSInert), errors.Is(err, org.ErrEmpty):
 		return err.Error()
@@ -229,10 +239,10 @@ func countAbsorb(outs []merge.Outcome) absorbCount {
 		} else {
 			c.already++
 		}
-		if !o.Reproduced {
+		if !o.Reproduced && (!o.Refilled || o.Reason == merge.ReasonLegacy) { // 원문을 채운 것은 끝에서 재처리한다
 			c.notReproduced[o.Reason] = append(c.notReproduced[o.Reason], o.Seq)
 		}
-		if n := o.Notice(); n != "" {
+		if n := o.Notice(); n != "" && !o.Refilled {
 			c.notices = append(c.notices, n)
 		}
 	}
@@ -273,8 +283,8 @@ func (c absorbCount) write(w io.Writer, node string) {
 		}
 		what := "kept as a record; its detections are not in the merge"
 		if r == merge.ReasonLegacy {
-			// 옛 관측은 스냅샷을 원천 결과 하나처럼 보존하고, 관리 자산과 통신이 「확인 불가」 근거로 머지에 든다.
-			what = "kept as a legacy snapshot; its managed assets and edges are in the merge as evidence that cannot be confirmed"
+			// 옛 관측은 스냅샷을 원천 결과 하나처럼 보존하고, 그 자산과 통신이 「확인 불가」 근거로 머지에 든다.
+			what = "kept as a legacy snapshot; its assets and edges are in the merge as evidence that cannot be confirmed"
 		}
 		fmt.Fprintf(w, "   not reproduced (%s): observation %s - %s\n", r, strings.Join(seqs, ", "), what)
 	}

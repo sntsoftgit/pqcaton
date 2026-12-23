@@ -34,6 +34,8 @@ type PastItem struct {
 	// ItemKey — 머지 항목의 키(관측 쪽 값). 통신은 상류 EdgeIdentity다.
 	ItemKey string
 	Managed bool
+	// Management — 관리 · 제외 · 확인할 수 없음(merge.Item.Management). Managed는 이것이 managed일 때만 참이다.
+	Management merge.Management
 	// State · Why — 지금 확인 상태와 그 이유(확인 못 함 · 확인 불가).
 	State merge.ItemState
 	Why   []string
@@ -233,6 +235,15 @@ func (r *Result) UnmigratedRemovals() []merge.UnmigratedRemoval {
 	return r.Merge.Merged.UnmigratedRemovals
 }
 
+// Unreprocessed — 다시 처리할 수 있는데 하지 않은 흡수 관측(merge.Merged.Unreprocessed, 이슈 #15). 하나라도 있으면 이 머지로 연 세션은
+// 확정하지 못한다. pqcaton-decide reprocess가 풀고, 원문이 이력에만 있으면 absorb가 채우면서 푼다.
+func (r *Result) Unreprocessed() []int64 {
+	if r.Merge == nil {
+		return nil
+	}
+	return r.Merge.Merged.Unreprocessed
+}
+
 // UnabsorbedCount — [Result.Unabsorbed]의 관측 수를 모두 더한 값.
 func (r *Result) UnabsorbedCount() int {
 	n := 0
@@ -266,7 +277,8 @@ func (r *Result) AbsorbExclusions() []NodeExclusions {
 // FromMerge — 머지(merge.Build의 결과)를 선언과 대조한다(설계안 5.11). 대조 엔진과 노드 · 통신 상대를 잇는 규칙은 스냅샷
 // 보고서와 같다. 다른 점은 무엇을 「관측」으로 넣는가이다.
 //
-//   - **「최근 결과에서 검출」인 항목만 관측이다.** 관리 근거는 관측으로, 제외 근거는 정책 제외로 넣는다. 넣는 근거는 **기준
+//   - **「최근 결과에서 검출」인 항목만 관측이다.** 관리 근거와 관리 여부를 확인할 수 없는 근거는 관측으로(뒤의 것은 그 표지를
+//     달아), 제외 근거는 정책 제외로 넣는다. 넣는 근거는 **기준
 //     단위의 최근 결과에서 실제로 검출된 것뿐**이다. 같은 시각 결과가 충돌한 단위와 최근 결과를 현재 처리 조건으로 처리하지
 //     못한 단위, 반영에서 제외한 관측의 결과를 대신할 결과가 없는 단위는 빠진다. 근거 식별마다 가장 늦은 근거(merge.Item.Current)를 넣으면 최근 결과에서
 //     사라진 finding의 지난 근거가 섞여, 지금은 정책 제외만 남은 자산이 관리 자산이 된다. 지난 근거는 머지(Item.Evidence)에
@@ -409,9 +421,9 @@ func FromMerge(v *merge.View, d decl.Declaration) (*Result, error) {
 					continue // 지난 결과의 근거: 이력이지 지금의 관측이 아니다
 				}
 				s := e.Detection.Summary
-				if e.Detection.Managed {
+				if e.Management != merge.ManagementExcluded {
 					observed = append(observed, reconcile.Observed{Key: key, Evidence: s.Evidence, FindingID: s.FindingID, Path: s.Path,
-						Fingerprint: s.Fingerprint, Snapshot: snapshotOf(v, e)})
+						Fingerprint: s.Fingerprint, ManagementUnknown: e.Management == merge.ManagementUnknown, Snapshot: snapshotOf(v, e)})
 				} else {
 					excluded = append(excluded, reconcile.Excluded{Key: key, Source: reconcile.ExcludedSource{FindingID: s.FindingID,
 						Fingerprint: s.Fingerprint, Evidence: s.Evidence, SourceNodeID: e.Detection.NodeID, Pin: pinOf(e)}})
@@ -577,7 +589,7 @@ func (r *Result) UnobservedSplit() (plain, unconfirmed int) {
 }
 
 func pastOf(it merge.Item, a reconcile.AssetKey, e reconcile.EdgeKey) PastItem {
-	return PastItem{Kind: it.Kind, Asset: a, Edge: e, ItemKey: it.ItemKey, Managed: it.Managed, State: it.State,
+	return PastItem{Kind: it.Kind, Asset: a, Edge: e, ItemKey: it.ItemKey, Managed: it.Managed, Management: it.Management, State: it.State,
 		Why: slices.Clone(it.Why), LastNs: it.LastNs}
 }
 

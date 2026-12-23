@@ -12,7 +12,6 @@ import (
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
-	invscope "github.com/sntsoftgit/pqcaton/pkg/inventory/scope"
 )
 
 // ReplayTargets — 재현의 대상 노드: 선언과, 재현할 순번까지의 기록만으로 고른다(MergeTargets). 이력으로 넓히지 않고, 그 뒤에 흡수한
@@ -30,12 +29,22 @@ func BuildReplay(ctx context.Context, store merge.Store, d decl.Declaration, pol
 // BuildReplayRange — 장부 순번 from ~ to 구간의 기록으로 재현한 머지를 선언과 대조한다(이슈 #14, merge.BuildRange). 대조는 지금 선언 ·
 // 정책으로 한다. 구간에 흡수가 없는 대상 노드는 Result.Replay.NoAbsorbInRange에 있다. 결과는 열람 전용이다.
 func BuildReplayRange(ctx context.Context, store merge.Store, d decl.Declaration, policy *scope.AssetPolicy, from, to int64) (*Result, error) {
-	rv, err := merge.BuildRange(ctx, store, from, to, ReplayTargets(d), merge.CurrentKeys(policy))
-	if err != nil {
-		return nil, err
+	return fromRange(merge.BuildRange(ctx, store, from, to, ReplayTargets(d), merge.CurrentKeys(policy)))(d)
+}
+
+// BuildReplayRangeAt — [BuildReplayRange]를 재처리 순번 transition으로 고정한 것(이슈 #15, merge.BuildRangeAt).
+func BuildReplayRangeAt(ctx context.Context, store merge.Store, d decl.Declaration, policy *scope.AssetPolicy, from, to, transition int64) (*Result, error) {
+	return fromRange(merge.BuildRangeAt(ctx, store, from, to, transition, ReplayTargets(d), merge.CurrentKeys(policy)))(d)
+}
+
+func fromRange(rv *merge.ReplayView, err error) func(decl.Declaration) (*Result, error) {
+	return func(d decl.Declaration) (*Result, error) {
+		if err != nil {
+			return nil, err
+		}
+		rv.Identity.DeclDigest = decl.DigestV1(d)
+		return FromReplay(rv, d)
 	}
-	rv.Identity.DeclDigest, rv.Identity.PolicyDigest = decl.DigestV1(d), invscope.PolicyDigest(policy)
-	return FromReplay(rv, d)
 }
 
 // FromReplay — 재현한 머지를 선언과 대조한다. 대조 규칙은 [FromMerge]와 같고, 결과에 재현 표지(Result.Replay)가 붙는다. 표지는
@@ -49,16 +58,16 @@ func (r *Result) IsReplay() bool {
 	return r != nil && (r.Replay != nil || (r.Merge != nil && r.Merge.Replay() != nil))
 }
 
-// TimelineOf — 선언 d로 본 머지 타임라인(merge.BuildTimeline). 대상 노드는 [BuildReplay]와 같이 줄마다 정하고, 칸마다 식별에 선언 ·
-// 정책 지문을 채운다.
+// TimelineOf — 선언 d로 본 머지 타임라인(merge.BuildTimeline). 대상 노드는 [BuildReplay]와 같이 줄마다 정하고, 칸마다 식별에 선언
+// 지문을 채운다.
 func TimelineOf(ctx context.Context, store merge.Store, d decl.Declaration, policy *scope.AssetPolicy, before int64, limit int) (*merge.Timeline, error) {
 	t, err := merge.BuildTimeline(ctx, store, ReplayTargets(d), merge.CurrentKeys(policy), before, limit)
 	if err != nil {
 		return nil, err
 	}
-	dd, pd := decl.DigestV1(d), invscope.PolicyDigest(policy)
+	dd := decl.DigestV1(d)
 	for i := range t.Slots {
-		t.Slots[i].Identity.DeclDigest, t.Slots[i].Identity.PolicyDigest = dd, pd
+		t.Slots[i].Identity.DeclDigest = dd
 	}
 	return t, nil
 }

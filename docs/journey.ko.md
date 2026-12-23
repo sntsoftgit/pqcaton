@@ -407,7 +407,7 @@ PY
 ([환경 변수](environment-variables.ko.md)). `open`과 `close` 사이에 판정을 채우는 일은 위와 같습니다.
 
 ```bash
-./bin/pqcaton-decide absorb declaration.json scope-assets.csv -org acme
+./bin/pqcaton-decide absorb declaration.json -org acme
 PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme declaration.json
 ./bin/pqcaton-decide open declaration.json -merged -scope-assets scope-assets.csv -org acme > session.json
 ./bin/pqcaton-decide rereview session.json -decl declaration.json -scope-assets scope-assets.csv -org acme
@@ -415,9 +415,11 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
 ./bin/pqcaton-decide delta judgments.jsonl declaration.json -merged -scope-assets scope-assets.csv -org acme
 ```
 
-- **`absorb`:** 선언에 이어지는 노드의 관측을 흡수합니다. 처리 조건은 여기 준 정책 파일로만 재현합니다. 원천 결과가 있는 관측은
-  재현하지 못하면 기록으로만 남고 검출을 만들지 않습니다. 출처 없이 적재된 옛 관측(상류 v0.21.0 전)은 스냅샷에 남은 관리 자산과
-  통신을 「확인 불가」 근거로 보존합니다. 노드마다 새로 흡수한 수 · 이미 흡수된 수 · 재현하지 못한 수와 그 이유를 적습니다.
+- **`absorb`:** 선언에 이어지는 노드의 관측을 흡수합니다. v0.44.0부터는 자산 스코프 정책을 적용하지 않고 모든 자산을 기록하므로 정책
+  파일이 필요 없습니다. 규칙 판이 지금과 다른 관측은 기록으로만 남고 검출을 만들지 않습니다. 출처 없이 적재된 옛 관측(상류
+  v0.21.0 전)은 스냅샷에 남은 자산과 통신을 「확인 불가」 근거로 보존합니다. 노드마다 새로 흡수한 수 · 이미 흡수된 수 · 재현하지 못한 수와 그 이유를 적습니다.
+- **자산 스코프 정책:** 보고서 · 세션 · 확정이 머지를 읽을 때 지금 정책(`-scope-assets`, 보고서는 `PQCATON_SCOPE_ASSETS`)을
+  적용합니다. 정책을 바꿔도 다시 적재하거나 흡수하지 않습니다(v0.44.0부터).
 - **`pqcaton-report -merged`:** 머지를 읽기만 하고 흡수하지 않습니다.
 - **`open -merged`:** 세션에 머지 버전 · 선언 지문 · 처리 조건 · 대상 노드를 남깁니다. `-results`나 이 기계의 이름표와 함께 주면
   거절합니다.
@@ -442,7 +444,7 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
   세션을 엽니다.
 - `delta -merged`는 새 세션을 원장에 확정한 뒤에 견줄 수 있습니다.
 
-옛 규칙 판으로 적재했거나 그때의 정책 파일을 찾을 수 없어 재현하지 못하는 관측은 확정을 계속 막습니다. 사람이 그 관측을 머지에
+지금과 다른 규칙 판으로 적재해 재현하지 못하는 관측은 확정을 계속 막습니다. 사람이 그 관측을 머지에
 쓰지 않기로 정하면 **흡수하기 전에** 반영에서 제외합니다(v0.37.0부터). 관측 번호는 `pqcaton-report -merged`가 알려 줍니다.
 
 ```bash
@@ -460,9 +462,9 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
 - `-dry-run`은 아무것도 쓰지 않고, 그 관측의 결과마다 이미 흡수한 결과가 대신하는지와 확인 지문을 보여 줍니다. `-confirm`은 지문이
   그대로일 때만 기록합니다. 그 사이에 판단이 바뀌었으면 다시 미리 봅니다.
 - **제외를 먼저 하고 `absorb`를 돌립니다.** `absorb`는 재현하지 못하는 관측도 「재현하지 못함」으로 기록합니다. 그렇게 흡수한 관측은
-  제외할 수 없고, 나중에 정책 파일을 찾아도 다시 처리하지 않습니다.
-- 지금 흡수할 수 있는 관측은 제외할 수 없습니다. 찾은 정책 파일이 있으면 관측 번호 뒤에 함께 적습니다. 처리 조건이 맞으면
-  흡수하라고 알립니다.
+  제외할 수 없습니다.
+- 지금 흡수할 수 있는 관측은 제외할 수 없습니다. v0.43.0까지 정책 파일이 없어 제외한 관측은 v0.44.0부터 흡수할 수 있습니다. 제외는
+  그대로 유효하고 보고서가 흡수할 수 있다고 알리므로, 쓰려면 제외를 취소하고 `absorb`를 돌립니다.
 - 같은 노드 · 단위의 더 늦은 결과를 흡수했어도 수집기가 일부에 접근하지 못했는지는 기록에 없습니다. 그래서 감수할 범위로
   보여 줍니다.
 - 대신할 결과가 없는 단위의 항목은 「검출」로 두지 않고 「확인 못 함」(`newer-result-excluded`)으로 보입니다. 다시 관측해 흡수하면
@@ -581,9 +583,47 @@ GRANT SELECT, INSERT ON pqcaton_merge_commits TO pqcaton_app;
   아무것도 하지 않습니다.
 - 전환 전 기록끼리의 순서는 기록된 적이 없어서 짐작하지 않습니다. 그 기록은 모두 1번 칸에 들고, 그보다 앞의 상태는 재현하지 않습니다.
 
+**v0.44.0으로 올릴 때**(상류 판과 규칙 묶음은 v0.43.0과 같습니다)는 표를 바꾸고, 이미 흡수한 관측을 한 번 재처리합니다. 이 순서를
+따릅니다.
+
+1. 같은 기록 저장소를 쓰는 **모든 조직**의 명령 · 화면 · 예약 작업을 멈춥니다. 표를 바꾼 뒤에는 v0.43.0 이하의 명령이 기록 저장소를
+   읽지도 쓰지도 못합니다.
+2. v0.44.0 명령을 설치하고, **v0.44.0의** `prepare-store`를 머지 표 소유자의 연결로 돌립니다. v0.41.0 이하에서 바로 올리면
+   v0.42.0의 전환도 함께 하므로 슈퍼유저의 연결이나, 소유자이면서 `BYPASSRLS`인 롤의 연결이 필요합니다.
+3. 소유자가 아닌 롤로 쓰면 그 롤에 새 표의 권한을 줍니다.
+4. 조직마다 `reprocess`를 돌립니다. 먼저 `-dry-run`으로 몇 건을 처리하는지 봅니다.
+5. 「the originals are only in the pqcota history」인 관측이 있으면 그 조직의 `absorb`를 돌립니다. 원문을 채우고 이어서 재처리합니다.
+6. 화면과 예약 작업도 v0.44.0 코어를 쓰는 판으로 올린 뒤에 다시 시작합니다. 열어 둔 머지 세션은 `rereview`합니다.
+
+```bash
+./bin/pqcaton-decide prepare-store -org acme
+```
+
+```sql
+GRANT SELECT, INSERT ON pqcaton_merge_processed_observations TO pqcaton_app;
+-- 조회 전용 롤에는 SELECT만 줍니다
+```
+
+```bash
+./bin/pqcaton-decide reprocess -dry-run -org acme
+```
+
+```bash
+./bin/pqcaton-decide reprocess -org acme
+```
+
+- `reprocess`는 기록 저장소에 보존한 원문으로 관측을 정책 없이 다시 처리합니다. 옛 기록은 고치지 않고 새 기록을 더하며, 조직 하나가
+  장부 한 줄입니다. 도중에 멈추면 아무것도 남지 않고, 다시 돌리면 남은 것만 처리합니다.
+- 재처리할 수 있는데 하지 않은 관측이 있어도 보고서는 나오지만, 머지 세션은 확정하지 못합니다.
+- 원문이 어디에도 없는 관측은 앞 판의 검출 기록으로 읽습니다. 지금 정책으로 관리 여부를 알 수 없는 자산은 「확인할 수 없음」이 되고,
+  사람이 반드시 판정해야 하며 계획에는 넣지 못합니다. 그 노드에 적용되는 규칙이 없거나 정책이 흡수할 때와 같으면 알 수 있습니다.
+- 정책으로 걸러 적재한 관측에서 그 정책이 뺐던 자산은, 관리 대상으로 바뀌어도 pqcota 스냅샷에 없어서 계획에 넣으면 `no-snapshot`으로
+  거절됩니다. 같은 결과를 정책 없이 한 번 다시 적재하고 흡수하면 풀립니다.
+- v0.43.0까지 확정한 세션과 그 근거는 그대로 되짚습니다.
+
 ### 과거 머지 보기
 
-v0.42.0부터 기록 저장소는 머지 기록을 더한 쓰기마다 장부에 순번을 남깁니다. 흡수, 보존 자료 채우기, 제거와 그 취소, 관측 반영
+v0.42.0부터 기록 저장소는 머지 기록을 더한 쓰기마다 장부에 순번을 남깁니다. 흡수, 보존 자료 채우기, 재처리, 제거와 그 취소, 관측 반영
 제외와 그 취소, 실행 출처 연결, 복원의 번호 짝이 그런 쓰기입니다. 그 순번으로 그때의 머지를 다시 볼 수 있습니다.
 
 ```bash
@@ -605,7 +645,9 @@ v0.42.0부터 기록 저장소는 머지 기록을 더한 쓰기마다 장부에
   넓히거나 옛 통신 키를 옮기기 때문입니다. 최신 순번을 재현할 때 `PQCOTA_DSN`이 있으면 보고서가 지금 머지와 견주어 그 차이를
   알리고, 없으면 견주지 않았다고 적습니다. 재현한 뒤 다른 쓰기가 커밋돼 장부 순번이 달라졌으면 견주지 않고 두 순번을 알립니다.
   새 최신 순번으로 다시 재현하면 됩니다.
-- 처리 조건은 지금 정책의 것입니다. 그 뒤에 정책을 바꿨다면 그때와 다른 처리 조건으로 본 머지입니다.
+- 관리 · 제외는 지금 정책으로 정합니다. 그 뒤에 정책을 바꿨다면 그때와 다른 정책으로 본 머지입니다.
+- v0.43.0까지 흡수한 관측은 마지막 재처리의 결과로 읽고, 보고서가 그 순번을 적습니다. 나중에 또 재처리해도 같은 재현을 얻으려면
+  `-transition <순번>`을 함께 줍니다. `0`은 재처리를 쓰지 않습니다(v0.44.0부터).
 - 재현한 보고서는 열람 전용입니다. 세션을 열거나 재검토 · 확정 · 제거의 기준으로 쓰지 못합니다.
 
 v0.43.0부터 `-from`으로 시작 순번을 주면, 그 순번부터 `-at` 순번까지 커밋된 기록만으로 재현합니다.
@@ -690,7 +732,7 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO pqcaton_acme;
 ```
 
 ```bash
-./bin/pqcaton-decide absorb declaration.json scope-assets.csv -org acme
+./bin/pqcaton-decide absorb declaration.json -org acme
 ./bin/pqcaton-decide open declaration.json -merged -scope-assets scope-assets.csv -org acme > session.json
 ```
 

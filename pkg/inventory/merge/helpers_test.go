@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -113,7 +114,16 @@ func policyFile(t *testing.T, rules ...string) merge.Policy {
 // ingestUnder — 상류 적재 그대로(ingest.IngestWith). 정책 파일은 상류와 같은 파서로 읽는다.
 func ingestUnder(t *testing.T, led history.Store, prefix string, pol merge.Policy, rs ...*discoveryv1.CollectionResult) {
 	t.Helper()
-	if _, err := ingest.IngestWith(rs, ingest.IngestOptions{SnapshotPrefix: prefix, RulesetVersion: normalize.RulesetVersion,
+	ingestRuleset(t, led, prefix, normalize.RulesetVersion, pol, rs...)
+}
+
+// oldRuleset — 이 빌드가 링크한 것과 다른 규칙 판. 그 판으로 적재한 관측은 처리할 수 없다.
+const oldRuleset = "pqcota-enrich/v3"
+
+// ingestRuleset — 규칙 판을 정해 적재한다.
+func ingestRuleset(t *testing.T, led history.Store, prefix, ruleset string, pol merge.Policy, rs ...*discoveryv1.CollectionResult) {
+	t.Helper()
+	if _, err := ingest.IngestWith(rs, ingest.IngestOptions{SnapshotPrefix: prefix, RulesetVersion: ruleset,
 		Store: led, AssetPolicy: pol.Policy}); err != nil {
 		t.Fatal(err)
 	}
@@ -168,8 +178,16 @@ func storeKinds() []storeKind {
 	}
 }
 
+// transitionOnce — 시험 DB의 머지 표가 앞 판이 만든 것이면 한 번 전환한다(운영에서는 pqcaton-decide prepare-store가 한다).
+var transitionOnce sync.Once
+
 func openPg(t *testing.T, dsn string, o org.ID) *merge.PgStore {
 	t.Helper()
+	transitionOnce.Do(func() {
+		if _, err := merge.Transition(context.Background(), os.Getenv("PQCOTA_TEST_DSN")); err != nil {
+			t.Fatal(err)
+		}
+	})
 	s, err := merge.NewPgStore(context.Background(), dsn, o)
 	if err != nil {
 		t.Fatal(err)

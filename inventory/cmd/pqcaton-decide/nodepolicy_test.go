@@ -25,7 +25,7 @@ import (
 // 조건(노드별 표지)과 노드별 키(node:ab12)를 들고, 파일로 쓰고 읽어도 같으며, 확정 검사를 지난다. 규칙을 다른 노드로 옮기면 대표
 // 처리 조건이 달라 확정 검사가 ErrMergeStale이다. 그 정책으로 다시 적재 · 흡수해 세션을 열면 새 대표 값과 노드별 키를 들고 확정 검사를
 // 지난다(재검토는 같은 정책만 받으므로 쓰지 않는다).
-// 다른 정책으로 적재한 관측의 반영 제외는 그 노드의 처리 조건으로 판단한다.
+// 앞 규칙 판으로 적재한 관측의 반영 제외는 그 노드의 처리 조건으로 판단한다.
 func TestNodePolicyThroughSessionCloseRereviewAndExclusion(t *testing.T) {
 	const node = "node:ab12"
 	led, st := absorbWorld(t)
@@ -101,12 +101,15 @@ func TestNodePolicyThroughSessionCloseRereviewAndExclusion(t *testing.T) {
 		t.Errorf("close check of the session under the moved rule: %v", err)
 	}
 
-	// 반영 제외: 또 다른 정책으로 적재한 관측은 재현되지 않고, 판단은 그 노드의 지금 처리 조건(B에서 node:ab12는 기본 키)으로 한다.
+	// 반영 제외: 앞 규칙 판으로 적재한 관측은 처리할 수 없고, 판단은 그 노드의 지금 처리 조건(B에서 node:ab12는 기본 키)으로 한다.
 	other, err := merge.LoadPolicy(writeFile(t, "other.csv", "action,runtime,lib,app_key,note\nexclude,openssl,libssl*,*,\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	load("c", other, 1700000300)
+	if _, err := ingest.IngestWith([]*discoveryv1.CollectionResult{hostResult(node, "web-01.corp.example", 1700000300)}, ingest.IngestOptions{
+		SnapshotPrefix: "c", RulesetVersion: "pqcota-enrich/v3", Store: led, AssetPolicy: other.Policy}); err != nil {
+		t.Fatal(err)
+	}
 	obs, err := led.Observations(node)
 	if err != nil {
 		t.Fatal(err)

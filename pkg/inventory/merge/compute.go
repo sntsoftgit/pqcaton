@@ -8,7 +8,7 @@ import (
 	"slices"
 )
 
-// 머지 계산(설계안 4.4 · 5.2 · 5.3). 입력은 흡수한 기록(Rows)과 현재 처리 조건 하나뿐이다. 상류 관측을 직접 읽는
+// 머지 계산(설계안 4.4 · 5.2 · 5.3). 입력은 흡수한 기록(Rows)과 읽는 조건(규칙 판과 정책) 하나뿐이다. 관리 · 제외는 여기서 정책으로 정한다(이슈 #15). 상류 관측을 직접 읽는
 // 부분(출처 없는 옛 관측의 항목, 정리 표시, 조회 일관성, 머지 버전)은 다음 단계(5.6)에서 이 위에 얹는다.
 //
 // 지키는 것:
@@ -58,8 +58,11 @@ func (r RunRef) ObservedRun() string {
 }
 
 // Evidence — 항목 하나의 근거 하나(검출 기록 한 행과 그 결과의 시각 · 단위).
+//
+// Management는 읽을 때의 판정이고, Detection.Managed는 그것이 managed일 때만 참이다(기록에 적힌 값이 아니다).
 type Evidence struct {
 	Detection     DetectionRecord
+	Management    Management
 	CollectedAtNs int64 // 0이면 시각 없음
 	UnitKey       string
 	Runs          []RunRef
@@ -95,8 +98,10 @@ type Item struct {
 	Kind    ItemKind
 	ItemKey string
 	NodeID  string
-	// Managed — 관리 근거가 하나라도 있다. false면 정책이 뺀 근거만 있다.
+	// Managed — 관리 근거가 하나라도 있다(Management가 managed). false면 정책이 뺀 근거나 확인할 수 없는 근거만 있다.
 	Managed bool
+	// Management — 관리 근거가 하나라도 있으면 managed, 없고 확인할 수 없는 근거가 있으면 unknown, 모두 정책이 뺐으면 excluded다.
+	Management Management
 	// Evidence — 보이는 근거 전부. collected_at이 늦은 순.
 	Evidence []Evidence
 	// Current — 근거 식별(finding id)마다 가장 늦은 근거 하나. 묶음 정규화의 「같은 finding id는 늦은 것」에 해당한다.
@@ -166,9 +171,16 @@ type ResultStatus struct {
 
 // Merged — 머지 계산의 결과.
 type Merged struct {
-	// ProcessingKey — 대표 처리 조건(Keys.Representative). Keys — 노드별 처리 조건.
+	// ProcessingKey — 대표 처리 조건(Keys.Representative). Keys — 읽은 조건(규칙 판 · 정책 · 노드별 처리 조건).
 	ProcessingKey string
 	Keys          Keys
+	// PolicyDigest — 관리 · 제외를 정한 정책의 적용 지문([Keys.PolicyDigest]).
+	PolicyDigest string
+	// LegacyExclusions — 출처 없이 적재된 옛 관측마다의 「내용을 알 수 없는 제외」 수(관측 번호 순).
+	LegacyExclusions []LegacyExclusion
+	// Unreprocessed — 다시 처리할 수 있는데 하지 않은 흡수 관측(번호 순, 이슈 #15). 있으면 일부 자산의 관리 여부를 확인할 수 없거나
+	// 자산이 빠져 있을 수 있어 확정을 막는다. [Build]는 원문이 이력에만 있는 관측도 넣는다.
+	Unreprocessed []int64
 	Items         []Item // 보이는 항목
 	Removed       []Item // 제거로 빠진 항목(근거 전부와 효력)
 	Units         []Unit
@@ -187,14 +199,21 @@ type Merged struct {
 	Held               []Item
 }
 
+// LegacyExclusion — 출처 없이 적재된 옛 관측 하나에서, 적재할 때의 정책이 뺀 자산 수. 무엇이 빠졌는지는 알 수 없다. **0은 「제외 없음」이
+// 아니라 「기록 없음」이다.**
+type LegacyExclusion struct {
+	NodeID   string
+	Seq      int64
+	Excluded int
+}
+
 type unitID struct{ node, key string }
 
-// Compute — 흡수한 기록과 노드별 현재 처리 조건 keys로 머지를 계산한다. 같은 입력이면 같은 결과다(정렬까지). 원천 결과의
-// 처리 조건은 그 결과의 노드(결과 기록의 NodeID) 것으로 견준다. 옛 관측의 스냅샷 기록(LegacyProcessingKey)은 현재 처리 조건과
-// 무관하게 들어가고, 단위를 만들지 않는다.
+// Compute — 흡수한 기록을 조건 keys로 읽어 머지를 계산한다. 같은 입력이면 같은 결과다(정렬까지). 원천 결과마다 어느 처리 기록을 쓰고
+// 관리 여부를 어떻게 정하는지는 [reading]이 정한다. 옛 관측의 스냅샷 기록은 단위를 만들지 않는다.
 func Compute(rows *Rows, keys Keys) *Merged {
-	m := &Merged{ProcessingKey: keys.Representative(), Keys: keys}
-	pkOf := rows.keyOf(keys)
+	m := &Merged{ProcessingKey: keys.Representative(), Keys: keys, PolicyDigest: keys.PolicyDigest()}
+	rd := rows.reading(keys)
 	results := map[SourceID]ResultRecord{}
 	for _, r := range rows.Results {
 		results[r.Source] = r
@@ -205,12 +224,6 @@ func Compute(rows *Rows, keys Keys) *Merged {
 			if !slices.Contains(m.NodeNames[r.NodeID], n) {
 				m.NodeNames[r.NodeID] = append(m.NodeNames[r.NodeID], n)
 			}
-		}
-	}
-	processed := map[SourceID]bool{}
-	for _, p := range rows.Processing {
-		if p.ProcessingKey == pkOf(p.Source) {
-			processed[p.Source] = true
 		}
 	}
 	runs := map[SourceID][]RunRef{}
@@ -273,7 +286,7 @@ func Compute(rows *Rows, keys Keys) *Merged {
 		slices.SortFunc(u.Latest, compareSource)
 		u.Conflict = len(u.Latest) > 1
 		if len(u.Latest) == 1 {
-			u.LatestState = stateOf(rows, u.Latest[0], keys.For(u.NodeID), processed)
+			u.LatestState = rd.latestState(rows, u.Latest[0])
 		}
 		for _, id := range u.Latest {
 			r := results[id]
@@ -295,25 +308,27 @@ func Compute(rows *Rows, keys Keys) *Merged {
 
 	// 현재 조건으로 처리하지 못한 결과.
 	for _, r := range rows.Results {
-		if r.IsGap || processed[r.Source] || IsLegacySource(r.Source) {
+		if r.IsGap || rd.processed(r.Source) || IsLegacySource(r.Source) {
 			continue
 		}
-		st, _, why := rows.ProcessingOf(r.Source, keys.For(r.NodeID))
+		st, why := rd.stateOf(rows, r.Source)
 		m.Unprocessed = append(m.Unprocessed, ResultStatus{Source: r.Source, NodeID: r.NodeID, UnitKey: r.UnitKey, State: st, Reasons: why})
 	}
 	slices.SortFunc(m.Unprocessed, func(a, b ResultStatus) int {
 		return cmp.Or(cmp.Compare(a.NodeID, b.NodeID), cmp.Compare(a.UnitKey, b.UnitKey), compareSource(a.Source, b.Source))
 	})
 
-	// 항목별 근거. 현재 처리 조건의 검출 기록만 쓴다.
+	// 항목별 근거. 원천 결과마다 고른 처리 기록의 검출만 쓰고, 관리 여부를 지금 정책으로 정한다.
 	byItem := map[itemID][]Evidence{}
 	for _, d := range rows.Detections {
-		if d.ProcessingKey != pkOf(d.Source) && d.ProcessingKey != LegacyProcessingKey {
+		if !rd.uses(d) {
 			continue
 		}
+		mg := rd.management(d)
+		d.Managed = mg == ManagementManaged
 		r := results[d.Source]
 		byItem[itemID{d.Kind, d.ItemKey}] = append(byItem[itemID{d.Kind, d.ItemKey}],
-			Evidence{Detection: d, CollectedAtNs: r.CollectedAtNs, UnitKey: r.UnitKey, Runs: runs[d.Source], LegacySeq: legacySeq[d.Source],
+			Evidence{Detection: d, Management: mg, CollectedAtNs: r.CollectedAtNs, UnitKey: r.UnitKey, Runs: runs[d.Source], LegacySeq: legacySeq[d.Source],
 				Observations: obsOf[d.Source]})
 	}
 	rv := latestRuns(rows.Results, runs)
@@ -337,14 +352,30 @@ func Compute(rows *Rows, keys Keys) *Merged {
 	byKey := func(a, b Item) int { return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.ItemKey, b.ItemKey)) }
 	slices.SortFunc(m.Items, byKey)
 	slices.SortFunc(m.Removed, byKey)
+	m.LegacyExclusions = rows.legacyExclusions()
+	if p, err := rows.planReprocess(nil); err == nil { // 이력을 보지 않으면 오류가 없다
+		m.Unreprocessed = p.pending()
+	}
 	return m
 }
 
-func stateOf(rows *Rows, src SourceID, pk string, processed map[SourceID]bool) ProcessingState {
-	if processed[src] {
-		return Processed
+func (r *Rows) legacyExclusions() []LegacyExclusion {
+	count := map[int64]int{}
+	for _, l := range r.Processed {
+		count[l.Seq] = max(count[l.Seq], l.UnknownExcluded)
 	}
-	st, _, _ := rows.ProcessingOf(src, pk)
+	var out []LegacyExclusion
+	for _, a := range r.Absorptions {
+		if a.Reason == ReasonLegacy {
+			out = append(out, LegacyExclusion{NodeID: a.NodeID, Seq: a.Seq, Excluded: count[a.Seq]})
+		}
+	}
+	slices.SortFunc(out, func(a, b LegacyExclusion) int { return cmp.Compare(a.Seq, b.Seq) })
+	return out
+}
+
+func (rd *reading) latestState(rows *Rows, src SourceID) ProcessingState {
+	st, _ := rd.stateOf(rows, src)
 	return st
 }
 
@@ -352,8 +383,11 @@ func stateOf(rows *Rows, src SourceID, pk string, processed map[SourceID]bool) P
 func finish(it *Item, ev []Evidence, units map[unitID]*Unit, results map[SourceID]ResultRecord, rv runView) {
 	it.Evidence = ev
 	seen := map[string]bool{}
+	it.Management = ManagementExcluded
 	for i, e := range ev { // ev는 늦은 순이다
-		it.Managed = it.Managed || e.Detection.Managed
+		if e.Management == ManagementManaged || (e.Management == ManagementUnknown && it.Management == ManagementExcluded) {
+			it.Management = e.Management
+		}
 		if t := e.CollectedAtNs; t != 0 {
 			if it.LastNs == 0 || t > it.LastNs {
 				it.LastNs = t
@@ -388,6 +422,7 @@ func finish(it *Item, ev []Evidence, units map[unitID]*Unit, results map[SourceI
 		}
 	}
 	slices.Sort(it.Collectors)
+	it.Managed = it.Management == ManagementManaged
 	st := itemState(ev, units, results, rv)
 	it.State, it.Why, it.CheckedNs, it.RunUnverifiable, it.Units = st.state, st.why, st.checkedNs, st.runUnverifiable, st.units
 }

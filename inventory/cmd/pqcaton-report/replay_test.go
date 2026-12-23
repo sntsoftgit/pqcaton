@@ -49,7 +49,7 @@ func TestReplayReport(t *testing.T) {
 	absorbAs(t, led, st, "web-01", "a", 1700000100)
 	absorbAs(t, led, st, "web-01", "b", 1700000900)
 
-	r, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 1)
+	r, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,17 +90,17 @@ func TestReplayReport(t *testing.T) {
 	}
 
 	// 최신 칸: PQCOTA_DSN이 없으면 견주지 않고 그렇다고 적는다. 있으면 지금 머지와 견준다.
-	latest, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 2)
+	latest, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 2, nil)
 	if err != nil || latest.Replay.At != 2 || diff.Compared || !strings.Contains(notCompared, upstream.DSNEnv) || opened != 0 {
 		t.Fatalf("the latest commit without the history: %+v %q %v", diff, notCompared, err)
 	}
 	t.Setenv(upstream.DSNEnv, secret)
-	if _, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 2); err != nil || !diff.Compared || diff.Differs || notCompared != "" ||
+	if _, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 2, nil); err != nil || !diff.Compared || diff.Differs || notCompared != "" ||
 		diff.CurrentVersion != latest.Replay.Version || opened != 1 {
 		t.Fatalf("the latest commit: %+v %q %v", diff, notCompared, err)
 	}
 	t.Setenv(upstream.DSNEnv, "")
-	if _, _, _, err := buildReplay(d, nil, "local", "", 1, 3); !errors.Is(err, merge.ErrReplaySeq) {
+	if _, _, _, err := buildReplay(d, nil, "local", "", 1, 3, nil); !errors.Is(err, merge.ErrReplaySeq) {
 		t.Fatalf("a commit past the ledger: %v", err)
 	}
 
@@ -137,7 +137,7 @@ func TestReplayTargetsComeFromTheRecordsThen(t *testing.T) {
 
 	d := decl.Declaration{Scope: []string{"web-01"}, Nodes: []decl.Node{{Name: "web-01"}}}
 	absorbAs(t, led, st, "web-01", "a", 1700000100)
-	before, _, _, err := buildReplay(d, nil, "local", "", 1, 1)
+	before, _, _, err := buildReplay(d, nil, "local", "", 1, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,14 +147,14 @@ func TestReplayTargetsComeFromTheRecordsThen(t *testing.T) {
 	}
 	absorbAs(t, led, st, "node:ab12", "b", 1700000900) // fqdn web-01: 선언 노드의 새 별칭
 
-	after, _, _, err := buildReplay(d, nil, "local", "", 1, 1)
+	after, _, _, err := buildReplay(d, nil, "local", "", 1, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if after.Replay.Version != before.Replay.Version || !reflect.DeepEqual(after.Replay.Identity, before.Replay.Identity) {
 		t.Fatalf("commit 1 changed after a later absorb: %+v → %+v", before.Replay.Identity, after.Replay.Identity)
 	}
-	second, _, _, err := buildReplay(d, nil, "local", "", 1, 2)
+	second, _, _, err := buildReplay(d, nil, "local", "", 1, 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestReplayIsNotComparedAcrossCommits(t *testing.T) {
 		absorbAs(t, led, st, "web-01", "b", 1700000900) // 두 조회 사이의 흡수
 		return memHistory{led}, nil
 	}
-	r, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 1)
+	r, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestReplayIsNotComparedAcrossCommits(t *testing.T) {
 
 	// 다시 최신 순번을 재현하면 같은 순번끼리 견준다.
 	openMergedHistory = func(string, string) (mergedHistory, error) { return memHistory{led}, nil }
-	if _, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 2); err != nil || !diff.Compared || diff.Differs || notCompared != "" {
+	if _, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 2, nil); err != nil || !diff.Compared || diff.Differs || notCompared != "" {
 		t.Fatalf("the same commit: %+v %q %v", diff, notCompared, err)
 	}
 }
@@ -223,7 +223,7 @@ func TestReplayRangeReport(t *testing.T) {
 	absorbAs(t, led, st, "web-01", "a", 1700000100)
 	absorbAs(t, led, st, "web-01", "b", 1700000900)
 
-	r, diff, notCompared, err := buildReplay(d, nil, "local", "", 2, 2)
+	r, diff, notCompared, err := buildReplay(d, nil, "local", "", 2, 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,10 +242,10 @@ func TestReplayRangeReport(t *testing.T) {
 	if _, err := review.FromReport(r, d, "local"); !errors.Is(err, merge.ErrReplayReadOnly) {
 		t.Fatalf("a session from a range replay: %v", err)
 	}
-	if _, diff, _, err := buildReplay(d, nil, "local", "", 1, 2); err != nil || !diff.Compared || opened != 1 {
+	if _, diff, _, err := buildReplay(d, nil, "local", "", 1, 2, nil); err != nil || !diff.Compared || opened != 1 {
 		t.Fatalf("from 1: %+v %v (opened %d)", diff, err, opened)
 	}
-	if _, _, _, err := buildReplay(d, nil, "local", "", 3, 2); !errors.Is(err, merge.ErrReplaySeq) {
+	if _, _, _, err := buildReplay(d, nil, "local", "", 3, 2, nil); !errors.Is(err, merge.ErrReplaySeq) {
 		t.Fatalf("from past the end: %v", err)
 	}
 }
@@ -283,4 +283,61 @@ func absorbAs(t *testing.T, led *history.MemStore, st *merge.MemStore, node, pre
 	if _, err := (&merge.Absorber{Store: st, Ledger: led}).Absorb(context.Background(), obs[len(obs)-1].Seq); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// IC-MG161 — **-transition은 재현의 재처리 순번을 고정한다(이슈 #15 결정 2).** 앞 판이 처리하지 못한 관측을 재처리하면, 고정하지 않은
+// 재현은 마지막 재처리로 읽고 그 순번을 적는다. 0을 주면 재처리하기 전의 꼴로 읽는다. 재처리 커밋이 아닌 순번은 거절한다. 고정한 재현은
+// 지금 머지와 견주지 않고 그 까닭을 적는다.
+func TestReplayTransitionOption(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv(upstream.DSNEnv, "")
+	t.Setenv(decision.DSNEnv, "test")
+	led, first := replayStores(t)
+	absorbAs(t, led, first, "web-01", "a", 1700000100)
+	// 앞 판이 맞는 정책 없이 흡수한 꼴로 옮긴다: 원문은 있고 처리 기록은 없다.
+	st, err := merge.NewMemStore(org.ID("local"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&merge.Absorber{Store: unmatched{st}, Ledger: led}).AbsorbNode(ctx, "web-01"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := merge.Reprocess(ctx, st); err != nil || n != 1 {
+		t.Fatalf("%d %v", n, err)
+	}
+	oh, os_ := openMergedHistory, openMergedStore
+	t.Cleanup(func() { openMergedHistory, openMergedStore = oh, os_ })
+	openMergedStore = func(context.Context, string, org.ID) (mergedStore, error) { return memMerge{st}, nil }
+	d := decl.Declaration{Scope: []string{"web-01"}, Nodes: []decl.Node{{Name: "web-01"}}}
+
+	r, _, _, err := buildReplay(d, nil, "local", "", 1, 1, nil)
+	if err != nil || r.Replay.Identity.Transition != 2 || len(r.Merge.Merged.Unprocessed) != 0 {
+		t.Fatalf("the default: %v %+v", err, r)
+	}
+	var out bytes.Buffer
+	printReplay(&out, r, report.ReplayDiff{}, "")
+	if !strings.Contains(out.String(), "-transition 2 gives this replay again") {
+		t.Fatalf("the reprocessing is not named:\n%s", out.String())
+	}
+	zero, one, two := int64(0), int64(1), int64(2)
+	r0, _, _, err := buildReplay(d, nil, "local", "", 1, 1, &zero)
+	if err != nil || r0.Replay.Identity.Transition != 0 || len(r0.Merge.Merged.Unprocessed) != 1 {
+		t.Fatalf("without the reprocessing: %v", err)
+	}
+	r2, _, why, err := buildReplay(d, nil, "local", "", 1, 2, &two)
+	if err != nil || !strings.Contains(why, "fixed to reprocessing commit 2") || r2.Replay.Identity.Transition != 2 {
+		t.Fatalf("fixed: %v %q", err, why)
+	}
+	if _, _, _, err := buildReplay(d, nil, "local", "", 1, 1, &one); !errors.Is(err, merge.ErrReplaySeq) {
+		t.Fatalf("a commit that is not a reprocess: %v", err)
+	}
+}
+
+// unmatched — 흡수를 앞 판이 맞는 정책 없이 흡수한 꼴로 쓴다.
+type unmatched struct{ *merge.MemStore }
+
+func (s unmatched) Absorb(ctx context.Context, in *merge.AbsorbInput) (bool, error) {
+	in.Absorption.Reproduced, in.Absorption.Reason = false, merge.ReasonNoPolicy
+	in.Processing, in.Detections = nil, nil
+	return s.MemStore.Absorb(ctx, in)
 }

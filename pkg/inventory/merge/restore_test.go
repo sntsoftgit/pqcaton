@@ -32,7 +32,7 @@ func TestRestoreFromTheRecordStore(t *testing.T) {
 		ingestUnder(t, old, "d", x, opensslResult("db-01", 1700000200, "libcrypto"))
 		ingestUnder(t, old, "p", x, opensslResult("app-01", 1700000300, "libssl"))
 		appSeq := lastSeq(t, old, "app-01")
-		ingestUnder(t, old, "z", policyFile(t, ruleGnu), opensslResult("ops-01", 1700000400, "libssl"))
+		ingestRuleset(t, old, "z", oldRuleset, x, opensslResult("ops-01", 1700000400, "libssl"))
 		opsSeq := lastSeq(t, old, "ops-01")
 
 		ab := &merge.Absorber{Store: w.store, Ledger: old, Policies: []merge.Policy{x, y}}
@@ -52,7 +52,7 @@ func TestRestoreFromTheRecordStore(t *testing.T) {
 		if _, err := ex.Exclude(ctx, opsSeq, pre.Fingerprint, "kim", "the policy file is lost"); err != nil {
 			t.Fatal(err)
 		}
-		nodes, keys := []string{"app-01", "db-01", "ops-01", "web-01"}, merge.SingleKey(pkOf(x))
+		nodes, keys := []string{"app-01", "db-01", "ops-01", "web-01"}, merge.CurrentKeys(x.Policy)
 		before, err := merge.Build(ctx, w.store, old, nodes, keys)
 		if err != nil || !before.Check.Checked {
 			t.Fatalf("before: %+v %v", before.Check, err)
@@ -167,7 +167,7 @@ func TestRestoredHistoryAfterPruningEveryRestoredObservation(t *testing.T) {
 		if _, err := ab(old).AbsorbNode(ctx, "web-01"); err != nil {
 			t.Fatal(err)
 		}
-		nodes, keys := []string{"web-01"}, merge.SingleKey(pkOf(x))
+		nodes, keys := []string{"web-01"}, merge.CurrentKeys(x.Policy)
 
 		fresh := w.history(t)
 		res := restoreInto(t, w.store, fresh, keys)
@@ -224,7 +224,7 @@ func TestSecondRestoreIntoAnotherEmptyHistory(t *testing.T) {
 		if _, err := ab(old).AbsorbNode(ctx, "web-01"); err != nil {
 			t.Fatal(err)
 		}
-		nodes, keys := []string{"web-01"}, merge.SingleKey(pkOf(x))
+		nodes, keys := []string{"web-01"}, merge.CurrentKeys(x.Policy)
 		before, err := merge.Build(ctx, w.store, old, nodes, keys)
 		if err != nil {
 			t.Fatal(err)
@@ -325,7 +325,7 @@ func TestWorkFolderOnARestoredV027Return(t *testing.T) {
 	fresh := ledgerIn(t, o)
 	ingestUnder(t, fresh, "d1", x, opensslResult("db-01", 1700000200, "libcrypto"))
 	ingestUnder(t, fresh, "d2", x, opensslResult("db-01", 1700000300, "libssl"))
-	res := restoreInto(t, st, fresh, merge.SingleKey(pkOf(x)))
+	res := restoreInto(t, st, fresh, merge.CurrentKeys(x.Policy))
 	var hist int64
 	for _, r := range res.Restored {
 		if r.Seq == back {

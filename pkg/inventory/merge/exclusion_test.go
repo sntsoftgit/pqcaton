@@ -47,10 +47,10 @@ func with(r result, f func(result)) result {
 	return r
 }
 
-// excludable — 어디에도 없는 정책으로 적재해 재현할 수 없는 관측을 만들고 번호를 돌려준다.
+// excludable — 다른 규칙 판으로 적재해 처리할 수 없는 관측을 만들고 번호를 돌려준다.
 func excludable(t *testing.T, led upLedger, prefix string, rs ...result) int64 {
 	t.Helper()
-	ingestUnder(t, led, prefix, policyFile(t, ruleSSL, ruleGnu), rs...)
+	ingestRuleset(t, led, prefix, oldRuleset, merge.Policy{}, rs...)
 	return lastSeq(t, led, "web-01")
 }
 
@@ -206,7 +206,7 @@ func TestExcludeAndCancel(t *testing.T) {
 				t.Fatal(err)
 			}
 			if x.NodeID != "web-01" || x.ObservationKey != obs.ObservationKey || x.ObservedProcessingKey != obs.ProcessingKey ||
-				x.ObservedRuleset != obs.RulesetVersion || x.ProcessingKey != pkNone || x.NotReproduced != merge.ReasonNoPolicy ||
+				x.ObservedRuleset != obs.RulesetVersion || x.ProcessingKey != pkNone || x.NotReproduced != merge.ReasonRulesetDiffers ||
 				!slices.Equal(x.PolicySHA256, []string{pol.SHA256}) || len(x.Targets) != 2 || len(x.Uncovered()) != 2 {
 				t.Fatalf("preview %+v", x)
 			}
@@ -278,8 +278,8 @@ func TestExcludeAndCancel(t *testing.T) {
 	}
 }
 
-// IC-MG80 — **흡수할 수 있거나 대상이 아닌 관측은 제외하지 않는다(이슈 #7).** 이미 흡수한 관측, 정책 없이 · 현재 정책으로 · 준
-// 후보 정책으로 재현되는 관측, 출처 기록이 없는 옛 관측, 이력에 없는 번호, 원천 결과를 읽을 수 없는 관측을 거절하고 아무것도 쓰지
+// IC-MG80 — **흡수할 수 있거나 대상이 아닌 관측은 제외하지 않는다(이슈 #7).** 이미 흡수한 관측, 어느 정책으로든 규칙 판이 같게
+// 적재한 관측, 출처 기록이 없는 옛 관측, 이력에 없는 번호, 원천 결과를 읽을 수 없는 관측을 거절하고 아무것도 쓰지
 // 않는다. 규칙 판이 다른 관측은 제외할 수 있다.
 func TestExclusionRefusals(t *testing.T) {
 	for _, p := range pairs() {
@@ -309,10 +309,10 @@ func TestExclusionRefusals(t *testing.T) {
 				want error
 			}{
 				{"재현해 흡수한 관측", bare, done, merge.ErrExclusionReproducible},
-				{"재현하지 못한 채 흡수한 관측", bare, failed, merge.ErrExclusionAbsorbed},
-				{"정책 없이 재현되는 관측", bare, plain, merge.ErrExclusionReproducible},
-				{"현재 정책으로 재현되는 관측", &merge.Excluder{Store: s, Ledger: led, Current: pol}, under, merge.ErrExclusionReproducible},
-				{"후보 정책으로 재현되는 관측", &merge.Excluder{Store: s, Ledger: led, Policies: []merge.Policy{pol}}, under, merge.ErrExclusionReproducible},
+				{"처리하지 못한 채 흡수한 관측", bare, failed, merge.ErrExclusionAbsorbed},
+				{"정책 없이 적재한 관측", bare, plain, merge.ErrExclusionReproducible},
+				{"현재 정책으로 적재한 관측", &merge.Excluder{Store: s, Ledger: led, Current: pol}, under, merge.ErrExclusionReproducible},
+				{"가지지 않은 정책으로 적재한 관측", bare, under, merge.ErrExclusionReproducible},
 				{"옛 관측", bare, legacy, map[string]error{"pg": merge.ErrExclusionReproducible, "mem": merge.ErrExclusionTarget}[p.name]},
 				{"없는 번호", bare, 1 << 40, merge.ErrExclusionTarget},
 			} {
@@ -411,7 +411,7 @@ func TestExclusionIsBoundToWhatWasConfirmed(t *testing.T) {
 
 // IC-MG82 — **대신할 결과가 없는 단위의 항목은 「검출」이 아니다(이슈 #7).** 더 늦은 관측을 제외하면 그 단위의 「검출」은 「확인 못 함」
 // (newer-result-excluded)이 된다. 더 늦은 결과가 대신하는 단위는 머지 계산이 낸 그대로이고, 「확인 못 함」이던 항목이 「검출」로 오르지
-// 않는다. 판단은 머지를 만들 때마다 다시 센다: 알맞은 결과를 흡수하면 풀리고, 처리 조건이 바뀌면 다시 걸린다. 기록의 판단은
+// 않는다. 판단은 머지를 만들 때마다 다시 센다: 알맞은 결과를 흡수하면 풀리고, 규칙 판이 바뀌면 다시 걸린다(정책만 바뀌면 그대로다). 기록의 판단은
 // 그대로다. 다른 수집기의 항목은 바뀌지 않는다. 단위마다 다른 관측이 대신해도 된다.
 func TestItemsOfAnUncoveredExclusionAreNotConfirmed(t *testing.T) {
 	const libcrypto = "web-01\x1fopenssl\x1flibcrypto"
@@ -458,13 +458,13 @@ func TestItemsOfAnUncoveredExclusionAreNotConfirmed(t *testing.T) {
 			absorbResult(t, led, s, "later", opensslResult("web-01", 1700000500, "libcrypto"))
 			check(build(t, s, led), merge.StandInLimited, merge.StateDetected, "")
 
-			other, err := merge.Build(ctx, s, led, []string{"web-01"}, merge.SingleKey(pkOf(policyFile(t, ruleGnu))))
+			other, err := merge.Build(ctx, s, led, []string{"web-01"}, merge.KeysOf(oldRuleset, nil))
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, j := range other.Upstream[0].AbsorbExclusions[0].Now {
 				if j.State != merge.StandInNone || j.Why != merge.StandWhyNotProcessed {
-					t.Fatalf("under other conditions %+v", j)
+					t.Fatalf("under another ruleset %+v", j)
 				}
 			}
 		})
@@ -597,8 +597,7 @@ func TestExclusionRolesOnPostgres(t *testing.T) {
 	prepareRoles(t, super)
 	mine, other := uniqOrg("mg85"), uniqOrg("mg85-other")
 	led := ledgerIn(t, mine)
-	ingestUnder(t, led, "x", policyFile(t, ruleSSL), opensslResult("web-01", 1700000100, "libcrypto"))
-	seq := lastSeq(t, led, "web-01")
+	seq := excludable(t, led, "x", opensslResult("web-01", 1700000100, "libcrypto"))
 	writer, reader := openPg(t, roleDSN(t, super, writerRole), mine), openPg(t, roleDSN(t, super, readerRole), mine)
 	e := &merge.Excluder{Store: reader, Ledger: led}
 	fp := mustPreview(t, e, seq).Fingerprint
@@ -704,6 +703,8 @@ func TestExcludingOneOfTwoUnabsorbed(t *testing.T) {
 const (
 	goldenVersionV4 = "pqcaton-merge/v1:b0beeaee0be6fbb72d9f1ecb2340890d2a312cecb25d97ce06d7de39a0fb18a1"
 	goldenVersionV5 = "pqcaton-merge/v1:f88140dc7a792154d6e285da684e602d7418b3495182b8b877a308dc4d307591"
+	// 계산식 v2(v0.44.0 ~, 이슈 #15)의 값. 정책 지문과 관리 · 제외가 버전에 들어 계산식 판이 바뀌었다.
+	goldenVersionRule2 = "pqcaton-merge/v2:40cbe927679e8be860046e2d540d75d5cce95e754fd8ac3e7ae11297a924d2c8"
 )
 
 func TestVersionWithoutExclusionsIsUnchanged(t *testing.T) {
@@ -714,10 +715,10 @@ func TestVersionWithoutExclusionsIsUnchanged(t *testing.T) {
 	}
 	twoResults(t, v1Ledger{led})
 	absorbAll(t, s, led)
-	if v := build(t, s, led).Version; v != goldenVersionV5 {
+	if v := build(t, s, led).Version; v != goldenVersionRule2 {
 		t.Fatalf("the merge version changed: %s", v)
 	}
-	if goldenVersionV4 == goldenVersionV5 {
+	if goldenVersionV4 == goldenVersionV5 || goldenVersionV5 == goldenVersionRule2 {
 		t.Fatal("the v4 and v5 merge versions are the same: the ruleset no longer reaches the version")
 	}
 }

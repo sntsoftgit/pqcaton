@@ -71,7 +71,7 @@ not replace an earlier JVM observation. Put the two connections in `PQCOTA_DSN` 
 (pqcaton record store) ([environment variables](environment-variables.md)). Filling in the judgments between `open` and `close` is the same as above.
 
 ```bash
-./bin/pqcaton-decide absorb declaration.json scope-assets.csv -org acme
+./bin/pqcaton-decide absorb declaration.json -org acme
 PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme declaration.json
 ./bin/pqcaton-decide open declaration.json -merged -scope-assets scope-assets.csv -org acme > session.json
 ./bin/pqcaton-decide rereview session.json -decl declaration.json -scope-assets scope-assets.csv -org acme
@@ -79,11 +79,13 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
 ./bin/pqcaton-decide delta judgments.jsonl declaration.json -merged -scope-assets scope-assets.csv -org acme
 ```
 
-- **`absorb`:** absorbs the observations of the nodes that link to the declaration. Processing conditions are reproduced only with the
-  policy files given here. An observation with source results that is not reproduced is kept as a record only and makes no
-  detections. An old observation ingested without a source (before upstream v0.21.0) keeps the managed assets and communications left
+- **`absorb`:** absorbs the observations of the nodes that link to the declaration. From v0.44.0 it records every asset without applying
+  the asset-scope policy, so it needs no policy file. An observation of another ruleset is kept as a record only and makes no
+  detections. An old observation ingested without a source (before upstream v0.21.0) keeps the assets and communications left
   in its snapshot as "unverifiable" evidence. Each node's line counts newly absorbed,
   already absorbed and not reproduced observations, with the reasons.
+- **The asset-scope policy:** the report, sessions and finalizing apply the current policy (`-scope-assets`, or `PQCATON_SCOPE_ASSETS`
+  for the report) when they read the merge. Changing the policy needs no loading or absorbing again (from v0.44.0).
 - **`pqcaton-report -merged`:** only reads the merge; it does not absorb.
 - **`open -merged`:** the session records the merge version, the declaration digest, the processing conditions and the nodes. It is
   refused together with `-results` or a label for this machine.
@@ -110,8 +112,7 @@ Absorb first, then:
   open a new session with `open -merged`.
 - `delta -merged` can compare after the new session is finalized into the ledger.
 
-An observation that cannot be reproduced, because it was ingested under an older ruleset or its policy file is lost, keeps blocking
-finalizing. When a person decides that the merge will not use it, exclude it from absorbing, **before running `absorb`** (from v0.37.0).
+An observation that cannot be reproduced, because it was ingested under another ruleset, keeps blocking finalizing. When a person decides that the merge will not use it, exclude it from absorbing, **before running `absorb`** (from v0.37.0).
 `pqcaton-report -merged` lists the observation numbers.
 
 ```bash
@@ -129,9 +130,9 @@ finalizing. When a person decides that the merge will not use it, exclude it fro
 - `-dry-run` writes nothing. For each result of the observation it shows whether a result already absorbed covers it, and a fingerprint.
   `-confirm` records the exclusion only while the fingerprint is the same; if the judgment changed in between, preview it again.
 - **Exclude first, then run `absorb`.** `absorb` also records an observation it cannot reproduce, as not reproduced. Such an observation
-  can no longer be excluded, and is not processed again when its policy file turns up.
-- An observation that can be absorbed now cannot be excluded. Policy files you found go after the observation number; if one matches its
-  processing conditions, the command says to absorb instead.
+  can no longer be excluded.
+- An observation that can be absorbed now cannot be excluded. One excluded up to v0.43.0 because its policy file was lost can be absorbed
+  from v0.44.0. The exclusion stays in effect and the report says it can be absorbed; to use it, cancel the exclusion and run `absorb`.
 - A later result of the same node and unit does not settle it: whether the collector could access everything is not on record, so it is
   shown as a range you accept.
 - Items of a unit that nothing covers are not "detected" but "not confirmed" (`newer-result-excluded`). Observing and absorbing again
@@ -256,9 +257,51 @@ GRANT SELECT, INSERT ON pqcaton_merge_commits TO pqcaton_app;
 - The order of the records kept before the transition was never recorded and is not guessed. They all belong to line 1, and no earlier
   state is replayed.
 
+**When upgrading to v0.44.0** (the upstream version and ruleset stay as in v0.43.0), the tables change and the observations already
+absorbed are reprocessed once. Go in this order:
+
+1. Stop the commands, screens and scheduled jobs of **every organization** that uses the same record store. Once the tables have
+   changed, commands of v0.43.0 or earlier can neither read nor write the record store.
+2. Install the v0.44.0 commands and run **v0.44.0's** `prepare-store` with the connection of the owner of the merge tables. Coming
+   straight from v0.41.0 or earlier it also does the transition of v0.42.0, which needs a superuser's connection, or an owner with
+   `BYPASSRLS`.
+3. A role that is not the owner needs the rights on the new table.
+4. Run `reprocess` for each organization. Look at what it will process with `-dry-run` first.
+5. If it reports observations whose originals are only in the pqcota history, run `absorb` for that organization: it fills in the
+   originals and reprocesses them.
+6. Upgrade the screen and scheduled jobs to a version that uses the v0.44.0 core, and only then resume them. Open merged sessions need
+   a `rereview`.
+
+```bash
+./bin/pqcaton-decide prepare-store -org acme
+```
+
+```sql
+GRANT SELECT, INSERT ON pqcaton_merge_processed_observations TO pqcaton_app;
+-- a read-only role needs SELECT only
+```
+
+```bash
+./bin/pqcaton-decide reprocess -dry-run -org acme
+```
+
+```bash
+./bin/pqcaton-decide reprocess -org acme
+```
+
+- `reprocess` processes the observations again without a policy, from the originals kept in the record store. It adds records and
+  changes none, and one organization is one ledger line. If it stops midway nothing is left; run again, it processes what remains.
+- While an observation that can be reprocessed is not, the report still works but a merged session cannot be finalized.
+- An observation with no original anywhere is read from the detection records of the earlier version. An asset whose management the
+  current policy cannot tell becomes "unknown": it must be judged by a person and cannot go into a plan. It can be told when no rule
+  applies to the node, or when the policy is the one it was absorbed under.
+- An asset the policy left out when the observation was loaded is not in the pqcota snapshot. If it becomes managed, a plan item for it is
+  refused as `no-snapshot`. Loading the same result once without a policy and absorbing it clears that.
+- Sessions finalized up to v0.43.0 and their evidence are looked up as before.
+
 ### Looking at a past merge
 
-From v0.42.0 the record store numbers every write that adds merge records in the ledger: absorbing, filling in preserved data, removals
+From v0.42.0 the record store numbers every write that adds merge records in the ledger: absorbing, filling in preserved data, reprocessing, removals
 and their cancellations, absorb exclusions and their cancellations, run source links, and restore number pairs. That number shows the
 merge as it was.
 
@@ -283,8 +326,9 @@ merge as it was.
   commit is replayed with `PQCOTA_DSN` set, the report compares it with the latest merge and shows the difference; without it, the
   report says it did not compare. If another write commits after the replay and the ledger moves, the report does not compare and
   names both commits; replay the new latest commit again.
-- The processing conditions are those of the current policy. If the policy changed since, the replay shows the merge under other
-  conditions than then.
+- Managed and excluded follow the current policy. If the policy changed since, the replay shows the merge under another policy than then.
+- Observations absorbed up to v0.43.0 are read as the last reprocessing left them, and the report names its commit. To get the same
+  replay after a later reprocessing, add `-transition <commit>`; `0` uses none (from v0.44.0).
 - A replayed report is read-only: it cannot open a session or serve as the basis of a rereview, a finalization or a removal.
 
 From v0.43.0 a start commit given with `-from` replays only the records committed from that commit to the `-at` commit.
@@ -375,7 +419,7 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO pqcaton_acme;
 ```
 
 ```bash
-./bin/pqcaton-decide absorb declaration.json scope-assets.csv -org acme
+./bin/pqcaton-decide absorb declaration.json -org acme
 ./bin/pqcaton-decide open declaration.json -merged -scope-assets scope-assets.csv -org acme > session.json
 ```
 

@@ -242,11 +242,11 @@ func workNode(l WorkLedger, eng *reconcile.Engine, node string, group []*discove
 	// 미적재 근거로 낸다. 결과마다 따로 저장됐거나 다른 정책으로만 저장된 경우도 그렇다.
 	if n.Status != LoadLoaded {
 		for i, r := range uniq {
-			ds, err := detectionsOf(eng, n.Results[i].Source, pk, r, pol)
+			ds, err := detectionsOf(eng, n.Results[i].Source, UnfilteredKey(normalize.RulesetVersion), r)
 			if err != nil {
 				return WorkNode{}, err
 			}
-			n.Pending = append(n.Pending, ds...)
+			n.Pending = append(n.Pending, judgedAt(ds, pk, pol)...)
 		}
 	}
 

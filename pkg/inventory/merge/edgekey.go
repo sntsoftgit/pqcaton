@@ -122,11 +122,11 @@ type edgeMigration struct {
 }
 
 // migrateEdgeKeys — rows(대상 노드로 좁힌 기록)의 옛 통신 키를 새 키로 바꾼 사본과 옮기지 못한 것을 돌려준다. 머지에 쓰는 검출
-// (현재 처리 조건이거나 옛 관측의 스냅샷 기록)과, 이 머지에 걸릴 수 있는 유효한 제거(그 노드가 대상이거나 범위의 원천 결과가 대상
-// 노드의 것)만 본다. 다른 처리 조건의 검출은 머지에 들지 않으므로 원문을 읽지 않는다. 이력은 확인했을 때(up이 nil이 아님)만 읽는다.
+// (원천 결과마다 고른 처리 기록의 것)과, 이 머지에 걸릴 수 있는 유효한 제거(그 노드가 대상이거나 범위의 원천 결과가 대상
+// 노드의 것)만 본다. 고르지 않은 처리 기록의 검출은 머지에 들지 않으므로 원문을 읽지 않는다. 이력은 확인했을 때(up이 nil이 아님)만 읽는다.
 func migrateEdgeKeys(ctx context.Context, store Store, hist History, up *upstreamRead, rows *Rows, keys Keys,
 	nodes []string) (*Rows, edgeMigration, error) {
-	pkOf := rows.keyOf(keys)
+	rd := rows.reading(keys)
 	inNodes := map[string]bool{}
 	for _, n := range nodes {
 		inNodes[n] = true
@@ -142,8 +142,7 @@ func migrateEdgeKeys(ctx context.Context, store Store, hist History, up *upstrea
 		}
 	}
 	oldDetection := func(d DetectionRecord) bool {
-		return d.Kind == ItemEdge && !IsCurrentEdgeKey(d.ItemKey) &&
-			(d.ProcessingKey == pkOf(d.Source) || d.ProcessingKey == LegacyProcessingKey)
+		return d.Kind == ItemEdge && !IsCurrentEdgeKey(d.ItemKey) && rd.uses(d)
 	}
 	oldRemoval := func(r Removal) bool {
 		if r.Action != ActionRemove || r.Kind != ItemEdge || cancelled[r.Seq] || IsCurrentEdgeKey(r.ItemKey) {

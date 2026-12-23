@@ -28,6 +28,11 @@ func BuildReviewQueue(recs []Reconciled) (autopass []Reconciled, review []Review
 		if r.Managed == ExcludedByPolicy {
 			continue
 		}
+		// 관리 여부를 모르는 자산은 신뢰도와 관계없이 사람이 판정한다. 자동통과는 관리하는 자산의 것이다.
+		if r.Managed == ManagementUnknown && r.State == Confirmed {
+			review = append(review, ReviewItem{Rec: r, Priority: 2, Mandatory: true})
+			continue
+		}
 		switch r.State {
 		case Confirmed:
 			if r.Confidence >= 0.8 {

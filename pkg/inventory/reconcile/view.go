@@ -13,11 +13,14 @@ import (
 func RenderView(recs []Reconciled) string {
 	autopass, review := BuildReviewQueue(recs)
 	counts := map[State]int{}
-	excluded := 0
+	excluded, unknown := 0, 0
 	for _, r := range recs {
 		counts[r.State]++
 		if r.Managed == ExcludedByPolicy {
 			excluded++
+		}
+		if r.Managed == ManagementUnknown {
+			unknown++
 		}
 	}
 
@@ -28,6 +31,10 @@ func RenderView(recs []Reconciled) string {
 	// 「그중 몇은 관리하지 않는다」를 말하지 않으면 읽는 사람은 전부 관리 대상으로 읽는다.
 	if excluded > 0 {
 		fmt.Fprintf(&b, "excluded by the asset-scope policy: %d (observed, not managed - not in any queue below)\n", excluded)
+	}
+	if unknown > 0 {
+		fmt.Fprintf(&b, "management unknown: %d (observed, but recorded under another asset-scope policy without the values the current one needs - "+
+			"review is mandatory and they cannot be planned)\n", unknown)
 	}
 	fmt.Fprintf(&b, "auto-pass candidates (proposed for batch approval): %d\n", len(autopass))
 	renderPolicyConflicts(&b, recs)
@@ -58,8 +65,24 @@ func confText(r Reconciled) string {
 // mixedNote — 혼합 근거의 고지. 같은 자산의 관측 일부가 정책에 걸렸다는 것은 정책이 의도한
 // 만큼만 걸리지 않았다는 신호일 수 있다(공유 .so를 여러 앱이 쓰는 경우).
 func mixedNote(r Reconciled) string {
-	if r.Managed == Managed && len(r.ExcludedSources) > 0 {
-		return fmt.Sprintf("  (managed by %d source(s), %d more excluded by the policy)", len(r.Sources), len(r.ExcludedSources))
+	unknown := 0
+	for _, s := range r.Sources {
+		if s.ManagementUnknown {
+			unknown++
+		}
+	}
+	if r.Managed == Managed && len(r.ExcludedSources)+unknown > 0 {
+		var more []string
+		if n := len(r.ExcludedSources); n > 0 {
+			more = append(more, fmt.Sprintf("%d more excluded by the policy", n))
+		}
+		if unknown > 0 {
+			more = append(more, fmt.Sprintf("%d more of unknown management", unknown))
+		}
+		return fmt.Sprintf("  (managed by %d source(s), %s)", len(r.Sources)-unknown, strings.Join(more, ", "))
+	}
+	if r.Managed == ManagementUnknown {
+		return "  (management unknown)"
 	}
 	return ""
 }

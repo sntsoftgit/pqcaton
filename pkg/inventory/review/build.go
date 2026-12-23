@@ -42,6 +42,8 @@ type Built struct {
 	// Unabsorbed — 머지 기반([FromMerged])에서만: 대상 노드의 pqcota 이력에 있으나 흡수하지 않은 관측의 수. 0이 아니면 확정할
 	// 수 없고([CheckMerge]) 입력 전환 회차도 열 수 없다([CheckMergeRound]).
 	Unabsorbed int
+	// Unreprocessed — 머지 기반에서만: 다시 처리할 수 있는데 하지 않은 흡수 관측의 수(이슈 #15). 막는 것은 Unabsorbed와 같다.
+	Unreprocessed int
 }
 
 // Warning — 세션은 나왔지만 사람이 알아야 하는 것 하나.

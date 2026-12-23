@@ -25,11 +25,13 @@ type Missing struct {
 // 계획 칸 거절의 사유. PlanL3 뒤에는 빠진 칸 이름(activation.activate 등)이 붙는다.
 const (
 	PlanExcluded = "excluded"
-	PlanNoLevel  = "no-level"
-	PlanBadLevel = "bad-level"
-	PlanNoKind   = "no-kind"
-	PlanBadKind  = "bad-kind"
-	PlanNoTarget = "no-target"
+	// PlanManagementUnknown — 관리 여부를 현재 정책으로 확인할 수 없는 자산이다(이슈 #15).
+	PlanManagementUnknown = "management-unknown"
+	PlanNoLevel           = "no-level"
+	PlanBadLevel          = "bad-level"
+	PlanNoKind            = "no-kind"
+	PlanBadKind           = "bad-kind"
+	PlanNoTarget          = "no-target"
 	// PlanInstallsUnconfirmed — 설치가 둘 이상인데 「전부에 적용」을 지금 목록으로 확인하지 않았다.
 	PlanInstallsUnconfirmed = "installs-unconfirmed"
 	// PlanPerInstallation — 설치마다 다른 조치를 골랐다. 이 판은 표현하지 못한다.

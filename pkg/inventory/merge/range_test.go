@@ -230,8 +230,9 @@ func TestRangeMovesOldKeyRemovalsBeforeIt(t *testing.T) {
 	}
 }
 
-// IC-MG141 — **처리 · 검출은 구간 안 흡수의 (원천, 처리 조건) 짝으로 거른다**(결정 1, 검토 1차). 같은 원천을 S 전에 정책 A로, 구간
-// 안에서 정책 B로만 흡수하면 구간 사본에는 (원천, B)만 있다. 지금 조건이 A이면 그 원천은 지금 조건으로 처리하지 못한 결과다.
+// IC-MG141 — **앞 판의 처리 · 검출은 구간 안 흡수의 (원천, 처리 조건) 짝으로 거른다**(결정 1, 검토 1차). 같은 원천을 S 전에 정책 A로,
+// 구간 안에서 정책 B로만 흡수했으면 구간 사본에는 (원천, B)만 있다. B의 기록에도 정책이 뺀 자산까지 들어 있으므로, 읽는 정책이 A(없음)이면
+// 그 원천은 처리한 결과이고 libssl은 관리 대상이다(이슈 #15 결정 4).
 func TestRangeKeepsOnlyTheProcessingOfItsAbsorbs(t *testing.T) {
 	for _, k := range storeKinds() {
 		t.Run(k.name, func(t *testing.T) {
@@ -239,10 +240,12 @@ func TestRangeKeepsOnlyTheProcessingOfItsAbsorbs(t *testing.T) {
 			led := ledgerIn(t, o)
 			s := k.open(t, o)
 			r1 := opensslResult("web-01", 1700000100, "libcrypto", "libssl")
-			absorbResult(t, led, s, "a", r1) // 1: 정책 A(없음)
+			ab := &merge.Absorber{Store: s, Ledger: led}
+			ingestUnder(t, led, "a", merge.Policy{}, r1)
+			absorbV043(t, ab, lastSeq(t, led, "web-01"), true) // 1: 정책 A(없음)
 			b := policyFile(t, ruleSSL)
 			ingestUnder(t, led, "b", b, r1, opensslResult("web-01", 1700000900, "libcrypto"))
-			if oc := mustAbsorb(t, &merge.Absorber{Store: s, Ledger: led, Policies: []merge.Policy{b}}, lastSeq(t, led, "web-01")); !oc.Reproduced {
+			if a := absorbV043(t, ab, lastSeq(t, led, "web-01"), true, b); !a.Reproduced {
 				t.Fatal("the observation under B should be reproduced") // 2: 정책 B
 			}
 			all := rows(t, s)
@@ -267,8 +270,7 @@ func TestRangeKeepsOnlyTheProcessingOfItsAbsorbs(t *testing.T) {
 				t.Fatal("a detection under A, which the range did not absorb, is in the range")
 			}
 			rv := buildRange(t, s, 2, 2, web01, merge.SingleKey(pkNone))
-			if !slices.ContainsFunc(rv.Merged.Unprocessed, func(u merge.ResultStatus) bool { return u.Source == idOf(r1) }) ||
-				slices.Contains(itemKeys(rv.View), "asset:"+libssl) {
+			if len(rv.Merged.Unprocessed) != 0 || item(t, rv.Merged, libssl).Management != merge.ManagementManaged {
 				t.Fatalf("under A the range has %v, unprocessed %+v", itemKeys(rv.View), rv.Merged.Unprocessed)
 			}
 		})
@@ -298,7 +300,7 @@ func TestRangeNamesTargetsWithoutAbsorbs(t *testing.T) {
 }
 
 // IC-MG143 — **같은 (S, E, 처리 조건, 대상)이면 그 뒤의 기록이 더해져도 같은 머지 · 식별이다**(요구 3). 식별의 시작 순번은 S이고 규칙은
-// v2다. S > E, 장부에 없는 S · E는 ErrReplaySeq다. 구간 재현도 열람 전용이다(요구 4).
+// v3다. S > E, 장부에 없는 S · E는 ErrReplaySeq다. 구간 재현도 열람 전용이다(요구 4).
 func TestRangeIdentityIsStable(t *testing.T) {
 	for _, k := range storeKinds() {
 		t.Run(k.name, func(t *testing.T) {
@@ -309,7 +311,7 @@ func TestRangeIdentityIsStable(t *testing.T) {
 			absorbResult(t, led, s, "b", opensslResult("web-01", 1700000900, "libcrypto", "libssl"))
 			absorbResult(t, led, s, "c", opensslResult("web-01", 1700001700, "libcrypto", "libssl"))
 			then := buildRange(t, s, 2, 3, web01, merge.SingleKey(pkNone))
-			if then.Identity.From != 2 || then.Identity.Seq != 3 || then.Identity.ReplayRule != "pqcaton-merge-replay/v2" {
+			if then.Identity.From != 2 || then.Identity.Seq != 3 || then.Identity.ReplayRule != "pqcaton-merge-replay/v3" {
 				t.Fatalf("identity %+v", then.Identity)
 			}
 			absorbResult(t, led, s, "d", opensslResult("web-01", 1700002500, "libcrypto"))

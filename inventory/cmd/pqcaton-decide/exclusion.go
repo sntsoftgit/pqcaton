@@ -110,7 +110,7 @@ func excludeObservation(w io.Writer, a excludeArgs) error {
 		if err != nil {
 			return exclusionError(err)
 		}
-		fmt.Fprintf(w, "observation %d of node %s cannot be reproduced (%s; %d policy file(s) tried)\n", seq, x.NodeID, x.NotReproduced, len(x.PolicySHA256))
+		fmt.Fprintf(w, "observation %d of node %s cannot be processed (%s)\n", seq, x.NodeID, x.NotReproduced)
 		for _, t := range x.Targets {
 			fmt.Fprintln(w, "  ", report.StandInText(t, t.Judgment))
 		}
@@ -138,11 +138,13 @@ func prepareStore(w io.Writer, orgName string) error {
 	ctx := context.Background()
 	tr, err := transitionStore(ctx, os.Getenv(decision.DSNEnv))
 	if err != nil {
-		return fmt.Errorf("converting the pqcaton record store to the commit ledger: %s", recordStoreError(err))
+		return fmt.Errorf("converting the pqcaton record store: %s", recordStoreError(err))
 	}
 	if tr.Converted {
-		fmt.Fprintf(w, "converted %d table(s) to the commit ledger; the records already there are the transition point (commit 1) of %d organization(s). "+
-			"Releases before v0.42.0 can no longer write to these tables\n", len(tr.Tables), len(tr.Orgs))
+		fmt.Fprintf(w, "converted %d table(s) of an earlier release; releases before v0.44.0 can no longer read or write the merge in this store\n", len(tr.Tables))
+		if len(tr.Orgs) > 0 {
+			fmt.Fprintf(w, "the records already there are the transition point (commit 1) of the commit ledger of %d organization(s)\n", len(tr.Orgs))
+		}
 	}
 	st, err := openAbsorbStore(ctx, os.Getenv(decision.DSNEnv), org.ID(orgName))
 	if err != nil {
@@ -150,6 +152,14 @@ func prepareStore(w io.Writer, orgName string) error {
 	}
 	defer st.Close()
 	fmt.Fprintln(w, "the tables of the pqcaton record store are in place; nothing was absorbed")
+	p, err := merge.PlanReprocess(ctx, st, nil)
+	if err != nil {
+		return fmt.Errorf("reading the merge store: %s", recordStoreError(err))
+	}
+	if n := len(p.Ready) + len(p.Snapshots); n > 0 {
+		fmt.Fprintf(w, "%d observation(s) of organization %s were absorbed by an earlier release; run pqcaton-decide reprocess -org %s so that "+
+			"the current asset-scope policy can be applied to them (each organization needs its own run)\n", n, orgName, orgName)
+	}
 	return nil
 }
 

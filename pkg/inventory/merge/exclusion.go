@@ -142,7 +142,7 @@ var (
 	// ErrExclusionTarget — 그 관측은 반영 제외의 대상이 아니다. 아무것도 쓰지 않았다. 아래 셋이 이것을 감싼다.
 	ErrExclusionTarget = errors.New("that observation cannot be excluded from absorbing")
 	// ErrExclusionReproducible — 지금 흡수할 수 있는 관측이다.
-	ErrExclusionReproducible = fmt.Errorf("%w: it can be absorbed as it is; run pqcaton-decide absorb with the same policy files", ErrExclusionTarget)
+	ErrExclusionReproducible = fmt.Errorf("%w: it can be absorbed as it is; run pqcaton-decide absorb", ErrExclusionTarget)
 	// ErrExclusionAbsorbed — 이미 흡수한 관측이다.
 	ErrExclusionAbsorbed = fmt.Errorf("%w: it is already absorbed", ErrExclusionTarget)
 	// ErrExclusionExists — 유효한 제외가 이미 있다.
@@ -246,21 +246,15 @@ func checkExcludable(o org.ID, r *Rows, x *AbsorbExclusion) error {
 	return nil
 }
 
-// judgeStandIn — 흡수한 기록 rows와 t의 노드의 현재 처리 조건 pk에서 t를 대신하는 결과가 있는가. 기록할 때와 머지를 만들 때 같은 이 함수를
+// judgeStandIn — 흡수한 기록 rows를 조건 rd로 읽을 때 t를 대신하는 결과가 있는가. 기록할 때와 머지를 만들 때 같은 이 함수를
 // 쓴다. 여러 결과의 계층을 합쳐서 채우지 않는다.
-func judgeStandIn(t ExclusionTarget, rows *Rows, pk string) StandInJudgment {
-	processed := map[SourceID]bool{}
-	for _, p := range rows.Processing {
-		if p.ProcessingKey == pk {
-			processed[p.Source] = true
-		}
-	}
+func judgeStandIn(t ExclusionTarget, rows *Rows, rd *reading) StandInJudgment {
 	none := func(why string) StandInJudgment { return StandInJudgment{State: StandInNone, Why: why} }
 	refOf := func(r ResultRecord) *StandInRef {
 		return &StandInRef{Source: r.Source, CollectedAtNs: r.CollectedAtNs, CoveredLayers: sortedSet(r.CoveredLayers),
 			MissingLayers: sortedSet(r.MissingLayers)}
 	}
-	if processed[t.Source] {
+	if rd.processed(t.Source) {
 		if i := slices.IndexFunc(rows.Results, func(r ResultRecord) bool { return r.Source == t.Source }); i >= 0 {
 			return StandInJudgment{State: StandInSame, By: refOf(rows.Results[i])}
 		}
@@ -322,7 +316,7 @@ func judgeStandIn(t ExclusionTarget, rows *Rows, pk string) StandInJudgment {
 		switch {
 		case at[r.CollectedAtNs] > 1:
 			return StandWhyTimeConflict
-		case !processed[r.Source]:
+		case !rd.processed(r.Source):
 			return StandWhyNotProcessed
 		}
 		for _, l := range need {
@@ -354,17 +348,21 @@ func sortedSet(s []string) []string {
 // ExclusionStatus — 유효한 제외 하나와 지금의 판단.
 type ExclusionStatus struct {
 	AbsorbExclusion
+	// Absorbable — 지금은 흡수할 수 있는 관측이다: v0.43.0까지 맞는 정책이 없어 제외했다(이슈 #15). 제외의 효력은 그대로이고, 취소하면
+	// 흡수할 수 있다.
+	Absorbable bool
 	// Now — Targets와 같은 순서의 지금 판단. 기록할 때의 판단은 Targets[i].Judgment에 그대로 있다.
 	Now []StandInJudgment
 }
 
 // statusOf — 유효한 제외들의 지금 판단. 대상마다 그 노드의 현재 처리 조건으로 본다.
 func statusOf(rows *Rows, keys Keys) []ExclusionStatus {
+	rd := rows.reading(keys)
 	var out []ExclusionStatus
 	for _, x := range effectiveExclusions(rows) {
-		s := ExclusionStatus{AbsorbExclusion: x}
+		s := ExclusionStatus{AbsorbExclusion: x, Absorbable: x.NotReproduced == ReasonNoPolicy && x.ObservedRuleset == keys.Ruleset()}
 		for _, t := range x.Targets {
-			s.Now = append(s.Now, judgeStandIn(t, rows, keys.For(t.NodeID)))
+			s.Now = append(s.Now, judgeStandIn(t, rows, rd))
 		}
 		out = append(out, s)
 	}
@@ -377,7 +375,7 @@ type Excluder struct {
 	Ledger Ledger
 	// Current — 지금 쓰는 자산 스코프 정책(없으면 빈 값). 현재 처리 조건을 정한다.
 	Current Policy
-	// Policies — 운영자가 더 시도해 본 정책 파일. 하나라도 관측의 처리 조건과 맞으면 제외하지 않는다.
+	// Policies — 쓰지 않는다(이슈 #15). 흡수할 수 있는지는 규칙 판만으로 정한다. 기록에는 해시를 남긴다.
 	Policies []Policy
 }
 
@@ -407,7 +405,7 @@ func (e *Excluder) prepare(ctx context.Context, seq int64) (AbsorbExclusion, err
 	if isLegacy(*obs) {
 		return none, fmt.Errorf("%w (observation %d was ingested without a source and needs no policy)", ErrExclusionReproducible, seq)
 	}
-	_, reason := a.reproduce(obs)
+	reason := unprocessable(obs)
 	if reason == "" {
 		return none, fmt.Errorf("%w (observation %d)", ErrExclusionReproducible, seq)
 	}
@@ -449,8 +447,9 @@ func (e *Excluder) judged(x AbsorbExclusion, rows *Rows) (AbsorbExclusion, error
 		return AbsorbExclusion{}, err
 	}
 	x = cloneExclusion(x)
+	rd := rows.reading(CurrentKeys(e.Current.Policy))
 	for i := range x.Targets {
-		x.Targets[i].Judgment = judgeStandIn(x.Targets[i], rows, x.ProcessingKey)
+		x.Targets[i].Judgment = judgeStandIn(x.Targets[i], rows, rd)
 	}
 	fp, err := x.fingerprint(string(e.Store.Org()))
 	if err != nil {

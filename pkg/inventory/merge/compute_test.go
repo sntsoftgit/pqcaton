@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
+
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
 )
 
@@ -138,7 +140,8 @@ func TestNoTimeAndUnprocessedLatest(t *testing.T) {
 	// 더 최근 결과는 현재 조건으로 재현하지 못한 흡수로만 들어와 있다.
 	nw := merge.SourceID{HashRule: "r", Hash: "n"}
 	b.rows.Results = append(b.rows.Results, merge.ResultRecord{Source: nw, NodeID: "web", UnitKey: "openssl-collector", CollectedAtNs: day(9)})
-	b.rows.Absorptions = append(b.rows.Absorptions, merge.Absorption{Seq: 4, NodeID: "web", ProcessingKey: pkNow, Reason: merge.ReasonNoPolicy})
+	b.rows.Absorptions = append(b.rows.Absorptions, merge.Absorption{Seq: 4, NodeID: "web", ProcessingKey: pkNow,
+		Ruleset: normalize.RulesetVersion, Reason: merge.ReasonNoPolicy})
 	b.rows.AbsorbedSources = append(b.rows.AbsorbedSources, merge.AbsorbedSource{Seq: 4, Source: nw})
 	m := merge.Compute(&b.rows, merge.SingleKey(pkNow))
 	if it := item(t, m, "ncrypt"); it.State != merge.StateUnverifiable || it.LastNs != 0 {

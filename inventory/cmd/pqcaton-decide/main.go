@@ -128,27 +128,38 @@ const usage = `usage:
         Print the active policy digest, the session's digest and id, and the policy lock (none,
         baseline, unactivated), one per line
 
-  pqcaton-decide absorb <declaration.json> [policy.csv ...] [-results <results-dir>] [-org <name>] [-upstream-org <name>]
+  pqcaton-decide absorb <declaration.json> [-results <results-dir>] [-org <name>] [-upstream-org <name>]
         Absorb the observations of every node in the pqcota history (PQCOTA_DSN) that links to the
         declaration (by name, observed_as, or the host names its results carry) into the pqcaton
-        record store (PQCATON_DSN), which the merged report reads (pqcaton-report -merged). Only the
-        policy files given here are tried to reproduce an observation's processing conditions. Each
-        node's line counts newly absorbed, already absorbed and not reproduced observations, with the
-        reasons; an observation that was not reproduced is kept as a record and is not counted as reproduced.
+        record store (PQCATON_DSN), which the merged report reads (pqcaton-report -merged). Every asset is
+        recorded whatever policy the observation was loaded under, and the asset-scope policy is applied
+        when the merge is read; policy files given here are accepted and not used. Each node's line counts
+        newly absorbed, already absorbed and not reproduced observations, with the reasons; an observation
+        that was not reproduced (another ruleset, or loaded without sources) is kept as a record. The
+        originals of observations absorbed before v0.40.0 are filled in from the history and reprocessed
         With -results, the run record an observation run left in that folder links each result to the run
         that observed it, so the merge can tell a JVM deployment missing from the node's latest run
 
+  pqcaton-decide reprocess [-dry-run] [-org <name>] [-upstream-org <name>]
+        Process the observations absorbed before v0.44.0 again, without a policy, from the originals kept in
+        the pqcaton record store (PQCATON_DSN), so that a policy change applies to them as well. Run it once for
+        each organization after prepare-store: until then the merge can be read, but a session opened from it
+        cannot be finalized. Nothing already recorded is changed, and one run is one commit; running it
+        again writes only what is missing. -dry-run writes nothing and counts the observations that can be
+        reprocessed, need absorb first, or can no longer be; with PQCOTA_DSN set it also looks in the history
+
   pqcaton-decide prepare-store [-org <name>]
         Create the tables of the pqcaton record store (PQCATON_DSN) that are missing, and absorb nothing. Run
-        it once when installing and after each upgrade. Without the rights to create them it prints the
+        it once when installing and after each upgrade; it also converts the tables of an earlier release, which
+        that release can then no longer use. Without the rights to create them it prints the
         statements for the table owner to run. Do not use absorb for this: it also absorbs, and an
         observation absorbed without being reproduced can no longer be excluded
 
-  pqcaton-decide exclude-observation <observation> [policy.csv ...] -dry-run [-scope-assets <csv>] [-org <name>] [-upstream-org <name>]
-  pqcaton-decide exclude-observation <observation> [policy.csv ...] -confirm <fingerprint> -operator <name> -reason <text>
+  pqcaton-decide exclude-observation <observation> -dry-run [-scope-assets <csv>] [-org <name>] [-upstream-org <name>]
+  pqcaton-decide exclude-observation <observation> -confirm <fingerprint> -operator <name> -reason <text>
         [-scope-assets <csv>] [-org <name>] [-upstream-org <name>]
-        Exclude one observation of the pqcota history from absorbing, when its processing conditions cannot
-        be reproduced (another ruleset, or no policy file given here matches), so that it no longer blocks
+        Exclude one observation of the pqcota history from absorbing, when it was
+        loaded under another ruleset and cannot be processed, so that it no longer blocks
         finalizing. Refused if it can be absorbed or already is. -scope-assets is the policy in use. -dry-run
         writes nothing: for each result it shows whether a result already absorbed covers it, and a
         fingerprint of that. -confirm records the exclusion only if the fingerprint is still the same. Items
@@ -208,8 +219,8 @@ const usage = `usage:
   conclusion, or the signature is missing, close does not finalize and says why.`
 
 func main() {
-	// prepare-store만 위치 인자 없이 쓴다. 나머지 명령의 모자란 인자는 아래 need가 본다.
-	if len(os.Args) < 2 || (len(os.Args) < 3 && os.Args[1] != "prepare-store") {
+	// prepare-store와 reprocess는 위치 인자 없이 쓴다. 나머지 명령의 모자란 인자는 아래 need가 본다.
+	if len(os.Args) < 2 || (len(os.Args) < 3 && os.Args[1] != "prepare-store" && os.Args[1] != "reprocess") {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -229,9 +240,9 @@ func main() {
 	scopeSession := fs.String("scope-session", "", "activate-scope: the asset scope session that finalized -candidate")
 	_ = fs.Bool("verify-upstream", false, "baseline, activate-scope: accepted for compatibility; the pqcota history reconciliation always runs (PQCOTA_DSN)")
 	confirmIngest := fs.Bool("confirm-ingest", false, "baseline, activate-scope: no longer supported (an operator statement does not replace the pqcota history reconciliation)")
-	upstreamOrg := fs.String("upstream-org", "", "baseline, activate-scope, absorb, exclude-observation, restore-history, remove-item, open -merged, new-round -merged, rereview, close of a merged session: organization in the pqcota history; must be -org (the default), any other value is refused before the lookup")
+	upstreamOrg := fs.String("upstream-org", "", "baseline, activate-scope, absorb, exclude-observation, restore-history, reprocess, remove-item, open -merged, new-round -merged, rereview, close of a merged session: organization in the pqcota history; must be -org (the default), any other value is refused before the lookup")
 	merged := fs.Bool("merged", false, "open, new-round, delta: reconcile the merge (pqcaton-report -merged) instead of a results folder or this machine")
-	dry := fs.Bool("dry-run", false, "activate-scope: check the local preconditions only; write nothing and do not look upstream. exclude-observation: show what would be recorded; write nothing. restore-history: list what would be restored; write nothing")
+	dry := fs.Bool("dry-run", false, "activate-scope: check the local preconditions only; write nothing and do not look upstream. exclude-observation: show what would be recorded; write nothing. restore-history: list what would be restored; write nothing. reprocess: count what would be reprocessed; write nothing")
 	allowBeforeRetention := fs.Bool("allow-before-retention", false, "restore-history: also restore observations older than a retention cut of the pqcota history")
 	operator := fs.String("operator", "", "exclude-observation, cancel-exclusion, remove-item, cancel-removal: who decides")
 	reason := fs.String("reason", "", "exclude-observation, cancel-exclusion, remove-item, cancel-removal: why")
@@ -303,6 +314,8 @@ func main() {
 		err = absorbWith(os.Stdout, pos[0], pos[1:], *orgName, *upstreamOrg, *results)
 	case "prepare-store":
 		err = prepareStore(os.Stdout, *orgName)
+	case "reprocess":
+		err = reprocess(os.Stdout, *orgName, *upstreamOrg, *dry)
 	case "exclude-observation":
 		need(1)
 		err = excludeObservation(os.Stdout, excludeArgs{seq: pos[0], policies: pos[1:], scopeAssets: *scopeAssets, orgName: *orgName,

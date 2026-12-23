@@ -43,7 +43,8 @@ var (
 )
 
 // VersionRule — 머지 버전 계산식의 판. 버전 문자열의 앞머리다.
-const VersionRule = "pqcaton-merge/v1"
+// v2(이슈 #15): 처리 조건은 규칙 판만의 키이고, 정책은 적용 지문으로 따로 든다. 확인할 수 없는 항목과 내용을 알 수 없는 제외 수도 든다.
+const VersionRule = "pqcaton-merge/v2"
 
 // ReadAttempts — 상류를 처음부터 다시 읽는 최대 횟수(첫 읽기 포함).
 const ReadAttempts = 3
@@ -402,6 +403,9 @@ func Build(ctx context.Context, store Store, hist History, nodes []string, keys 
 		Merged: Compute(rows, keys), Check: UpstreamCheck{Checked: up != nil, Err: failed}}
 	v.Merged.hold(mig)
 	v.annotate(up, rows)
+	if err := v.refillable(up, rows); err != nil {
+		return nil, err
+	}
 	v.Version = version(v, rows)
 	if v.Locations, err = locate(ctx, store, hist, up, rows, keys); err != nil {
 		return nil, err
@@ -409,12 +413,35 @@ func Build(ctx context.Context, store Store, hist History, nodes []string, keys 
 	return v, nil
 }
 
+// refillable — 원문이 기록 저장소에 없고 이력에 남아 있는 옛 관측을 「다시 처리하지 않은 관측」에 더한다. 다시 흡수하면 채워진다. 이력을
+// 확인했을 때만 본다.
+func (v *View) refillable(up *upstreamRead, rows *Rows) error {
+	if up == nil {
+		return nil
+	}
+	here := map[int64]bool{}
+	for _, list := range up.obs {
+		for _, o := range list {
+			here[o.Seq] = true
+		}
+	}
+	// 짝을 맞추고 원문까지 읽은 관측이다(readUpstream). 여기서 다시 읽지 않는다.
+	p, err := rows.planReprocess(func(a Absorption) (bool, error) { return here[a.Seq], nil })
+	if err != nil {
+		return err
+	}
+	v.Merged.Unreprocessed = slices.Concat(v.Merged.Unreprocessed, p.Refillable)
+	slices.Sort(v.Merged.Unreprocessed)
+	return nil
+}
+
 // locate — 관리 자산 근거마다 그것을 같은 finding id · 같은 내용 지문으로 담은 스냅샷을 찾는다. 후보는 그 근거의 원천 결과를
-// 현재 처리 조건(그 노드의 keys)으로 재현해 흡수한 관측이다. 늦은 관측부터 보고 처음 맞는 것을 고른다. 스냅샷은 보존 자료에서
+// 지금 규칙 판으로 적재한 관측이다. 어느 정책으로 적재했는지는 가리지 않는다: 스냅샷에 그 finding이 있는지를 직접 본다. 정책이 걸러 적재한
+// 관측만 있으면 위치가 없고, 정책 없이 한 번 다시 적재하면 생긴다. 늦은 관측부터 보고 처음 맞는 것을 고른다. 스냅샷은 보존 자료에서
 // 읽는다. 보존 자료가 없는 흡수 기록(이 판 전의 흡수)만 이력에서 읽는데, 이력을 확인하지 못했으면(up이 nil) 그 후보는 없다.
 // 스냅샷을 읽을 수 없거나 어느 후보에도 같은 내용이 없으면 그 근거는 위치가 없다. 지문을 짐작하지 않는다.
 func locate(ctx context.Context, store Store, hist History, up *upstreamRead, rows *Rows, keys Keys) (map[EvidenceRef]Location, error) {
-	pkOf := rows.keyOf(keys)
+	rd := rows.reading(keys)
 	preserved := map[int64]PreservedObservation{}
 	for _, o := range rows.Observations {
 		preserved[o.Seq] = o
@@ -435,7 +462,7 @@ func locate(ctx context.Context, store Store, hist History, up *upstreamRead, ro
 	}
 	cands := map[int64]cand{}
 	for _, a := range rows.Absorptions {
-		if !a.Reproduced || a.ProcessingKey != keys.For(a.NodeID) {
+		if a.Reason == ReasonLegacy || a.Ruleset != keys.Ruleset() {
 			continue
 		}
 		if po, ok := preserved[a.Seq]; ok {
@@ -456,7 +483,7 @@ func locate(ctx context.Context, store Store, hist History, up *upstreamRead, ro
 	}
 	wanted := map[SourceID][]EvidenceRef{}
 	for _, d := range rows.Detections {
-		if d.ProcessingKey != pkOf(d.Source) || d.Kind != ItemAsset || !d.Managed || d.Summary.FindingID == "" || d.Summary.Fingerprint == "" {
+		if !rd.uses(d) || d.Kind != ItemAsset || rd.management(d) != ManagementManaged || d.Summary.FindingID == "" || d.Summary.Fingerprint == "" {
 			continue
 		}
 		ref := EvidenceRef{Source: d.Source, FindingID: d.Summary.FindingID, Fingerprint: d.Summary.Fingerprint}
@@ -681,16 +708,21 @@ func restrict(all *Rows, nodes []string) *Rows {
 			r.Detections = append(r.Detections, x)
 		}
 	}
-	for _, x := range all.RunSources {
-		if src[x.Source] {
-			r.RunSources = append(r.RunSources, x)
-		}
-	}
 	seqs := map[int64]bool{}
 	for _, x := range all.Absorptions {
 		if in[x.NodeID] {
 			r.Absorptions = append(r.Absorptions, x)
 			seqs[x.Seq] = true
+		}
+	}
+	for _, x := range all.Processed {
+		if seqs[x.Seq] {
+			r.Processed = append(r.Processed, x)
+		}
+	}
+	for _, x := range all.RunSources {
+		if src[x.Source] {
+			r.RunSources = append(r.RunSources, x)
 		}
 	}
 	for _, x := range all.AbsorbExclusions {
@@ -742,7 +774,7 @@ func (v *View) annotate(up *upstreamRead, rows *Rows) {
 	}
 	present := map[SourceID]bool{}
 	setAside := map[SourceID]bool{} // 그 관측이 반영에서 제외됐다
-	current := map[SourceID]bool{}  // 상류에 현재 처리 조건으로 그 결과를 담은 관측이 있다
+	current := map[SourceID]bool{}  // 상류에 지금 규칙 판으로 그 결과를 담은 관측이 있다
 	preservedObs := map[int64]bool{}
 	for _, o := range rows.Observations {
 		preservedObs[o.Seq] = true
@@ -778,7 +810,7 @@ func (v *View) annotate(up *upstreamRead, rows *Rows) {
 			for _, s := range up.sources[o.Seq] {
 				present[s] = true
 				switch {
-				case o.ProcessingKey != v.Keys.For(o.NodeID):
+				case o.RulesetVersion != v.Keys.Ruleset():
 				case excluded[o.Seq]:
 					setAside[s] = true
 				default:
@@ -845,7 +877,7 @@ func (v *View) annotate(up *upstreamRead, rows *Rows) {
 
 // version — 정해진 순서의 입력 일곱(설계안 5.6)을 줄로 적어 해시한다.
 //
-//  1. 조직  2. 대상 노드  3. 처리 조건  4. 기준 단위마다 고른 최근 결과  5. 쓴 관측(흡수한 관측: 출처 있는 관측은 관측 키,
+//  1. 조직  2. 대상 노드  3. 규칙 판의 처리 키와 정책의 적용 지문  4. 기준 단위마다 고른 최근 결과  5. 쓴 관측(흡수한 관측: 출처 있는 관측은 관측 키,
 //     옛 관측은 스냅샷 지문. v0.39.0까지는 상류에 남아 있는 것만 셌다)  6. 반영한 결과 · 처리 · 검출 기록의 식별(옛 관측의 스냅샷 기록 포함)
 //  7. 항목에 걸린 유효한 제거와 반영한 취소  8. 반영한 실행 출처(v0.36.0). JVM 배포본의 상태가 이것으로 갈리므로, 출처만 이어도
 //     버전이 바뀌어 연 세션은 재검토로 간다. 실행 출처가 하나도 없으면 줄을 쓰지 않아, 그 전에 연 세션의 버전은 그대로다.
@@ -858,7 +890,8 @@ func version(v *View, rows *Rows) string {
 	for _, n := range v.Nodes {
 		line("node\x1f%s", n)
 	}
-	line("pk\x1f%s", v.ProcessingKey)
+	line("pk\x1f%s", UnfilteredKey(v.Keys.Ruleset()))
+	line("policy\x1f%s", v.Merged.PolicyDigest)
 	for _, u := range v.Merged.Units {
 		for _, s := range u.Latest {
 			line("unit\x1f%s\x1f%s\x1f%s\x1f%d", u.NodeID, u.UnitKey, s, u.LatestNs)
@@ -884,14 +917,14 @@ func version(v *View, rows *Rows) string {
 	for _, r := range rows.Results {
 		recs = append(recs, "result\x1f"+r.Source.String())
 	}
-	pkOf := rows.keyOf(v.Keys)
+	rd := rows.reading(v.Keys)
 	for _, p := range rows.Processing {
-		if p.ProcessingKey == pkOf(p.Source) || p.ProcessingKey == LegacyProcessingKey {
-			recs = append(recs, "processing\x1f"+p.Source.String())
+		if rd.use[p.Source] == p.ProcessingKey {
+			recs = append(recs, "processing\x1f"+p.Source.String()+"\x1f"+p.ProcessingKey)
 		}
 	}
 	for _, d := range rows.Detections {
-		if d.ProcessingKey == pkOf(d.Source) || d.ProcessingKey == LegacyProcessingKey {
+		if rd.uses(d) {
 			recs = append(recs, fmt.Sprintf("detection\x1f%s\x1f%s\x1f%s\x1f%s", d.Source, d.Kind, d.ItemKey, d.EvidenceID))
 		}
 	}
@@ -931,6 +964,15 @@ func version(v *View, rows *Rows) string {
 	slices.SortFunc(marks, cmp.Compare)
 	for _, m := range marks {
 		line("%s", m)
+	}
+	// 관리 여부를 확인할 수 없는 항목과, 옛 관측의 내용을 알 수 없는 제외 수(이슈 #15). 없으면 줄이 없다.
+	for _, it := range v.Merged.Items {
+		if it.Management == ManagementUnknown {
+			line("management-unknown\x1f%s\x1f%s", it.Kind, it.ItemKey)
+		}
+	}
+	for _, x := range v.Merged.LegacyExclusions {
+		line("excluded-unknown-content\x1f%020d\x1f%d", x.Seq, x.Excluded)
 	}
 	// 옛 통신 키를 옮기지 못한 것(v0.41.0). 그런 것이 없으면 줄이 없다. 원문을 새로 보존하거나 이력에서
 	// 정리되면 옮길 수 있는지가 바뀌므로 버전도 바뀐다. 옮기지 못한 제거를 취소하면 그 줄이 빠진다.

@@ -13,7 +13,7 @@
 //
 //	결과 폴더 대신 머지(pqcaton 기록 저장소, PQCATON_DSN)와 pqcota 이력(PQCOTA_DSN)으로 만든다(설계안 5.11 결정 3).
 //	흡수하지 않는다 - 흡수는 pqcaton-decide absorb가 한다. -at은 장부 순번의 과거 머지를 기록 저장소만으로 재현한다(이슈 #13).
-//	최신 순번이면 PQCOTA_DSN이 있을 때만 지금 머지와 견준다. -from S를 더하면 순번 S ~ -at의 기록만으로 재현한다(이슈 #14).
+//	최신 순번이면 PQCOTA_DSN이 있을 때만 지금 머지와 견준다. -transition은 재처리 순번을 고정한다(이슈 #15). -from S를 더하면 순번 S ~ -at의 기록만으로 재현한다(이슈 #14).
 //
 // usage: pqcaton-report -merged -timeline [-org 이름] [-before 순번] [-limit 수] <declaration.json>
 //
@@ -40,6 +40,7 @@ func main() {
 	upstreamOrg := fs.String("upstream-org", "", "-merged: organization in the pqcota history; must be -org")
 	dotFlag := fs.String("dot", "topology.dot", "-merged: where to write the topology DOT")
 	at := fs.Int64("at", 0, "-merged: replay the merge as of commit N of the commit ledger (read-only, does not read the pqcota history)")
+	transition := fs.Int64("transition", 0, "-at: read observations absorbed before v0.44.0 as reprocessed up to commit T of the ledger, a reprocess commit, or 0 for none (default: the last one)")
 	from := fs.Int64("from", 0, "-at: replay only the records committed from commit S to the -at commit (read-only)")
 	timeline := fs.Bool("timeline", false, "-merged: list the merge timeline (commits that changed the merge version) and stop")
 	before := fs.Int64("before", 0, "-timeline: list the slots that start before commit N (the next page)")
@@ -47,7 +48,7 @@ func main() {
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: pqcaton-report <results-dir> <declaration.json> [topology-out.dot]   (env PQCATON_SCOPE_ASSETS = the scope-assets.csv given to pqcota-ingest)")
 		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged [-org <name>] [-upstream-org <name>] [-dot <file>] <declaration.json>   (env PQCOTA_DSN, PQCATON_DSN, PQCATON_SCOPE_ASSETS)")
-		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged [-from <commit>] -at <commit> [-org <name>] [-upstream-org <name>] [-dot <file>] <declaration.json>   (env PQCATON_DSN, PQCATON_SCOPE_ASSETS; PQCOTA_DSN only to compare the latest commit)")
+		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged [-from <commit>] -at <commit> [-transition <commit>] [-org <name>] [-upstream-org <name>] [-dot <file>] <declaration.json>   (env PQCATON_DSN, PQCATON_SCOPE_ASSETS; PQCOTA_DSN only to compare the latest commit)")
 		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged -timeline [-org <name>] [-before <commit>] [-limit <n>] <declaration.json>   (env PQCATON_DSN, PQCATON_SCOPE_ASSETS)")
 	}
 	if err := fs.Parse(os.Args[1:]); err != nil {
@@ -64,8 +65,8 @@ func main() {
 	// 머지 옵션은 -merged에서만 뜻이 있다. 스냅샷 보고서에 주면 무시되는 대신 거절한다.
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-	if !*merged && (set["org"] || set["upstream-org"] || set["dot"] || set["at"] || set["timeline"]) {
-		fmt.Fprintln(os.Stderr, "❌ -org, -upstream-org, -dot, -at and -timeline go with -merged; the results-folder report takes positional arguments only")
+	if !*merged && (set["org"] || set["upstream-org"] || set["dot"] || set["at"] || set["transition"] || set["timeline"]) {
+		fmt.Fprintln(os.Stderr, "❌ -org, -upstream-org, -dot, -at, -transition and -timeline go with -merged; the results-folder report takes positional arguments only")
 		os.Exit(2)
 	}
 	if (set["before"] || set["limit"]) && !*timeline {
@@ -83,6 +84,14 @@ func main() {
 	if set["from"] && (!set["at"] || *from <= 0 || *from > *at) {
 		fmt.Fprintln(os.Stderr, "❌ -from goes with -at and takes a commit number from 1 to the -at commit")
 		os.Exit(2)
+	}
+	if set["transition"] && (!set["at"] || *transition < 0) {
+		fmt.Fprintln(os.Stderr, "❌ -transition goes with -at and takes the number of a reprocess commit, or 0")
+		os.Exit(2)
+	}
+	fixed := transition
+	if !set["transition"] {
+		fixed = nil
 	}
 	if !set["from"] {
 		*from = 1
@@ -119,7 +128,7 @@ func main() {
 			printTimeline(os.Stdout, t, args[0], *orgName)
 			return
 		case *at > 0:
-			if r, replayDiff, notCompared, err = buildReplay(d, policy, *orgName, *upstreamOrg, *from, *at); err != nil {
+			if r, replayDiff, notCompared, err = buildReplay(d, policy, *orgName, *upstreamOrg, *from, *at, fixed); err != nil {
 				fmt.Fprintln(os.Stderr, "❌", err)
 				os.Exit(1)
 			}

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -709,7 +710,7 @@ func TestFinalizedMergedEvidenceStaysPinned(t *testing.T) {
 				same++
 			}
 		}
-		if same < 3 {
+		if same < 2 {
 			t.Fatalf("the test needs other records with the same finding and fingerprint, found %d", same)
 		}
 	}
@@ -719,7 +720,7 @@ func TestFinalizedMergedEvidenceStaysPinned(t *testing.T) {
 			t.Fatalf("after the merge moved: %+v", j)
 		}
 		a, b := then[i].Records[0], j.Records[0]
-		if a.Detection != b.Detection || !slices.Equal(a.Observations, b.Observations) || a.CollectedAtNs != b.CollectedAtNs {
+		if !reflect.DeepEqual(a.Detection, b.Detection) || !slices.Equal(a.Observations, b.Observations) || a.CollectedAtNs != b.CollectedAtNs {
 			t.Fatalf("the finalized evidence changed: then %+v, now %+v", a, b)
 		}
 		if b.Unavailable {

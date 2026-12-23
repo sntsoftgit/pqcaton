@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -257,8 +258,27 @@ func (l legacyLedger) Observation(seq int64) (*history.Observation, error) {
 	return o, err
 }
 
-// IC-MG6 — **처리 조건을 재현할 때만 처리 · 검출 기록을 쓴다.** 규칙 판이 같고, 가진 정책으로 다시 계산한 처리 조건이 관측의
-// 값과 같아야 한다. 정책 규칙의 순서가 다르면 재현이 아니다. 재현하지 못하면 이유를 흡수 기록에 남기고 공유 기록은 쓰지 않는다.
+func (l legacyLedger) Observations(node string) ([]history.Observation, error) {
+	os, err := l.MemStore.Observations(node)
+	os = slices.Clone(os)
+	for i := range os {
+		os[i].ObservationKey, os[i].Sources = "", 0
+	}
+	return os, err
+}
+
+// absorbV043 — 앞 판(v0.43.0)의 꼴로 흡수한다. keep이 거짓이면 원문을 보존하지 않는다.
+func absorbV043(t *testing.T, a *merge.Absorber, seq int64, keep bool, pols ...merge.Policy) merge.Absorption {
+	t.Helper()
+	x, err := merge.AbsorbV043(ctx, a, seq, keep, pols...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
+// IC-MG6 — **규칙 판이 같을 때만 처리 · 검출 기록을 쓴다.** 어느 정책으로 적재했든, 그 정책 파일이 있든 없든 정책 없이 처리한 기록을
+// 쓴다(이슈 #15). 규칙 판이 다르면 이유를 흡수 기록에 남기고 공유 기록은 쓰지 않는다. 흡수 기록의 정책 해시는 비운다.
 // 옛 관측만은 스냅샷을 원천 결과 하나처럼 남긴다: 스냅샷 지문을 식별로, 전용 처리 조건으로 쓰고 관측의 원천 결과 · 처리 조건은 쓰지 않는다.
 func TestReproduceOnlyWhenTheConditionsMatch(t *testing.T) {
 	for _, k := range storeKinds() {
@@ -275,16 +295,15 @@ func TestReproduceOnlyWhenTheConditionsMatch(t *testing.T) {
 				ledger   func(*history.MemStore) merge.Ledger
 				have     []merge.Policy
 				reason   string
-				sha      string
 			}{
-				{"same policy", pair, nil, []merge.Policy{pair}, "", pair.SHA256},
-				{"no policy file", pair, nil, nil, merge.ReasonNoPolicy, ""},
-				{"rules in another order", pair, nil, []merge.Policy{rev}, merge.ReasonNoPolicy, ""},
-				{"ingested without a policy", none, nil, nil, "", ""},
+				{"same policy", pair, nil, []merge.Policy{pair}, ""},
+				{"no policy file", pair, nil, nil, ""},
+				{"rules in another order", pair, nil, []merge.Policy{rev}, ""},
+				{"ingested without a policy", none, nil, nil, ""},
 				{"another ruleset", pair, func(m *history.MemStore) merge.Ledger { return rulesetLedger{m, "pqcota-enrich/v3"} },
-					[]merge.Policy{pair}, merge.ReasonRulesetDiffers, ""},
+					[]merge.Policy{pair}, merge.ReasonRulesetDiffers},
 				{"legacy observation", pair, func(m *history.MemStore) merge.Ledger { return legacyLedger{m} },
-					[]merge.Policy{pair}, merge.ReasonLegacy, ""},
+					[]merge.Policy{pair}, merge.ReasonLegacy},
 			}
 			for _, c := range cases {
 				o := uniqOrg("mg6")
@@ -303,13 +322,13 @@ func TestReproduceOnlyWhenTheConditionsMatch(t *testing.T) {
 				}
 				r := rows(t, s)
 				a := r.Absorptions[0]
-				if a.Reason != c.reason || a.Reproduced != (c.reason == "") || a.PolicySHA256 != c.sha || oc.Reason != c.reason {
+				if a.Reason != c.reason || a.Reproduced != (c.reason == "") || a.PolicySHA256 != "" || oc.Reason != c.reason {
 					t.Fatalf("%s: absorption %+v, outcome %+v", c.name, a, oc)
 				}
 				if c.reason != "" && c.reason != merge.ReasonLegacy && (len(r.Processing) != 0 || len(r.Detections) != 0) {
 					t.Fatalf("%s: shared rows written without reproducing: %+v", c.name, r)
 				}
-				if c.reason == "" && len(r.Processing) != 1 {
+				if c.reason == "" && (len(r.Processing) != 1 || r.Processing[0].ProcessingKey != merge.UnfilteredKey(a.Ruleset) || len(r.Detections) != 3) {
 					t.Fatalf("%s: processing rows %+v", c.name, r.Processing)
 				}
 				if c.reason == merge.ReasonLegacy {
@@ -319,11 +338,11 @@ func TestReproduceOnlyWhenTheConditionsMatch(t *testing.T) {
 						t.Fatalf("%s: legacy source %v, want the v2 rule", c.name, id)
 					}
 					if a.SnapshotDigest == "" || len(r.Results) != 1 || r.Results[0].Source != id || len(r.Processing) != 1 ||
-						r.Processing[0].ProcessingKey != merge.LegacyProcessingKey || len(r.Detections) == 0 {
+						r.Processing[0].ProcessingKey != merge.UnfilteredLegacyKey || len(r.Detections) == 0 {
 						t.Fatalf("%s: a legacy observation keeps its snapshot as one result: %+v", c.name, r)
 					}
 					for _, d := range r.Detections {
-						if d.Source != id || d.ProcessingKey != merge.LegacyProcessingKey {
+						if d.Source != id || d.ProcessingKey != merge.UnfilteredLegacyKey {
 							t.Fatalf("%s: a legacy detection under another source or key: %+v", c.name, d)
 						}
 					}
@@ -345,22 +364,21 @@ func TestThreeProcessingStates(t *testing.T) {
 	if _, err := w.absorber(s, zero).Absorb(ctx, lastSeq(t, w.led, "db-01")); err != nil {
 		t.Fatal(err)
 	}
-	mustAbsorb(t, w.absorber(s), w.seqP) // 정책 파일 없음: 복원 불가
+	absorbV043(t, w.absorber(s), w.seqP, false) // 앞 판이 맞는 정책 없이 흡수했다: 복원 불가
 	r := rows(t, s)
-	if st, n, _ := r.ProcessingOf(idOf(r0), pkOf(zero)); st != merge.Processed || n != 0 {
+	if st, n, _ := r.ProcessingOf(idOf(r0), merge.CurrentKeys(zero.Policy)); st != merge.Processed || n != 0 {
 		t.Fatalf("zero detections: %v %d", st, n)
 	}
-	if st, _, why := r.ProcessingOf(idOf(w.s1), pkOf(w.polB)); st != merge.Unreproduced || len(why) != 1 || why[0] != merge.ReasonNoPolicy {
+	if st, _, why := r.ProcessingOf(idOf(w.s1), merge.CurrentKeys(w.polB.Policy)); st != merge.Unreproduced || len(why) != 1 || why[0] != merge.ReasonNoPolicy {
 		t.Fatalf("unreproduced: %v %v", st, why)
 	}
-	if st, _, _ := r.ProcessingOf(idOf(w.s2), pkOf(w.polB)); st != merge.NotAbsorbed {
+	if st, _, _ := r.ProcessingOf(idOf(w.s2), merge.CurrentKeys(w.polB.Policy)); st != merge.NotAbsorbed {
 		t.Fatalf("not absorbed: %v", st)
 	}
 }
 
-// IC-MG8 — **공유 기록은 흡수 순서와 무관하다.** 같은 처리 조건의 원천 결과를 담은 관측 P(정책 파일 없이 흡수: 재현 실패)와
-// Q(맞는 정책으로 흡수: 재현)를 P 다음 Q, Q 다음 P, 동시에 흡수해도 최종 공유 처리 · 검출 기록이 같다. 흡수 기록은 각자의
-// 재현 여부와 이유를 가진다.
+// IC-MG8 — **공유 기록은 흡수 순서와 무관하다.** 같은 원천 결과를 담은 관측 P(정책 파일 없이 흡수)와 Q(정책을 주고 흡수)를 P 다음 Q,
+// Q 다음 P, 동시에 흡수해도 최종 공유 처리 · 검출 기록이 같고, 둘 다 처리된다.
 func TestSharedRowsDoNotDependOnTheOrder(t *testing.T) {
 	for _, k := range storeKinds() {
 		t.Run(k.name, func(t *testing.T) {
@@ -404,12 +422,11 @@ func TestSharedRowsDoNotDependOnTheOrder(t *testing.T) {
 					t.Fatalf("%s: shared rows differ\nwant %+v\ngot  %+v", name, want, got)
 				}
 				for _, a := range r.Absorptions {
-					wantRepro := a.Seq == w.seqQ
-					if a.Reproduced != wantRepro || (!wantRepro && a.Reason != merge.ReasonNoPolicy) {
+					if !a.Reproduced || a.Reason != "" {
 						t.Fatalf("%s: absorption %+v", name, a)
 					}
 				}
-				if st, _, _ := r.ProcessingOf(idOf(w.s1), pkOf(w.polB)); st != merge.Processed {
+				if st, _, _ := r.ProcessingOf(idOf(w.s1), merge.CurrentKeys(w.polB.Policy)); st != merge.Processed {
 					t.Fatalf("%s: S1 should be processed through Q", name)
 				}
 			}
@@ -417,30 +434,31 @@ func TestSharedRowsDoNotDependOnTheOrder(t *testing.T) {
 	}
 }
 
-// IC-MG9 — **재현하지 못한 채 흡수한 관측은 맞는 정책을 나중에 주어도 다시 처리하지 않는다.** 기록은 그대로이고, 안내는 새 관측을
-// 수집 · 적재하라고 한다. 같은 결과를 다시 적재하라고는 하지 않는다(상류가 기존 관측을 돌려준다).
+// IC-MG9 — **앞 판이 처리하지 못한 채 흡수한 관측은 다시 흡수해도 처리하지 않고, 재처리하라고 알린다.** 기록은 그대로다. 재처리한 뒤에는
+// 처리한 관측으로 알리고 안내하지 않는다(이슈 #15).
 func TestNoRetryOfTheSameObservation(t *testing.T) {
 	for _, k := range storeKinds() {
 		t.Run(k.name, func(t *testing.T) {
 			o := uniqOrg("mg9")
 			w := newWorld(t, o)
 			s := k.open(t, o)
-			mustAbsorb(t, w.absorber(s), w.seqP)
+			absorbV043(t, w.absorber(s), w.seqP, true)
 			before := rows(t, s)
 			oc := mustAbsorb(t, w.absorber(s, w.polB), w.seqP)
 			if oc.Absorbed || oc.Reproduced || !oc.Unretried {
 				t.Fatalf("outcome %+v", oc)
 			}
 			n := oc.Notice()
-			if !strings.Contains(n, "does not retry the same observation") || !strings.Contains(n, "Collect and ingest a new observation") ||
-				strings.Contains(n, "same result") || strings.Contains(n, "again with") {
+			if !strings.Contains(n, "run pqcaton-decide reprocess") {
 				t.Fatalf("notice: %s", n)
 			}
 			if after := rows(t, s); !reflect.DeepEqual(before, after) || len(after.Processing) != 0 {
 				t.Fatalf("rows changed: %+v", after)
 			}
-			// 정책 없이 다시 불러도 알림은 없다 - 지금도 재현할 수 없기 때문이다.
-			if oc := mustAbsorb(t, w.absorber(s), w.seqP); oc.Unretried || oc.Notice() != "" {
+			if n, err := merge.Reprocess(ctx, s); err != nil || n != 1 {
+				t.Fatalf("reprocessed %d: %v", n, err)
+			}
+			if oc := mustAbsorb(t, w.absorber(s), w.seqP); oc.Absorbed || !oc.Reproduced || oc.Unretried || oc.Notice() != "" {
 				t.Fatalf("no notice expected: %+v", oc)
 			}
 		})
@@ -485,7 +503,7 @@ func TestResultRecordUnitsAndTime(t *testing.T) {
 	}
 }
 
-// IC-MG11 — **검출 기록은 관측 쪽 키로, 정책이 뺀 자산도 근거로 남긴다.** 통신은 상류 EdgeIdentity를 키로 횟수 · 시각 · 그룹을 요약한다.
+// IC-MG11 — **검출 기록은 관측 쪽 키로, 모든 자산을 정책 판정에 쓸 값과 함께 남긴다.** 정책으로 판정하면 뺀 자산도 근거로 남는다. 통신은 상류 EdgeIdentity를 키로 횟수 · 시각 · 그룹을 요약한다.
 func TestDetectionRows(t *testing.T) {
 	w := newWorld(t, "acme")
 	s, _ := merge.NewMemStore("acme")
@@ -499,7 +517,9 @@ func TestDetectionRows(t *testing.T) {
 			if d.Summary.Count != 3 || d.Summary.Group != "X25519MLKEM768" || d.Summary.LastSeenNs-d.Summary.FirstSeenNs != 60e9 {
 				t.Fatalf("edge summary %+v", d.Summary)
 			}
-		case d.Managed:
+		case d.PolicyInput == nil || d.Managed:
+			t.Fatalf("a new detection has no policy input or a stored judgment: %+v", d)
+		case d.PolicyInput.Managed(w.polB.Policy):
 			managed++
 		default:
 			excluded++
@@ -626,7 +646,7 @@ func TestDetectionsKeepEveryEvidenceOfOneAsset(t *testing.T) {
 				if by[comp] == nil {
 					by[comp] = &tally{}
 				}
-				if d.Managed {
+				if d.PolicyInput.Managed(pol.Policy) {
 					by[comp].managed++
 					paths[d.Summary.Path] = true
 				} else {

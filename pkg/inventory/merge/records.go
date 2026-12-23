@@ -5,7 +5,7 @@
 //
 // 상류 이력은 보존 정리로 관측을 지운다. 머지를 상류 관측에서만 다시 계산하면 그때 그 관측에서만 검출된
 // 항목도 사라진다. 그래서 pqcaton이 결과 · 처리 · 검출 · 흡수 기록을 따로 남기고, 실행 출처와 제거
-// 기록, 관측 반영 제외 기록, 반영한 관측의 보존 자료(이슈 #9)까지 표 열하나를 둔다. **모두 추가만 한다.** 고치거나 지우는
+// 기록, 관측 반영 제외 기록, 반영한 관측의 보존 자료(이슈 #9), 처리 연결(이슈 #15)을 표로 둔다. **모두 추가만 한다.** 고치거나 지우는
 // 길이 없다.
 //
 // 이 패키지는 기록과 저장소, 관측 하나를 흡수하는 절차, 흡수한 기록으로 하는 머지 계산과 제거의 효력(Compute),
@@ -17,6 +17,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
 )
 
 // SourceID — 원천 결과 하나의 식별(상류 원장과 같은 값, resultid.Of).
@@ -37,7 +39,8 @@ func (s SourceID) String() string { return s.HashRule + ":" + s.Hash }
 const LegacyHashRule = "pqcaton-legacy-snapshot/v1"
 
 // LegacyProcessingKey — 옛 관측 스냅샷을 기록할 때 쓰는 처리 조건 자리. 상류의 처리 조건 식별과 겹치지 않는다. 현재
-// 처리 조건이 무엇이든 머지에 들어간다(옛 관측은 어느 조건으로도 재현할 수 없다).
+// 처리 조건이 무엇이든 머지에 들어간다(옛 관측은 어느 조건으로도 재현할 수 없다). v0.43.0까지의 기록이다. 그 뒤로는 판정 값과 함께
+// [UnfilteredLegacyKey]로 쓴다.
 const LegacyProcessingKey = "pqcaton-legacy-snapshot"
 
 // LegacyHashRuleV2 — 이력이 v2 지문을 저장한 옛 관측 스냅샷의 근거 식별 규칙(v0.41.0). v1은 JCA 칸만 다른 스냅샷을 가르지
@@ -94,7 +97,8 @@ type ResultRecord struct {
 	MissingLayers []string
 }
 
-// ProcessingRecord — 그 원천 결과를 그 처리 조건으로 처리했다. **처리 조건을 재현한 흡수만 만든다.**
+// ProcessingRecord — 그 원천 결과를 그 처리 조건으로 처리했다. 처리 조건은 정책과 무관하게 규칙 판만의 키([UnfilteredKey])이고,
+// v0.43.0까지의 기록은 상류 관측의 처리 조건이다. **규칙 판을 재현한 흡수만 만든다.**
 // 재현하지 못한 것은 이 표에 쓰지 않고 그 흡수의 [Absorption]에 이유로 남긴다. 그래야 먼저 흡수한
 // 운영자에게 정책 파일이 없었다는 사정이 원천 결과의 영구 속성이 되지 않는다.
 type ProcessingRecord struct {
@@ -115,8 +119,32 @@ type DetectionRecord struct {
 	// 제외 근거가 사라지고 머지에서 되살릴 수 없다.
 	EvidenceID string
 	NodeID     string
-	Managed    bool // false = 정책이 뺀 근거(근거로 남긴다)
-	Summary    DetectionSummary
+	// Managed — v0.43.0까지의 기록에서는 흡수할 때의 판정이다(false = 그때의 정책이 뺀 근거). PolicyInput이 있는 자산 기록에서는 쓰지
+	// 않는다(false로 둔다). 통신은 언제나 true다. **머지의 근거([Evidence])에서는 읽을 때의 판정이다**: Management가 managed일
+	// 때만 true다.
+	Managed bool
+	// PolicyInput — 정책 판정에 쓰는 값. 정책 없이 처리한 자산 기록에만 있다(이슈 #15).
+	PolicyInput *PolicyInput
+	Summary     DetectionSummary
+}
+
+// ProcessVia — 관측을 정책 없이 처리한 방식.
+type ProcessVia string
+
+const (
+	ViaAbsorb    ProcessVia = "absorb"    // 흡수하면서 처리했다
+	ViaReprocess ProcessVia = "reprocess" // 이미 흡수한 관측을 보존 원문으로 다시 처리했다
+)
+
+// ProcessedObservation — 관측 하나를 정책 없이 처리했다는 연결(이슈 #15). 처리 · 검출 기록은 원천 결과마다 한 벌이라 어느 관측 때문에
+// 쓰였는지 말하지 않는다. 재현은 이 연결로 새 기록을 쓸지 정한다([Rows.ReplayRange]).
+type ProcessedObservation struct {
+	Seq           int64 // 관측 번호
+	ProcessingKey string
+	Via           ProcessVia
+	// UnknownExcluded — 내용을 알 수 없는 제외 수: 옛 관측의 스냅샷이 적은, 적재할 때 정책이 뺀 자산 수. 0은 「제외 없음」이 아니라
+	// 「기록 없음」이다(그 칸이 생기기 전의 스냅샷도 0이다). 출처 있는 관측은 원문에 모든 자산이 있으므로 언제나 0이다.
+	UnknownExcluded int
 }
 
 // DetectionSummary — 원문 없이 보일 요약. 자산과 통신이 쓰는 칸이 다르다.
@@ -136,7 +164,7 @@ type DetectionSummary struct {
 // 재현하지 못한 이유.
 const (
 	ReasonRulesetDiffers = "ruleset-differs"    // 관측의 규칙 판이 pqcaton이 링크한 판과 다르다
-	ReasonNoPolicy       = "no-matching-policy" // 가진 정책 어느 것도 관측의 처리 조건과 맞지 않는다
+	ReasonNoPolicy       = "no-matching-policy" // 가진 정책 어느 것도 관측의 처리 조건과 맞지 않는다(v0.43.0까지의 기록. 새로 생기지 않는다)
 	ReasonLegacy         = "legacy-observation" // 출처 없이 적재된 옛 관측이다
 )
 
@@ -149,7 +177,7 @@ type Absorption struct {
 	Ruleset        string
 	Reproduced     bool
 	Reason         string // 재현했으면 빈 값
-	PolicySHA256   string // 재현에 쓴 정책 파일의 내용 해시. 정책 없이 재현했으면 빈 값
+	PolicySHA256   string // 재현에 쓴 정책 파일의 내용 해시(v0.43.0까지). 정책 없이 처리하면 빈 값
 	SnapshotDigest string // 옛 관측일 때 스냅샷의 v1 지문
 	// AbsorbedAt — 저장소가 이 기록을 처음 쓴 시각(Postgres는 created_at). 같은 관측을 다시 흡수해도 바뀌지 않는다. 흡수하는 쪽이
 	// 넣은 값은 쓰지 않는다. 머지 버전에는 들어가지 않는다.
@@ -218,9 +246,42 @@ type AbsorbInput struct {
 	Results    []ResultRecord
 	Processing []ProcessingRecord // 재현했을 때만
 	Detections []DetectionRecord  // 재현했을 때만
+	// UnknownExcluded — 처리 연결에 남길 내용을 알 수 없는 제외 수([ProcessedObservation.UnknownExcluded]).
+	UnknownExcluded int
 	// Preserved — 관측의 원문 · 메타데이터(이슈 #9). 흡수 기록과 같은 트랜잭션으로 쓴다. 이미 흡수한 관측에 보존 자료가 없으면
 	// 이것만 채운다(「이력 필요」였던 기록).
 	Preserved *Preservation
+	// v043 — v0.43.0까지의 꼴로 쓴다. 시험이 옛 기록을 만들 때만 쓴다.
+	v043 bool
+}
+
+// processingKey — 이 흡수의 처리 · 검출 기록이 쓰는 처리 키.
+func (in *AbsorbInput) processingKey() string {
+	legacy := in.Absorption.Reason == ReasonLegacy
+	switch {
+	case in.v043 && legacy:
+		return LegacyProcessingKey
+	case in.v043:
+		return in.Absorption.ProcessingKey
+	case legacy:
+		return UnfilteredLegacyKey
+	}
+	return UnfilteredKey(in.Absorption.Ruleset)
+}
+
+// link — 이 흡수가 남길 처리 연결. 처리하지 않았으면 nil이다.
+func (in *AbsorbInput) link() *ProcessedObservation {
+	if in.v043 || (!in.Absorption.Reproduced && len(in.Processing) == 0) {
+		return nil
+	}
+	return &ProcessedObservation{Seq: in.Absorption.Seq, ProcessingKey: in.processingKey(), Via: ViaAbsorb, UnknownExcluded: in.UnknownExcluded}
+}
+
+// ReprocessItem — 이미 흡수한 관측 하나를 보존 원문으로 정책 없이 처리한 결과.
+type ReprocessItem struct {
+	Link       ProcessedObservation
+	Processing []ProcessingRecord
+	Detections []DetectionRecord
 }
 
 // Rows — 한 조직의 기록 전부(한 시점에 읽은 것).
@@ -230,8 +291,10 @@ type Rows struct {
 	Detections      []DetectionRecord
 	Absorptions     []Absorption
 	AbsorbedSources []AbsorbedSource
-	RunSources      []RunSource
-	Removals        []Removal
+	// Processed — 관측을 정책 없이 처리한 연결(이슈 #15), 관측 번호 · 처리 키 순.
+	Processed  []ProcessedObservation
+	RunSources []RunSource
+	Removals   []Removal
 	// AbsorbExclusions — 관측 반영 제외와 그 취소(이슈 #7). 항목 제거가 아니다.
 	AbsorbExclusions []AbsorbExclusion
 	// Observations — 흡수한 관측의 보존 메타데이터(이슈 #9), 번호 순. 원문은 들지 않는다([Store.PreservedSources] ·
@@ -278,9 +341,11 @@ func (in *AbsorbInput) Validate() error {
 		return invalid("observation %d is reproduced but carries a reason", a.Seq)
 	}
 	legacy := a.Reason == ReasonLegacy
-	wantPK := a.ProcessingKey
+	wantPK := in.processingKey()
+	if in.UnknownExcluded < 0 || (in.UnknownExcluded > 0 && !legacy) {
+		return invalid("observation %d counts %d exclusions of unknown content", a.Seq, in.UnknownExcluded)
+	}
 	if legacy {
-		wantPK = LegacyProcessingKey
 		for _, s := range in.Sources {
 			if !IsLegacySource(s) {
 				return invalid("legacy observation %d carries a source %s that is not its snapshot", a.Seq, s)
@@ -308,13 +373,31 @@ func (in *AbsorbInput) Validate() error {
 			return invalid("result %s is not among the sources of observation %d", r.Source, a.Seq)
 		}
 	}
-	proc := map[SourceID]bool{}
 	for _, p := range in.Processing {
 		if !src[p.Source] {
 			return invalid("processing of %s is not among the sources of observation %d", p.Source, a.Seq)
 		}
-		if p.ProcessingKey != wantPK {
-			return invalid("processing of %s is under another processing key than observation %d", p.Source, a.Seq)
+	}
+	if err := validateProcessing(a.Seq, wantPK, in.Processing, in.Detections); err != nil {
+		return err
+	}
+	if in.link() != nil {
+		if err := processesAll(a.Seq, in.Sources, in.Processing); err != nil {
+			return err
+		}
+	}
+	if in.Preserved != nil {
+		return in.Preserved.validate(in)
+	}
+	return nil
+}
+
+// validateProcessing — 관측 하나의 처리 · 검출 기록이 처리 키 pk 아래 서로 맞는가.
+func validateProcessing(seq int64, pk string, processing []ProcessingRecord, detections []DetectionRecord) error {
+	proc := map[SourceID]bool{}
+	for _, p := range processing {
+		if p.ProcessingKey != pk {
+			return invalid("processing of %s is under another processing key than observation %d", p.Source, seq)
 		}
 		if p.Detections < 0 {
 			return invalid("processing of %s counts %d detections", p.Source, p.Detections)
@@ -322,9 +405,9 @@ func (in *AbsorbInput) Validate() error {
 		proc[p.Source] = true
 	}
 	count := map[SourceID]int{}
-	for _, d := range in.Detections {
-		if !proc[d.Source] || d.ProcessingKey != wantPK {
-			return invalid("detection %s of %s has no processing row in observation %d", d.ItemKey, d.Source, a.Seq)
+	for _, d := range detections {
+		if !proc[d.Source] || d.ProcessingKey != pk {
+			return invalid("detection %s of %s has no processing row in observation %d", d.ItemKey, d.Source, seq)
 		}
 		if d.Kind != ItemAsset && d.Kind != ItemEdge {
 			return invalid("detection %s has kind %q", d.ItemKey, d.Kind)
@@ -332,15 +415,81 @@ func (in *AbsorbInput) Validate() error {
 		if d.ItemKey == "" {
 			return invalid("detection of %s has no item key", d.Source)
 		}
+		// 정책 없이 처리한 자산 기록에는 판정 값이 있고 판정은 없다. 그 밖의 기록에는 판정 값이 없다.
+		if want := IsUnfilteredKey(pk) && d.Kind == ItemAsset; want != (d.PolicyInput != nil) || (want && d.Managed) {
+			return invalid("detection %s of %s does not carry what the policy is judged with as its processing key requires", d.ItemKey, d.Source)
+		}
 		count[d.Source]++
 	}
-	for _, p := range in.Processing {
+	for _, p := range processing {
 		if count[p.Source] != p.Detections {
 			return invalid("processing of %s says %d detections but carries %d", p.Source, p.Detections, count[p.Source])
 		}
 	}
-	if in.Preserved != nil {
-		return in.Preserved.validate(in)
+	return nil
+}
+
+// processesAll — 처리 기록이 관측 seq의 원천 결과 전부를 한 번씩 덮는가. 처리 연결은 관측을 통째로 처리했다는 뜻이라, 일부만 처리하고
+// 연결을 남기면 나머지는 처리하지 않은 채 재처리 대상에서 빠진다.
+func processesAll(seq int64, sources []SourceID, processing []ProcessingRecord) error {
+	want := map[SourceID]bool{}
+	for _, s := range sources {
+		want[s] = true
+	}
+	got := map[SourceID]bool{}
+	for _, p := range processing {
+		if !want[p.Source] {
+			return invalid("processing of %s is not among the sources of observation %d", p.Source, seq)
+		}
+		if got[p.Source] {
+			return invalid("observation %d carries the processing of %s twice", seq, p.Source)
+		}
+		got[p.Source] = true
+	}
+	if len(got) != len(want) {
+		return invalid("observation %d has %d source result(s) but %d are processed", seq, len(want), len(got))
+	}
+	return nil
+}
+
+// checkReprocess — 다시 처리한 기록 it이 저장소의 흡수 기록 a와 그 관측이 가져온 원천 결과 sources에 맞는가. 저장소가 쓰는 트랜잭션
+// 안에서 읽은 값으로 부른다.
+func checkReprocess(it ReprocessItem, a Absorption, sources []SourceID) error {
+	pk := UnfilteredKey(a.Ruleset)
+	if a.Reason == ReasonLegacy {
+		pk = UnfilteredLegacyKey
+	} else {
+		if a.Ruleset != normalize.RulesetVersion {
+			return invalid("observation %d is of ruleset %s, which this build (%s) cannot process", a.Seq, a.Ruleset, normalize.RulesetVersion)
+		}
+		if it.Link.UnknownExcluded != 0 {
+			return invalid("observation %d counts %d exclusions of unknown content", a.Seq, it.Link.UnknownExcluded)
+		}
+	}
+	if it.Link.ProcessingKey != pk {
+		return invalid("the reprocessing of observation %d is under processing key %s, not %s", a.Seq, it.Link.ProcessingKey, pk)
+	}
+	for _, p := range it.Processing {
+		if p.Ruleset != a.Ruleset {
+			return invalid("the reprocessing of %s is of ruleset %s, observation %d of %s", p.Source, p.Ruleset, a.Seq, a.Ruleset)
+		}
+	}
+	return processesAll(a.Seq, sources, it.Processing)
+}
+
+// validateReprocess — 다시 처리한 기록이 스스로 맞는가. 흡수 기록과 맞는지는 저장소가 본다([checkReprocess]).
+func validateReprocess(items []ReprocessItem) error {
+	for _, it := range items {
+		l := it.Link
+		if l.Seq <= 0 || l.Via != ViaReprocess || !IsUnfilteredKey(l.ProcessingKey) || l.UnknownExcluded < 0 {
+			return invalid("the reprocessing of observation %d is not a reprocessing record", l.Seq)
+		}
+		if len(it.Processing) == 0 {
+			return invalid("the reprocessing of observation %d carries no processing row", l.Seq)
+		}
+		if err := validateProcessing(l.Seq, l.ProcessingKey, it.Processing, it.Detections); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -394,36 +543,14 @@ const (
 	Processed
 )
 
-// keyOf — 원천 결과의 현재 처리 조건. 결과 기록의 노드로 keys에서 찾는다. 결과 기록이 없는 원천 결과는 Default다.
-func (r *Rows) keyOf(keys Keys) func(SourceID) string {
-	if keys.Uniform() {
-		return func(SourceID) string { return keys.Default }
-	}
-	node := map[SourceID]string{}
-	for _, res := range r.Results {
-		node[res.Source] = res.NodeID
-	}
-	return func(s SourceID) string { return keys.For(node[s]) }
-}
-
-// ProcessingOf — 원천 결과 src가 처리 조건 pk로 어떤 상태인지와, 처리했으면 검출 수. 재현하지 못했으면 그 흡수들의 이유도 준다.
-func (r *Rows) ProcessingOf(src SourceID, pk string) (state ProcessingState, detections int, reasons []string) {
+// ProcessingOf — 원천 결과 src가 조건 keys로 어떤 상태인지와, 처리했으면 검출 수. 재현하지 못했으면 그 흡수들의 이유도 준다.
+func (r *Rows) ProcessingOf(src SourceID, keys Keys) (state ProcessingState, detections int, reasons []string) {
+	rd := r.reading(keys)
+	state, reasons = rd.stateOf(r, src)
 	for _, p := range r.Processing {
-		if p.Source == src && p.ProcessingKey == pk {
-			return Processed, p.Detections, nil
+		if p.Source == src && p.ProcessingKey == rd.use[src] {
+			detections = p.Detections
 		}
 	}
-	seqs := map[int64]bool{}
-	for _, a := range r.AbsorbedSources {
-		if a.Source == src {
-			seqs[a.Seq] = true
-		}
-	}
-	for _, a := range r.Absorptions {
-		if seqs[a.Seq] && a.ProcessingKey == pk && !a.Reproduced {
-			state = Unreproduced
-			reasons = append(reasons, a.Reason)
-		}
-	}
-	return state, 0, reasons
+	return state, detections, reasons
 }

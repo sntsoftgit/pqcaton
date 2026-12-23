@@ -25,17 +25,22 @@ import (
 
 // ReplayRule — 재현 계산식의 판. 같은 기록 · 같은 순번 · 같은 조건이면 같은 판에서는 같은 머지가 나온다.
 // v2(이슈 #14): 식별에 시작 순번(From)이 들고, 구간 재현을 더했다. 1 ~ N은 v1의 순번 N 재현과 같은 머지다.
-const ReplayRule = "pqcaton-merge-replay/v2"
+// v3(이슈 #15): 식별에 재처리 순번(Transition)이 들고, 정책의 적용 지문을 머지가 채운다.
+const ReplayRule = "pqcaton-merge-replay/v3"
 
 // ErrReplayNoHistory — 재현은 이력을 읽지 않는다. 재현한 머지의 [View.Check]는 이 까닭으로 「확인하지 않음」이다.
 var ErrReplayNoHistory = errors.New("a replayed merge does not read the pqcota history")
 
-// ReplayIdentity — 재현한 머지를 가리키는 값(결정 3). 둘이 같으면 같은 머지다. DeclDigest · PolicyDigest는 대상 노드와 처리 조건을
-// 정한 선언 · 정책 파일의 지문이고, 보고서가 채운다.
+// ReplayIdentity — 재현한 머지를 가리키는 값(결정 3). 둘이 같으면 같은 머지다. DeclDigest는 대상 노드를 정한 선언 파일의
+// 지문이고, 보고서가 채운다. PolicyDigest는 관리 · 제외를 정한 정책의 적용 지문이다. **관측 당시의 정책이 아니라 재현할 때 준 정책이다.**
+//
+// Transition은 재현이 쓴 마지막 재처리 커밋의 순번이다(0이면 재처리를 쓰지 않음). 재처리는 옛 관측을 읽는 방법을 바꾸므로, 같은 구간이라도
+// 재처리 전과 뒤의 재현이 다를 수 있다. 이 값을 주면 뒤에 더 재처리해도 같은 머지가 나온다([BuildRangeAt]).
 type ReplayIdentity struct {
 	Org          org.ID   `json:"org"`
 	From         int64    `json:"from"` // 시작 순번(1이면 처음부터)
 	Seq          int64    `json:"seq"`  // 끝 순번
+	Transition   int64    `json:"transition"`
 	VersionRule  string   `json:"version_rule"`
 	ReplayRule   string   `json:"replay_rule"`
 	KeysDigest   string   `json:"keys_digest"`
@@ -94,14 +99,24 @@ func BuildRange(ctx context.Context, store Store, from, to int64, nodes NodesAt,
 	if err != nil {
 		return nil, err
 	}
-	return buildRange(ctx, store, all, from, to, nodes, keys)
+	return buildRange(ctx, store, all, from, to, all.LastReprocess(), nodes, keys)
+}
+
+// BuildRangeAt — [BuildRange]를 재처리 순번 transition으로 고정한 것. 장부의 재처리 커밋이거나 0이어야 하고, 아니면 ErrReplaySeq다. to보다
+// 커도 된다. [BuildRange]는 읽는 시점의 마지막 재처리를 쓴다.
+func BuildRangeAt(ctx context.Context, store Store, from, to, transition int64, nodes NodesAt, keys Keys) (*ReplayView, error) {
+	all, err := store.Rows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return buildRange(ctx, store, all, from, to, transition, nodes, keys)
 }
 
 func buildAt(ctx context.Context, store Store, all *Rows, at int64, nodes NodesAt, keys Keys) (*ReplayView, error) {
-	return buildRange(ctx, store, all, 1, at, nodes, keys)
+	return buildRange(ctx, store, all, 1, at, all.LastReprocess(), nodes, keys)
 }
 
-func buildRange(ctx context.Context, store Store, all *Rows, from, at int64, nodes NodesAt, keys Keys) (*ReplayView, error) {
+func buildRange(ctx context.Context, store Store, all *Rows, from, at, transition int64, nodes NodesAt, keys Keys) (*ReplayView, error) {
 	// 재현할 수 있는 것은 장부의 줄이다. 전환 전의 기록(순번 0으로 읽음)만 따로 재현하지 않는다: 그 기록은 전환 줄(순번 1)의 칸이다.
 	if !slices.ContainsFunc(all.Commits, func(c CommitRecord) bool { return c.Seq == at }) {
 		return nil, fmt.Errorf("%w: %d (the ledger ends at %d)", ErrReplaySeq, at, all.Head)
@@ -113,9 +128,9 @@ func buildRange(ctx context.Context, store Store, all *Rows, from, at int64, nod
 	if err != nil {
 		return nil, fmt.Errorf("%w: %d (the ledger ends at %d)", ErrReplaySeq, at, all.Head)
 	}
-	rows, err := all.Range(from, at)
+	rows, err := all.RangeAt(from, at, transition)
 	if err != nil {
-		return nil, fmt.Errorf("%w: from %d to %d (the ledger ends at %d)", ErrReplaySeq, from, at, all.Head)
+		return nil, err // 구간은 위에서 보았다. 남은 것은 재처리 순번이고, 오류가 그것을 적는다
 	}
 	v, err := Build(ctx, &atStore{Store: store, rows: rows}, Unreachable(store.Org(), ErrReplayNoHistory), nodes(cut), keys)
 	if err != nil {
@@ -131,7 +146,8 @@ func buildRange(ctx context.Context, store Store, all *Rows, from, at int64, nod
 	mark(v.Merged.Removed)
 	mark(v.Merged.Held)
 	r := &ReplayView{View: v, From: from, At: at, Head: all.Head, Identity: ReplayIdentity{Org: store.Org(), From: from, Seq: at,
-		VersionRule: VersionRule, ReplayRule: ReplayRule, KeysDigest: KeysDigest(keys), Nodes: slices.Clone(v.Nodes)}}
+		VersionRule: VersionRule, ReplayRule: ReplayRule, KeysDigest: KeysDigest(keys), Nodes: slices.Clone(v.Nodes),
+		Transition: transition, PolicyDigest: v.Merged.PolicyDigest}}
 	absorbed := map[string]bool{}
 	for _, a := range rows.Absorptions {
 		absorbed[a.NodeID] = true
@@ -171,7 +187,7 @@ type atStore struct {
 	rows *Rows
 }
 
-func (a *atStore) Rows(context.Context) (*Rows, error) { return a.rows.At(a.rows.Head) }
+func (a *atStore) Rows(context.Context) (*Rows, error) { return a.rows.clone(), nil }
 
 func (a *atStore) PreservedSources(ctx context.Context, ids []SourceID) (map[SourceID]PreservedSource, error) {
 	return a.Store.PreservedSources(ctx, slices.DeleteFunc(slices.Clone(ids), func(id SourceID) bool {
@@ -193,6 +209,9 @@ func (a *atStore) PreservedSnapshotsV2(ctx context.Context, digests []string) (m
 
 func (a *atStore) Absorb(context.Context, *AbsorbInput) (bool, error) {
 	return false, ErrReplayReadOnly
+}
+func (a *atStore) Reprocess(context.Context, []ReprocessItem) (int, error) {
+	return 0, ErrReplayReadOnly
 }
 func (a *atStore) LinkRunSources(context.Context, []RunSource) (int, error) {
 	return 0, ErrReplayReadOnly

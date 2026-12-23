@@ -5,10 +5,12 @@ package merge
 
 import (
 	"context"
+	"slices"
 
 	commonv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/common/v1"
 	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
 )
 
 // SetFailpoint — 흡수 도중 실패를 끼운다(시험 전용).
@@ -150,3 +152,48 @@ func WithoutLedger(r *Rows) *Rows {
 	c.Head, c.Commits, c.seq = 0, nil, rowSeqs{}
 	return &c
 }
+
+// AbsorbV043 — v0.43.0이 하던 대로 흡수한다(시험 전용). 정책 없음과 pols 가운데 관측의 처리 조건을 되풀이하는 것으로 판정한 값을 검출에
+// 적고, 하나도 맞지 않으면 no-matching-policy로 처리하지 않는다. 처리 연결은 남기지 않는다. keep이 거짓이면 원문도 보존하지
+// 않는다(v0.39.0까지의 기록).
+func AbsorbV043(ctx context.Context, a *Absorber, seq int64, keep bool, pols ...Policy) (Absorption, error) {
+	obs, err := a.Ledger.Observation(seq)
+	if err != nil {
+		return Absorption{}, err
+	}
+	in, err := a.input(obs)
+	if err != nil {
+		return Absorption{}, err
+	}
+	in.v043, in.UnknownExcluded = true, 0
+	if !keep {
+		in.Preserved = nil
+	}
+	judge := func(pk string, pol Policy) {
+		for i := range in.Processing {
+			in.Processing[i].ProcessingKey = pk
+		}
+		in.Detections = judgedAt(in.Detections, pk, pol.Policy)
+	}
+	switch {
+	case in.Absorption.Reason == ReasonLegacy:
+		judge(LegacyProcessingKey, Policy{})
+	case in.Absorption.Reproduced:
+		pols = append([]Policy{{}}, pols...)
+		i := slices.IndexFunc(pols, func(p Policy) bool {
+			return normalize.ProcessingKey(obs.RulesetVersion, obs.NodeID, p.Policy) == obs.ProcessingKey
+		})
+		if i < 0 {
+			in.Absorption.Reproduced, in.Absorption.Reason = false, ReasonNoPolicy
+			in.Processing, in.Detections = nil, nil
+			break
+		}
+		in.Absorption.PolicySHA256 = pols[i].SHA256
+		judge(obs.ProcessingKey, pols[i])
+	}
+	_, err = a.Store.Absorb(ctx, in)
+	return in.Absorption, err
+}
+
+// CommitKindList — 장부 표의 검사가 받는 종류(시험 전용).
+const CommitKindList = commitKindList

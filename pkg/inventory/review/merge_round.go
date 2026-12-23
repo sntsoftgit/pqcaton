@@ -60,6 +60,9 @@ func CheckMergeRound(old Session, b *Built) error {
 		return &ScopeChanged{Lock: ScopeLockUnactivated, Session: old.ScopePolicyDigestV1, Active: b.Session.ScopePolicyDigestV1}
 	case b.Unabsorbed > 0:
 		return fmt.Errorf("%w (%d); run pqcaton-decide absorb, then open the round again", ErrMergeRoundUnabsorbed, b.Unabsorbed)
+	case b.Unreprocessed > 0:
+		return fmt.Errorf("%w: %d absorbed observation(s) are not reprocessed yet; run pqcaton-decide reprocess, then open the round again",
+			ErrMergeRound, b.Unreprocessed)
 	}
 	return nil
 }

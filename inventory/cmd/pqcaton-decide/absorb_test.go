@@ -98,8 +98,8 @@ func writeFile(t *testing.T, name, body string) string {
 
 // IC-MG42 — **흡수 명령(설계안 5.11 둘째 단계).** 머지 저장소가 비어 있어도 봉투의 호스트명으로 선언 노드 web-01에 이어지는
 // `node:ab12`를 찾아 흡수한다. 노드마다 새로 흡수한 수 · 이미 흡수된 수 · 재현하지 못한 수와 그 이유를 나눠 적는다. 정책을
-// 주지 않고 흡수한 정책 적재 관측은 재현 실패로 보존되고 그렇게 적힌다. 정책을 주고 다시 돌려도 이미 흡수된 것으로 세고, 재현
-// 실패를 재현으로 바꿔 적지 않으며 다시 처리하지 않는다는 안내를 낸다. 연결 설정이 비면 그 이름을 알리고 아무것도 열지 않는다.
+// 주지 않아도 정책으로 적재한 관측을 처리하고(이슈 #15), 앞 규칙 판의 관측은 재현 실패로 보존되고 그렇게 적힌다. 정책 파일을 주면 쓰지
+// 않는다고 알린다. 다시 돌리면 이미 흡수된 것으로 세고, 재현 실패를 재현으로 바꿔 적지 않는다. 연결 설정이 비면 그 이름을 알리고 아무것도 열지 않는다.
 // 선언에 이어지는 노드가 상류에 없으면 멈춘다.
 func TestAbsorbCommand(t *testing.T) {
 	led, _ := absorbWorld(t)
@@ -109,10 +109,11 @@ func TestAbsorbCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, in := range []struct {
-		pol *merge.Policy
-		sec int64
-	}{{nil, 1700000100}, {&p, 1700000200}} {
-		opt := ingest.IngestOptions{SnapshotPrefix: fmt.Sprint("a", i), RulesetVersion: normalize.RulesetVersion, Store: led}
+		pol     *merge.Policy
+		sec     int64
+		ruleset string
+	}{{nil, 1700000100, normalize.RulesetVersion}, {&p, 1700000200, normalize.RulesetVersion}, {nil, 1700000300, "pqcota-enrich/v3"}} {
+		opt := ingest.IngestOptions{SnapshotPrefix: fmt.Sprint("a", i), RulesetVersion: in.ruleset, Store: led}
 		if in.pol != nil {
 			opt.AssetPolicy = in.pol.Policy
 		}
@@ -121,7 +122,7 @@ func TestAbsorbCommand(t *testing.T) {
 		}
 	}
 	obs, err := led.Observations("node:ab12")
-	if err != nil || len(obs) != 2 {
+	if err != nil || len(obs) != 3 {
 		t.Fatalf("observations %v %v", obs, err)
 	}
 	decl := writeFile(t, "declaration.json", `{"scope":["web-01"],"nodes":[{"name":"web-01","ips":[]}]}`)
@@ -133,10 +134,9 @@ func TestAbsorbCommand(t *testing.T) {
 	got := out.String()
 	for _, want := range []string{
 		"1 node(s) in the pqcota history link to the declaration",
-		"policy files: none given",
-		"node node:ab12: 2 newly absorbed · 0 already absorbed · 1 not reproduced",
-		fmt.Sprintf("not reproduced (%s): observation %d - kept as a record; its detections are not in the merge", merge.ReasonNoPolicy, obs[1].Seq),
-		"total: 2 newly absorbed · 0 already absorbed · 1 not reproduced",
+		"node node:ab12: 3 newly absorbed · 0 already absorbed · 1 not reproduced",
+		fmt.Sprintf("not reproduced (%s): observation %d - kept as a record; its detections are not in the merge", merge.ReasonRulesetDiffers, obs[2].Seq),
+		"total: 3 newly absorbed · 0 already absorbed · 1 not reproduced",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in\n%s", want, got)
@@ -149,9 +149,8 @@ func TestAbsorbCommand(t *testing.T) {
 	}
 	got = out.String()
 	for _, want := range []string{
-		"policy file: " + pol + " (sha256 " + p.SHA256[:12] + ")",
-		"node node:ab12: 0 newly absorbed · 2 already absorbed · 1 not reproduced",
-		fmt.Sprintf(merge.UnretriedNotice, obs[1].Seq),
+		"the 1 policy file(s) given are not needed",
+		"node node:ab12: 0 newly absorbed · 3 already absorbed · 1 not reproduced",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in\n%s", want, got)

@@ -230,7 +230,7 @@ func TestStoreComparesTheObservationWhileWriting(t *testing.T) {
 		}
 		x := before.AbsorbExclusions[0]
 		mine := merge.Absorption{Seq: excluded, NodeID: x.NodeID, ObservationKey: x.ObservationKey, ProcessingKey: x.ObservedProcessingKey,
-			Ruleset: x.ObservedRuleset, Reason: merge.ReasonNoPolicy}
+			Ruleset: x.ObservedRuleset, Reason: merge.ReasonRulesetDiffers}
 		if _, err := w.store.Absorb(ctx, &merge.AbsorbInput{Absorption: mine}); !errors.Is(err, merge.ErrObservationExcluded) {
 			t.Errorf("the excluded observation itself: %v", err)
 		}

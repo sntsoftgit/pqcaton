@@ -104,8 +104,8 @@ func TestMergedReport(t *testing.T) {
 	for _, want := range []string{
 		"not absorbed yet",
 		fmt.Sprintf("node node:ab12: observation %d", obs[0].Seq),
-		"organization local, nodes above, policy /etc/pqcaton/asset-scope.csv",
-		"pqcaton-decide absorb declaration.json /etc/pqcaton/asset-scope.csv -org local",
+		"organization local, nodes above)",
+		"pqcaton-decide absorb declaration.json -org local",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in\n%s", want, got)
@@ -120,10 +120,9 @@ func TestMergedReport(t *testing.T) {
 }
 
 // IC-MG45 — **현재 처리 조건으로 처리하지 못한 결과를 결과마다 상태와 이유로 보인다.** 같은 결과를 쓴다.
-// (가) 정책 P로만 적재하고 그 관측을 P 없이 흡수하면 그 결과는 「복원 불가」(no-matching-policy)이고, 흡수하지 않은 관측이
-// 없어도 「모두 처리했다」고 끝내지 않는다. (나) 정책 없이 한 번, P로 한 번 적재하고 정책 없이 적재한 관측만 흡수해 P로 보면
-// 「현재 조건으로 흡수한 관측 없음, 상류에 있음」이다. (다) (나)를 상류 어디에도 적재되지 않은 정책 Q로 보면 「현재 조건으로
-// 적재된 관측 없음」이다. 흡수 안내는 상류는 조회 권한, 기록 저장소는 쓰기 권한으로 나눠 적는다.
+// 조건은 규칙 판이다(이슈 #15). (가) 앞 판이 맞는 정책 없이 흡수한 기록이면 그 결과는 「복원 불가」(no-matching-policy)이고, 흡수하지
+// 않은 관측이 없어도 「모두 처리했다」고 끝내지 않는다. (나) 앞 규칙 판으로 한 번, 지금 판으로 한 번 적재하고 앞의 것만 흡수하면
+// 「현재 조건으로 흡수한 관측 없음, 상류에 있음」이다. (다) 앞 규칙 판으로만 적재했으면 「현재 조건으로 적재된 관측 없음」이다. 흡수 안내는 상류는 조회 권한, 기록 저장소는 쓰기 권한으로 나눠 적는다.
 func TestMergedReportShowsUnprocessedResults(t *testing.T) {
 	dir := t.TempDir()
 	polFile := func(name, rule string) merge.Policy {
@@ -138,7 +137,6 @@ func TestMergedReportShowsUnprocessedResults(t *testing.T) {
 		return pol
 	}
 	pP := polFile("p.csv", "exclude,openssl,libgnutls*,*,not managed\n")
-	pQ := polFile("q.csv", "exclude,openssl,libnss*,*,not managed\n")
 	d := decl.Declaration{Scope: []string{"web-01"}, Nodes: []decl.Node{{Name: "web-01"}}}
 	res := &discoveryv1.CollectionResult{
 		Envelope: &commonv1.Envelope{TargetNodeId: "web-01", CollectorId: "openssl-collector",
@@ -154,24 +152,21 @@ func TestMergedReportShowsUnprocessedResults(t *testing.T) {
 	oh, os_ := openMergedHistory, openMergedStore
 	t.Cleanup(func() { openMergedHistory, openMergedStore = oh, os_ })
 
-	// world — 상류에 같은 결과를 pols 차례로(nil은 정책 없이) 적재하고, 첫 관측만 정책 파일 없이 흡수한다.
-	world := func(pols ...*merge.Policy) {
+	// world — 상류에 같은 결과를 rulesets 차례로 적재하고, 첫 관측만 흡수한다. v043이면 앞 판이 맞는 정책 없이 흡수한 꼴로 쓴다.
+	world := func(v043 bool, rulesets ...string) {
 		t.Helper()
 		led, err := history.NewMemStoreIn("local")
 		if err != nil {
 			t.Fatal(err)
 		}
-		for i, p := range pols {
-			opt := ingest.IngestOptions{SnapshotPrefix: fmt.Sprint("u", i), RulesetVersion: normalize.RulesetVersion, Store: led}
-			if p != nil {
-				opt.AssetPolicy = p.Policy
-			}
+		for i, rs := range rulesets {
+			opt := ingest.IngestOptions{SnapshotPrefix: fmt.Sprint("u", i), RulesetVersion: rs, Store: led, AssetPolicy: pP.Policy}
 			if _, err := ingest.IngestWith([]*discoveryv1.CollectionResult{res}, opt); err != nil {
 				t.Fatal(err)
 			}
 		}
 		obs, err := led.Observations("web-01")
-		if err != nil || len(obs) != len(pols) {
+		if err != nil || len(obs) != len(rulesets) {
 			t.Fatalf("observations %v %v", obs, err)
 		}
 		st, err := merge.NewMemStore(org.ID("local"))
@@ -180,6 +175,21 @@ func TestMergedReportShowsUnprocessedResults(t *testing.T) {
 		}
 		if _, err := (&merge.Absorber{Store: st, Ledger: led}).Absorb(context.Background(), obs[0].Seq); err != nil {
 			t.Fatal(err)
+		}
+		if v043 {
+			r, err := st.Rows(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := r.Absorptions[0]
+			a.Reproduced, a.Reason = false, merge.ReasonNoPolicy
+			if st, err = merge.NewMemStore(org.ID("local")); err != nil {
+				t.Fatal(err)
+			}
+			in := &merge.AbsorbInput{Absorption: a, Sources: []merge.SourceID{r.Results[0].Source}, Results: r.Results}
+			if _, err := st.Absorb(context.Background(), in); err != nil {
+				t.Fatal(err)
+			}
 		}
 		openMergedHistory = func(string, string) (mergedHistory, error) { return memHistory{led}, nil }
 		openMergedStore = func(context.Context, string, org.ID) (mergedStore, error) { return memMerge{st}, nil }
@@ -195,7 +205,7 @@ func TestMergedReportShowsUnprocessedResults(t *testing.T) {
 		return out.String()
 	}
 
-	world(&pP)
+	world(true, normalize.RulesetVersion)
 	got := report(pP)
 	for _, want := range []string{
 		"results not processed under the current conditions: 1",
@@ -211,7 +221,7 @@ func TestMergedReportShowsUnprocessedResults(t *testing.T) {
 		t.Fatalf("(a) must not say everything was processed:\n%s", got)
 	}
 
-	world(nil, &pP)
+	world(false, "pqcota-enrich/v3", normalize.RulesetVersion)
 	got = report(pP)
 	for _, want := range []string{
 		"no observation absorbed under the current conditions; the pqcota history has one (absorb it)",
@@ -221,7 +231,8 @@ func TestMergedReportShowsUnprocessedResults(t *testing.T) {
 			t.Fatalf("(b) missing %q in\n%s", want, got)
 		}
 	}
-	if got = report(pQ); !strings.Contains(got, "no observation loaded under the current conditions in the pqcota history") {
+	world(false, "pqcota-enrich/v3")
+	if got = report(pP); !strings.Contains(got, "no observation loaded under the current conditions in the pqcota history") {
 		t.Fatalf("(c) not loaded under the current conditions:\n%s", got)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/reconcile"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
 )
 
@@ -269,5 +270,58 @@ func TestMergedPlanItemWithoutEvidenceIsRefused(t *testing.T) {
 	unplanned.Items[0].Plan = false
 	if _, err := review.Finalize(unplanned); err != nil {
 		t.Errorf("an item left out of the plan was refused: %v", err)
+	}
+}
+
+// IC-MG164 — **근거마다의 관리 여부는 세션에 남고 근거 해시에 든다(이슈 #15 검토).** 관리 근거와 관리 여부를 모르는 근거가 함께 있는
+// 자산은 MANAGED다. 모르던 근거가 관리로 확인되면 항목의 관리 축은 그대로지만 근거가 바뀐 것이라, 재검토에서 결론은 참고값으로 가고
+// 서명은 지워진다. 그대로면 결론이 남는다. 세션 파일을 거쳐도 표지가 남고, 표지가 없는 근거의 해시는 앞 판과 같은 바이트다. 화면은 모르는
+// 근거를 관리 근거로 세지 않는다.
+func TestUnknownEvidenceIsPartOfTheBasis(t *testing.T) {
+	key := reconcile.AssetKey{Org: "acme", NodeID: "web-01", Runtime: "openssl", Component: "libssl"}
+	eng, err := reconcile.For("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	of := func(unknown bool) (reconcile.Reconciled, review.Item) {
+		t.Helper()
+		rs, err := eng.Reconcile(nil, []reconcile.Observed{
+			{Key: key, Evidence: "confirmed", FindingID: "f-1", Fingerprint: "fp-1", Snapshot: reconcile.SnapshotLocation{SourceNodeID: "n1"}},
+			{Key: key, Evidence: "confirmed", FindingID: "f-2", Fingerprint: "fp-2", ManagementUnknown: unknown,
+				Snapshot: reconcile.SnapshotLocation{SourceNodeID: "n1"}},
+		}, nil, nil)
+		if err != nil || len(rs) != 1 {
+			t.Fatalf("%+v %v", rs, err)
+		}
+		return rs[0], review.ItemOf(rs[0], true)
+	}
+	r, was := of(true)
+	_, now := of(false)
+	if was.Managed != string(reconcile.Managed) || now.Managed != was.Managed || was.Sources[0].ManagementUnknown || !was.Sources[1].ManagementUnknown {
+		t.Fatalf("was %+v, now %+v", was, now)
+	}
+	if view := reconcile.RenderView([]reconcile.Reconciled{r}); !strings.Contains(view, "managed by 1 source(s), 1 more of unknown management") {
+		t.Fatalf("the view:\n%s", view)
+	}
+	was.Conclusion = "replace"
+	prev := mergedSession(was)
+	prev.Reviewer, prev.Signature = "kim", "sig"
+	raw, err := review.Encode(prev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prev, err = review.Decode(raw); err != nil || !prev.Items[0].Sources[1].ManagementUnknown {
+		t.Fatalf("the session file lost it: %v %+v", err, prev.Items)
+	}
+	got, rep, err := review.Rereview(prev, mergedSession(now))
+	if err != nil || rep.Moved != 1 || got.Signature != "" || got.Items[0].Conclusion != "" || got.Items[0].Previous == nil {
+		t.Fatalf("the evidence became managed, yet %+v %+v %v", rep, got.Items, err)
+	}
+	_, same := of(true)
+	if got, rep, err = review.Rereview(prev, mergedSession(same)); err != nil || rep.Kept != 1 || got.Signature != "sig" {
+		t.Fatalf("nothing changed, yet %+v %v", rep, err)
+	}
+	if raw, err = review.Encode(mergedSession(now)); err != nil || strings.Contains(string(raw), "management_unknown") {
+		t.Fatalf("a known source carries the mark: %v", err)
 	}
 }

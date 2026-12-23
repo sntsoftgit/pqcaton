@@ -286,26 +286,32 @@ func TestMergeVersion(t *testing.T) {
 
 // IC-MG31 — **현재 조건으로 흡수한 관측이 없는 결과는 상류를 정상 조회한 뒤에만 「적재된 관측 없음」이다.** 상류에 현재 조건의
 // 관측이 있으면 「흡수하지 않은 관측 있음」이고, 정상 조회로 그 조건의 관측이 없음을 확인하면 「현재 조건으로 적재된 관측 없음」이다.
-// 정책 B로 재처리 적재한 관측은 흡수하지 않은 채로 둔다.
+// 조건은 규칙 판이다(이슈 #15): 앞 규칙 판으로 적재한 관측만 흡수했고, 지금 판으로 적재한 관측은 흡수하지 않은 채로 둔다. 정책을 바꾸어도
+// 이 상태는 같다.
 func TestNotAbsorbedVersusNotLoaded(t *testing.T) {
 	for _, p := range pairs() {
 		t.Run(p.name, func(t *testing.T) {
 			led, s := p.open(t, "mg31")
 			res := opensslResult("web-01", 1700000100, "libcrypto", "libssl")
-			ingestUnder(t, led, "a", merge.Policy{}, res)
+			ingestRuleset(t, led, "a", oldRuleset, merge.Policy{}, res)
 			absorbAll(t, s, led)
 			polB := policyFile(t, ruleSSL)
-			ingestUnder(t, led, "b", polB, res) // 재처리 관측: 흡수하지 않는다
-			for pk, want := range map[string]merge.UpstreamState{pkOf(polB): merge.UpstreamUnabsorbed, "pk-never": merge.UpstreamNotLoaded} {
-				v, err := merge.Build(ctx, s, led, []string{"web-01"}, merge.SingleKey(pk))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if u := v.Merged.Unprocessed; len(u) != 1 || u[0].Source != idOf(res) || u[0].State != merge.NotAbsorbed || u[0].Upstream != want {
-					t.Fatalf("%s: %+v", pk, u)
+			check := func(want merge.UpstreamState) {
+				t.Helper()
+				for _, pol := range []merge.Policy{{}, polB} {
+					v, err := merge.Build(ctx, s, led, []string{"web-01"}, merge.CurrentKeys(pol.Policy))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if u := v.Merged.Unprocessed; len(u) != 1 || u[0].Source != idOf(res) || u[0].State != merge.NotAbsorbed || u[0].Upstream != want {
+						t.Fatalf("want %s: %+v", want, u)
+					}
 				}
 			}
-			if u := merge.Compute(rows(t, s), merge.SingleKey(pkOf(polB))).Unprocessed; u[0].Upstream != "" {
+			check(merge.UpstreamNotLoaded)
+			ingestUnder(t, led, "b", polB, res) // 지금 규칙 판의 관측: 흡수하지 않는다
+			check(merge.UpstreamUnabsorbed)
+			if u := merge.Compute(rows(t, s), merge.CurrentKeys(polB.Policy)).Unprocessed; u[0].Upstream != "" {
 				t.Fatalf("Compute alone does not claim anything about upstream: %+v", u)
 			}
 		})
@@ -472,7 +478,7 @@ func TestJudgedEvidenceKeepsItsIdentityAfterTheMergeMoves(t *testing.T) {
 					same++
 				}
 			}
-			if same < 3 {
+			if same < 2 {
 				t.Fatalf("the test needs other records with the same finding and fingerprint, found %d", same)
 			}
 			now := later.Judged(refs)
@@ -480,7 +486,7 @@ func TestJudgedEvidenceKeepsItsIdentityAfterTheMergeMoves(t *testing.T) {
 				t.Fatalf("after the merge moved: %+v", now)
 			}
 			r := now[0].Records[0]
-			if r.Detection != then.Detection || !reflect.DeepEqual(r.Observations, then.Observations) || r.CollectedAtNs != then.CollectedAtNs ||
+			if !reflect.DeepEqual(r.Detection, then.Detection) || !reflect.DeepEqual(r.Observations, then.Observations) || r.CollectedAtNs != then.CollectedAtNs ||
 				r.Detection.Source != idOf(old) || r.Detection.ProcessingKey != d.ProcessingKey {
 				t.Fatalf("the evidence set changed: then %+v, now %+v", then, r)
 			}

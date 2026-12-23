@@ -5,6 +5,7 @@ package reconcile
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	commonv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/common/v1"
@@ -182,5 +183,49 @@ func TestQueueLooksAtTheManagedAxisFirst(t *testing.T) {
 	}
 	if len(review) != 1 || review[0].Rec.Key.Component != "gone" || !review[0].Mandatory {
 		t.Errorf("NOT_EVALUATED + UNOBSERVED 는 필수 리뷰여야: %+v", review)
+	}
+}
+
+// IC-MG157 — **관리 여부를 모르는 근거(이슈 #15).** 관리 근거가 하나라도 있으면 관리다. 관리 근거 없이 모르는 근거가 있으면 제외 근거가
+// 함께 있어도 UNKNOWN이다. UNKNOWN도 관측된 것이라 선언과 대조한 상태는 그대로이고, 사람이 반드시 판정하며 자동통과에 들지 않는다.
+func TestUnknownManagementIsObservedAndAlwaysReviewed(t *testing.T) {
+	src := func(comp, id string, unknown bool) Observed {
+		o := obs("n", "openssl", comp, "confirmed")
+		o.FindingID, o.Fingerprint, o.ManagementUnknown = id, "fp-"+id, unknown
+		return o
+	}
+	got := map[string]Reconciled{}
+	recs := recWith(t, []AssetKey{k("n", "openssl", "only"), k("n", "openssl", "withmanaged")},
+		[]Observed{src("only", "a", true), src("withexcluded", "c", true), src("withmanaged", "d", true), src("withmanaged", "e", false)},
+		[]Excluded{exc("n", "openssl", "withexcluded", "b", "n"), exc("n", "openssl", "excluded", "f", "n")})
+	for _, r := range recs {
+		got[r.Key.Component] = r
+	}
+	for comp, want := range map[string]struct {
+		state   State
+		managed ManagedState
+		review  bool
+	}{
+		"only":         {Confirmed, ManagementUnknown, true},
+		"withexcluded": {Undeclared, ManagementUnknown, true},
+		"withmanaged":  {Confirmed, Managed, false},
+		"excluded":     {Undeclared, ExcludedByPolicy, false},
+	} {
+		if r := got[comp]; r.State != want.state || r.Managed != want.managed || r.NeedsReview != want.review {
+			t.Errorf("%s: %s %s review=%v, want %+v", comp, r.State, r.Managed, r.NeedsReview, want)
+		}
+	}
+	autopass, review := BuildReviewQueue(recs)
+	if len(autopass) != 1 || autopass[0].Key.Component != "withmanaged" {
+		t.Errorf("autopass %+v", autopass)
+	}
+	var must []string
+	for _, it := range review {
+		if it.Mandatory {
+			must = append(must, it.Rec.Key.Component)
+		}
+	}
+	if !slices.Equal(must, []string{"withexcluded", "only"}) {
+		t.Errorf("mandatory %v", must)
 	}
 }

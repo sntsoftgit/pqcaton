@@ -16,7 +16,6 @@ import (
 	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/ingest"
-	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
@@ -42,7 +41,7 @@ func stderrOf(t *testing.T, fn func() error) (string, error) {
 	return b.String(), ferr
 }
 
-// IC-MG87 — **명령으로 제외하면 막힌 확정이 열리고, 취소하면 다시 막힌다(이슈 #7).** 정책 파일이 없는 관측은 흡수하기 전의 확정을 막는다.
+// IC-MG87 — **명령으로 제외하면 막힌 확정이 열리고, 취소하면 다시 막힌다(이슈 #7).** 앞 규칙 판으로 적재한 관측은 흡수하기 전의 확정을 막는다.
 // -dry-run은 판단과 지문만 내고 아무것도 쓰지 않으며, -confirm은 그 지문으로만 쓴다. 둘 다 없거나 함께 있으면 거절한다. 제외하면
 // 머지 버전이 바뀌어 재검토를 안내하고, 재검토하고 서명하면 확정되며 제외한 사실과 사유를 함께 알린다. 흡수는 그 관측을 건너뛴 것으로
 // 세어 알린다. 취소하면 흡수를 안내하며 다시 막는다.
@@ -55,12 +54,8 @@ func TestExclusionCommands(t *testing.T) {
 	}
 	path := openMergedFile(t, declPath, planned)
 
-	lost, err := merge.LoadPolicy(writeFile(t, "lost.csv", "action,runtime,lib,app_key,note\nexclude,openssl,libzzz*,*,x\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, err := ingest.IngestWith([]*discoveryv1.CollectionResult{hostResult("node:ab12", "web-01.corp.example", 1700000100)},
-		ingest.IngestOptions{SnapshotPrefix: "lost", RulesetVersion: normalize.RulesetVersion, Store: led, AssetPolicy: lost.Policy}); err != nil {
+		ingest.IngestOptions{SnapshotPrefix: "lost", RulesetVersion: "pqcota-enrich/v3", Store: led}); err != nil {
 		t.Fatal(err)
 	}
 	obs, err := led.Observations("node:ab12")
@@ -101,7 +96,6 @@ func TestExclusionCommands(t *testing.T) {
 		"사유 없음":  func(a *excludeArgs) { a.confirm, a.reason = "x", " " },
 		"번호 아님":  func(a *excludeArgs) { a.dry, a.seq = true, "first" },
 		"다른 지문":  func(a *excludeArgs) { a.confirm = "x" },
-		"맞는 정책":  func(a *excludeArgs) { a.dry, a.policies = true, []string{lost.Path} },
 	} {
 		if _, err := run(edit); err == nil {
 			t.Errorf("%s: accepted", what)
@@ -112,7 +106,7 @@ func TestExclusionCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	fp := regexp.MustCompile(`-confirm (\S+)`).FindStringSubmatch(out)
-	if fp == nil || !strings.Contains(out, merge.ReasonNoPolicy) || !strings.Contains(out, merge.StandWhyPartialUnknown) ||
+	if fp == nil || !strings.Contains(out, merge.ReasonRulesetDiffers) || !strings.Contains(out, merge.StandWhyPartialUnknown) ||
 		!strings.Contains(out, "1 of 1 result(s)") || !strings.Contains(out, "nothing was written") {
 		t.Fatalf("preview:\n%s", out)
 	}
@@ -155,11 +149,11 @@ func TestExclusionCommands(t *testing.T) {
 	if _, err := closeIt(); !errors.Is(err, review.ErrMergeStale) || !strings.Contains(err.Error(), "pqcaton-decide absorb") {
 		t.Fatalf("after the cancellation: %v", err)
 	}
-	if err := absorb(&ab, declPath, []string{lost.Path}, "local", ""); err != nil {
+	if err := absorb(&ab, declPath, nil, "local", ""); err != nil {
 		t.Fatal(err)
 	}
 	if rows, _ := st.Rows(context.Background()); len(rows.Absorptions) != 2 {
-		t.Fatalf("the found policy should absorb it: %d", len(rows.Absorptions))
+		t.Fatalf("after the cancellation it should be absorbed: %d", len(rows.Absorptions))
 	}
 
 	// 저장소를 열지 못한 이유에 연결 문자열이 새지 않는다.

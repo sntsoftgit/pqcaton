@@ -220,7 +220,7 @@ func TestLegacySourceUsesStoredV2(t *testing.T) {
 					t.Fatalf("observation %d has no detections under %v", seq, w)
 				}
 			}
-			v, err := merge.Build(ctx, st, led, []string{"web-01"}, merge.SingleKey(pkOf(pols[0])))
+			v, err := merge.Build(ctx, st, led, []string{"web-01"}, merge.CurrentKeys(pols[0].Policy))
 			if err != nil {
 				t.Fatal(err)
 			}

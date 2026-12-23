@@ -199,6 +199,9 @@ type EvidenceSource struct {
 	Path        string `json:"path,omitempty"`
 	Fingerprint string `json:"fingerprint"`
 	Evidence    string `json:"evidence,omitempty"`
+	// ManagementUnknown — 이 근거의 관리 여부를 그때 정책으로 확인할 수 없었다(이슈 #15). 머지 세션에만 있다. 관리 근거가 함께 있는
+	// 항목은 MANAGED라 항목의 관리 축에는 드러나지 않으므로, 근거마다 적고 **근거 해시에 넣는다**.
+	ManagementUnknown bool `json:"management_unknown,omitempty"`
 	// 스냅샷 위치. 원천 노드는 봉투의 이름이라 항목의 Node(선언 이름)와 다를 수 있다.
 	SourceNodeID    string `json:"source_node_id"`
 	SnapshotDigest  string `json:"snapshot_digest"`
@@ -341,7 +344,7 @@ func SourcesOf(r reconcile.Reconciled) []EvidenceSource {
 	out := make([]EvidenceSource, 0, len(r.Sources))
 	for _, s := range r.Sources {
 		e := EvidenceSource{FindingID: s.FindingID, Path: s.Path, Fingerprint: s.Fingerprint, Evidence: s.Evidence,
-			SourceNodeID: s.Snapshot.SourceNodeID, SnapshotDigest: s.Snapshot.Digest, SnapshotRuleset: s.Snapshot.RulesetVersion}
+			ManagementUnknown: s.ManagementUnknown, SourceNodeID: s.Snapshot.SourceNodeID, SnapshotDigest: s.Snapshot.Digest, SnapshotRuleset: s.Snapshot.RulesetVersion}
 		if p := s.Snapshot.Pin; p != nil {
 			e.Result, e.ProcessingKey, e.Observations = p.Result, p.ProcessingKey, slices.Clone(p.Observations)
 			// 머지 근거의 v2는 이력이 저장한 값이다. 결과 폴더의 v2는 내용으로 계산한 값이라 상류가 그 값으로 찾을 수 있는지 모른다.
@@ -794,6 +797,12 @@ func RequireDecisions(it Item) error {
 		return planErr(decision.PlanExcluded, fmt.Errorf("item %s is excluded by the asset-scope policy — it was observed, but it is not managed, "+
 			"so no action can be planned for it. Change the policy or the declaration first", it.ID))
 	}
+	// 결론은 낼 수 있지만, 관리하는지 모르는 자산에 조치를 세우지는 않는다.
+	if ManagedOf(it) == reconcile.ManagementUnknown {
+		return planErr(decision.PlanManagementUnknown, fmt.Errorf("item %s: whether the current asset-scope policy manages it is unknown — "+
+			"its record was made under another policy without the values needed to decide. Observe the node again (or run pqcaton-decide reprocess), "+
+			"absorb, then rereview, or leave it out of the plan", it.ID))
+	}
 	if it.Level == "" {
 		return planErr(decision.PlanNoLevel, fmt.Errorf("item %s: no deploy level — pick L1, L2 or L3. "+
 			"an older session has none recorded, so it has to be chosen again", it.ID))
@@ -914,7 +923,7 @@ func judgmentsOf(sf Session, decided map[string]string, now int64) []*decision.J
 //   - **관측 내용 지문**. `finding_id`는 자산 동일성이라 버전이 오르고 검출 방법이 바뀌고
 //     강화 판정이 달라져도 그대로다. 지문이 없으면 그 변화를 통째로 놓친다.
 //   - **재수집 후보 여부**. 「없다」와 「못 봤다」가 갈리는 자리라 결론이 달라진다.
-//   - **근거 전부**. 정렬된 (finding, 관측 지문, 원천 노드) 묶음. 주 근거만 보면 보조 근거가
+//   - **근거 전부**. 정렬된 (finding, 관측 지문, 원천 노드, 관리 여부를 모르면 그 표지) 묶음. 주 근거만 보면 보조 근거가
 //     더해지거나 빠지거나 바뀌어도 판정 서명이 살아남는다. 스냅샷 지문은 넣지 않는다 — 관측
 //     지문이 내용을 이미 덮고, 그것은 그 관측이 속한 스냅샷의 위치다.
 //
@@ -951,6 +960,10 @@ func basisParts(it Item, rulesetVersion string) []string {
 		// 경로가 바뀌면 다른 설치를 본 것이다. 경로를 모르는 근거의 해시는 전과 같게 둔다.
 		if s.Path != "" {
 			p += "|path=" + s.Path
+		}
+		// 관리 여부를 모르던 근거가 관리로 확인되면 다른 근거다. 확인된 근거의 해시는 전과 같게 둔다.
+		if s.ManagementUnknown {
+			p += "|management=unknown"
 		}
 		parts = append(parts, p)
 	}

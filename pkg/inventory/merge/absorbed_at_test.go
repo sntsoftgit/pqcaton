@@ -43,7 +43,7 @@ func TestAbsorbedAtIsTheFirstWrite(t *testing.T) {
 	}
 }
 
-// IC-MG103 — **머지 한 벌은 흡수 기록 수 · 재현한 수 · 마지막 반영 시각을 준다(이슈 #10).** 재현하지 못한 옛 관측도 기록 수에 든다.
+// IC-MG103 — **머지 한 벌은 흡수 기록 수 · 재현한 수 · 마지막 반영 시각을 준다(이슈 #10).** 처리하지 못한 관측도 기록 수에 든다.
 // 대상 노드 밖의 기록은 세지 않는다. 흡수 기록이 없으면 0과 영 시각이다.
 func TestViewAbsorbed(t *testing.T) {
 	for _, k := range storeKinds() {
@@ -51,7 +51,7 @@ func TestViewAbsorbed(t *testing.T) {
 			o := uniqOrg("mg103")
 			w := newWorld(t, o)
 			s := k.open(t, o)
-			keys := merge.SingleKey(pkOf(w.polB))
+			keys := merge.CurrentKeys(w.polB.Policy)
 			v, err := merge.Build(ctx, s, w.led, []string{"web-01"}, keys)
 			if err != nil {
 				t.Fatal(err)
@@ -71,8 +71,8 @@ func TestViewAbsorbed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if n, re, last := v.Absorbed(); n != 2 || re != 1 || !last.Equal(latest) {
-				t.Fatalf("Absorbed() = %d, %d, %v; want 2, 1, %v", n, re, last, latest)
+			if n, re, last := v.Absorbed(); n != 2 || re != 2 || !last.Equal(latest) {
+				t.Fatalf("Absorbed() = %d, %d, %v; want 2, 2, %v", n, re, last, latest)
 			}
 			other, err := merge.Build(ctx, s, w.led, []string{"db-01"}, keys)
 			if err != nil {

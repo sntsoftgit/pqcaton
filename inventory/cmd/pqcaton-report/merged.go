@@ -84,18 +84,27 @@ func buildMerged(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstrea
 
 // buildReplay — 순번 at의 머지를 재현한 보고서(이슈 #13). **기록 저장소만 연다**(결정 2): PQCOTA_DSN이 없어도 된다. 최신 칸이면
 // 지금 머지와 견주는데, 지금 머지는 이력을 읽어 만들므로 PQCOTA_DSN이 있고 이력을 열 수 있을 때만 견준다. 못 견주면 그 까닭을 남긴다.
-func buildReplay(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstreamOrg string, from, at int64) (*report.Result, report.ReplayDiff, string, error) {
+func buildReplay(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstreamOrg string, from, at int64, transition *int64) (*report.Result, report.ReplayDiff, string, error) {
 	var r *report.Result
 	var diff report.ReplayDiff
 	var notCompared string
 	err := withRecordStore(d, orgName, func(st mergedStore) error {
 		ctx := context.Background()
 		var err error
-		if r, err = report.BuildReplayRange(ctx, st, d, policy, from, at); err != nil {
+		if transition != nil {
+			r, err = report.BuildReplayRangeAt(ctx, st, d, policy, from, at, *transition)
+		} else {
+			r, err = report.BuildReplayRange(ctx, st, d, policy, from, at)
+		}
+		if err != nil {
 			return err
 		}
 		// 지금 머지와 견주는 것은 처음부터의 최신 칸뿐이다(구간 재현은 지금 머지와 견줄 대상이 아니다).
 		if r.Replay.At != r.Replay.Head || r.Replay.From != 1 {
+			return nil
+		}
+		if transition != nil {
+			notCompared = "the replay is fixed to reprocessing commit " + fmt.Sprint(*transition)
 			return nil
 		}
 		uorg, err := upstream.OrgFor(upstreamOrg, orgName)
@@ -259,6 +268,7 @@ func printMerged(w io.Writer, r *report.Result, orgName, policyPath, declPath st
 			}
 		}
 	}
+	printPolicy(w, r, policyPath)
 	printExclusions(w, r)
 	printUnprocessed(w, r)
 	printUnmigrated(w, r)
@@ -296,14 +306,36 @@ func printMerged(w io.Writer, r *report.Result, orgName, policyPath, declPath st
 		}
 		fmt.Fprintf(w, "    node %s: observation %s\n", n, strings.Join(seqs, ", "))
 	}
-	// 안내에는 조직 · 대상 · 정책만. 연결 정보는 환경 변수 이름으로만 적는다.
-	pol := policyPath
-	if pol == "" {
-		pol = "[policy.csv ...]"
+	// 안내에는 조직 · 대상만. 연결 정보는 환경 변수 이름으로만 적는다.
+	fmt.Fprintf(w, "  absorb them first (organization %s, nodes above); %s needs an account that can read the pqcota history, "+
+		"%s one that can write the pqcaton record store:\n", orgName, upstream.DSNEnv, decision.DSNEnv)
+	fmt.Fprintf(w, "    pqcaton-decide absorb %s -org %s\n", declPath, orgName)
+}
+
+// printPolicy — 관리 · 제외를 정한 정책과, 그 정책을 적용하지 못한 것(이슈 #15): 재처리하지 않은 관측, 출처 없는 옛 관측에서 적재할 때
+// 빠진 자산.
+func printPolicy(w io.Writer, r *report.Result, policyPath string) {
+	if r.Merge == nil {
+		return
 	}
-	fmt.Fprintf(w, "  absorb them first (organization %s, nodes above, policy %s); %s needs an account that can read the pqcota history, "+
-		"%s one that can write the pqcaton record store:\n", orgName, pol, upstream.DSNEnv, decision.DSNEnv)
-	fmt.Fprintf(w, "    pqcaton-decide absorb %s %s -org %s\n", declPath, pol, orgName)
+	m := r.Merge.Merged
+	if policyPath == "" {
+		policyPath = "none"
+	}
+	fmt.Fprintf(w, "\n  asset-scope policy: %s (%s), applied now to every record; not the policy the observations were loaded under\n",
+		policyPath, short(m.PolicyDigest))
+	if n := len(m.Unreprocessed); n > 0 {
+		fmt.Fprintf(w, "  ⚠ %d observation(s) absorbed before v0.44.0 are not reprocessed yet: assets the policy left out then may be missing or of unknown "+
+			"management, and a session opened from this merge cannot be finalized. Run pqcaton-decide reprocess (or absorb, if the originals are "+
+			"only in the pqcota history)\n", n)
+	}
+	for _, x := range m.LegacyExclusions {
+		what := fmt.Sprintf("%d asset(s) were left out by the policy in use then, and what they were is not on record", x.Excluded)
+		if x.Excluded == 0 {
+			what = "whether the policy in use then left assets out is not on record"
+		}
+		fmt.Fprintf(w, "  node %s: observation %d was loaded without sources; %s\n", x.NodeID, x.Seq, what)
+	}
 }
 
 // printExclusions — 관측 반영 제외. 흡수하지 않은 관측과 따로 세고, 사유와 지금의 판단을 늘 보인다.
@@ -346,7 +378,7 @@ func printUnprocessed(w io.Writer, r *report.Result) {
 		case s.Upstream == merge.UpstreamExcluded:
 			what = "the observation that holds it under the current conditions is excluded from absorbing"
 		case s.Upstream == merge.UpstreamNotLoaded:
-			what = "no observation loaded under the current conditions in the pqcota history (collect or ingest it under this policy)"
+			what = "no observation loaded under the current conditions in the pqcota history (collect it, or ingest it again under the current ruleset)"
 		default:
 			what = "no observation absorbed under the current conditions"
 		}
@@ -415,6 +447,9 @@ func printReplay(w io.Writer, r *report.Result, diff report.ReplayDiff, notCompa
 			fmt.Fprintf(w, "  no observation absorbed in this range: %s (not the same as never observed)\n", strings.Join(rv.NoAbsorbInRange, ", "))
 		}
 	}
+	if t := rv.Identity.Transition; t > 0 {
+		fmt.Fprintf(w, "  observations absorbed before v0.44.0 are read as reprocessed up to commit %d; -transition %d gives this replay again after a later reprocess\n", t, t)
+	}
 	writeIdentity(w, "  ", rv.Identity, rv.Version)
 	fmt.Fprintln(w, "  read-only: sessions, rereviews, finalizing and removals take the latest merge only")
 	fmt.Fprintln(w, "  built from the record store alone: the pqcota history is not read, so observations not absorbed then are not listed, "+
@@ -436,12 +471,16 @@ func printReplay(w io.Writer, r *report.Result, diff report.ReplayDiff, notCompa
 
 // writeIdentity — 재현의 식별(결정 3). 둘이 같으면 같은 머지다.
 func writeIdentity(w io.Writer, indent string, id merge.ReplayIdentity, version string) {
-	fmt.Fprintf(w, "%sidentity: organization %s · commits %d-%d · %s · %s · processing %s · declaration %s · policy %s · nodes %s · merge version %s\n",
-		indent, id.Org, id.From, id.Seq, id.VersionRule, id.ReplayRule, short(id.KeysDigest), short(id.DeclDigest), short(id.PolicyDigest),
+	fmt.Fprintf(w, "%sidentity: organization %s · commits %d-%d · reprocessing %d · %s · %s · processing %s · declaration %s · policy %s · nodes %s · merge version %s\n",
+		indent, id.Org, id.From, id.Seq, id.Transition, id.VersionRule, id.ReplayRule, short(id.KeysDigest), short(id.DeclDigest), short(id.PolicyDigest),
 		strings.Join(id.Nodes, ", "), version)
 }
 
+// short — 지문의 앞 열두 자. 앞에 붙은 판 이름(「scope-policy-v1:」)은 뺀다.
 func short(digest string) string {
+	if i := strings.LastIndex(digest, ":"); i >= 0 {
+		digest = digest[i+1:]
+	}
 	if digest == "" {
 		return "-"
 	}

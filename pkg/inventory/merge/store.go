@@ -25,6 +25,10 @@ type Store interface {
 	// ErrHistoryMismatch이고 아무것도 쓰지 않는다. 반영 제외가 유효하면 ErrObservationExcluded이고 아무것도 쓰지 않는다. 공유 행(결과 · 처리 · 검출 · 흡수한 원천 결과)은 있으면 그대로 둔다.
 	// 실패하면 이 흡수의 행은 하나도 남지 않는다.
 	Absorb(ctx context.Context, in *AbsorbInput) (bool, error)
+	// Reprocess — 이미 흡수한 관측들을 정책 없이 처리한 기록을 **한 트랜잭션으로** 더한다(이슈 #15). 이미 있는 행은 그대로 두고, 새로
+	// 이은 관측 수를 돌려준다. 더할 것이 없으면 장부에 줄이 남지 않는다. 흡수하지 않은 관측이 섞여 있으면 ErrInvalid이고 아무것도
+	// 쓰지 않는다.
+	Reprocess(ctx context.Context, items []ReprocessItem) (int, error)
 	// LinkRunSources — 실행 출처를 쓴다. 이미 있는 (실행, 원천 결과)는 그대로 두고, 새로 쓴 수를 돌려준다.
 	LinkRunSources(ctx context.Context, rs []RunSource) (int, error)
 	// AppendRemoval — 제거 · 제거 취소를 더하고 순번과 기록 시각을 채워 돌려준다. 취소는 유효한 제거
@@ -128,6 +132,7 @@ func (m *MemStore) Absorb(_ context.Context, in *AbsorbInput) (bool, error) {
 		AbsorbedSources: slices.Clone(m.rows.AbsorbedSources),
 		RunSources:      m.rows.RunSources,
 		Removals:        m.rows.Removals,
+		Processed:       slices.Clone(m.rows.Processed),
 
 		AbsorbExclusions: m.rows.AbsorbExclusions,
 		Observations:     m.rows.Observations,
@@ -154,20 +159,13 @@ func (m *MemStore) Absorb(_ context.Context, in *AbsorbInput) (bool, error) {
 			return m.fail("results")
 		},
 		func() error {
-			for _, p := range in.Processing {
-				if !slices.ContainsFunc(next.Processing, func(x ProcessingRecord) bool {
-					return x.Source == p.Source && x.ProcessingKey == p.ProcessingKey
-				}) {
-					next.Processing = append(next.Processing, p)
-				}
-			}
+			next.addProcessing(in.Processing)
 			return m.fail("processing")
 		},
 		func() error {
-			for _, d := range in.Detections {
-				if !slices.ContainsFunc(next.Detections, func(x DetectionRecord) bool { return sameDetection(x, d) }) {
-					next.Detections = append(next.Detections, d)
-				}
+			next.addDetections(in.Detections)
+			if l := in.link(); l != nil {
+				next.Processed = append(next.Processed, *l)
 			}
 			return m.fail("detections")
 		},
@@ -196,6 +194,72 @@ func (m *MemStore) Absorb(_ context.Context, in *AbsorbInput) (bool, error) {
 	m.commitPreserved(pobs, psrcs, psnaps)
 	m.commit(CommitAbsorb)
 	return true, nil
+}
+
+func (r *Rows) addProcessing(ps []ProcessingRecord) {
+	for _, p := range ps {
+		if !slices.ContainsFunc(r.Processing, func(x ProcessingRecord) bool {
+			return x.Source == p.Source && x.ProcessingKey == p.ProcessingKey
+		}) {
+			r.Processing = append(r.Processing, p)
+		}
+	}
+}
+
+func (r *Rows) addDetections(ds []DetectionRecord) {
+	for _, d := range ds {
+		if !slices.ContainsFunc(r.Detections, func(x DetectionRecord) bool { return sameDetection(x, d) }) {
+			r.Detections = append(r.Detections, cloneDetection(d))
+		}
+	}
+}
+
+// Reprocess — Store.
+func (m *MemStore) Reprocess(_ context.Context, items []ReprocessItem) (int, error) {
+	if err := validateReprocess(items); err != nil {
+		return 0, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := Rows{Processing: slices.Clone(m.rows.Processing), Detections: slices.Clone(m.rows.Detections), Processed: slices.Clone(m.rows.Processed)}
+	n := 0
+	for _, it := range items {
+		i := slices.IndexFunc(m.rows.Absorptions, func(a Absorption) bool { return a.Seq == it.Link.Seq })
+		if i < 0 {
+			return 0, notAbsorbed(it.Link.Seq)
+		}
+		var sources []SourceID
+		for _, s := range m.rows.AbsorbedSources {
+			if s.Seq == it.Link.Seq {
+				sources = append(sources, s.Source)
+			}
+		}
+		if err := checkReprocess(it, m.rows.Absorptions[i], sources); err != nil {
+			return 0, err
+		}
+		if slices.ContainsFunc(next.Processed, func(x ProcessedObservation) bool {
+			return x.Seq == it.Link.Seq && x.ProcessingKey == it.Link.ProcessingKey
+		}) {
+			continue
+		}
+		next.addProcessing(it.Processing)
+		if err := m.fail("processing"); err != nil {
+			return 0, err
+		}
+		next.addDetections(it.Detections)
+		if err := m.fail("detections"); err != nil {
+			return 0, err
+		}
+		next.Processed = append(next.Processed, it.Link)
+		n++
+	}
+	m.rows.Processing, m.rows.Detections, m.rows.Processed = next.Processing, next.Detections, next.Processed
+	m.commit(CommitReprocess)
+	return n, nil
+}
+
+func notAbsorbed(seq int64) error {
+	return invalid("observation %d is not absorbed, so there is nothing to reprocess", seq)
 }
 
 // stage — 보존 자료를 저장 꼴로 만든다. 아직 쓰지 않는다. 잠금을 잡은 채 부른다.
@@ -503,13 +567,16 @@ func (m *MemStore) copyRows() *Rows {
 	out := &Rows{
 		Results:         make([]ResultRecord, 0, len(m.rows.Results)),
 		Processing:      slices.Clone(m.rows.Processing),
-		Detections:      slices.Clone(m.rows.Detections),
+		Processed:       slices.Clone(m.rows.Processed),
 		Absorptions:     slices.Clone(m.rows.Absorptions),
 		AbsorbedSources: slices.Clone(m.rows.AbsorbedSources),
 		RunSources:      slices.Clone(m.rows.RunSources),
 	}
 	for _, r := range m.rows.Results {
 		out.Results = append(out.Results, cloneResult(r))
+	}
+	for _, d := range m.rows.Detections {
+		out.Detections = append(out.Detections, cloneDetection(d))
 	}
 	for _, r := range m.rows.Removals {
 		r.Scope = cloneScope(r.Scope)
@@ -549,6 +616,12 @@ func cloneResult(r ResultRecord) ResultRecord {
 	return r
 }
 
+// cloneDetection — 깊은 사본.
+func cloneDetection(d DetectionRecord) DetectionRecord {
+	d.PolicyInput = d.PolicyInput.clone()
+	return d
+}
+
 func emptyNil(s []string) []string {
 	if len(s) == 0 {
 		return nil
@@ -578,6 +651,9 @@ func sortRows(r *Rows) {
 	slices.SortFunc(r.Absorptions, func(a, b Absorption) int { return cmp.Compare(a.Seq, b.Seq) })
 	slices.SortFunc(r.AbsorbedSources, func(a, b AbsorbedSource) int {
 		return cmp.Or(cmp.Compare(a.Seq, b.Seq), cmpSource(a.Source, b.Source))
+	})
+	slices.SortFunc(r.Processed, func(a, b ProcessedObservation) int {
+		return cmp.Or(cmp.Compare(a.Seq, b.Seq), cmp.Compare(a.ProcessingKey, b.ProcessingKey))
 	})
 	slices.SortFunc(r.RunSources, func(a, b RunSource) int {
 		return cmp.Or(cmp.Compare(a.RunID, b.RunID), cmpSource(a.Source, b.Source))

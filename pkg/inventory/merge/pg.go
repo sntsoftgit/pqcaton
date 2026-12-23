@@ -23,9 +23,12 @@ import (
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
 )
 
-// 표 열하나(설계안 5.9, 관측 반영 제외는 이슈 #7, 보존 셋은 이슈 #9). 모두 추가만 한다 - 쓰기 계정에는 INSERT와 SELECT, 조회 계정에는 SELECT만 준다.
+// 머지 표(설계안 5.9, 관측 반영 제외는 이슈 #7, 보존 셋은 이슈 #9, 처리 연결은 이슈 #15). 모두 추가만 한다 - 쓰기 계정에는 INSERT와 SELECT, 조회 계정에는 SELECT만 준다.
 // UPDATE · DELETE는 어느 계정에도 주지 않는다. 표 사이의 참조는 외래 키로 건다: 처리 행은 결과 행이,
 // 검출 행은 처리 행이 있어야 선다. 실행 출처는 적재 전에도 연결할 수 있어 결과 행을 참조하지 않는다.
+//
+// v0.44.0은 칸 이름 둘을 바꾸었다: 검출 표의 managed → managed_at_absorb, 장부의 rows_added → row_count. 앞의 것은 v0.35.0 ~ v0.43.0의
+// 조회를, 뒤의 것은 v0.42.0 · v0.43.0의 쓰기를 막는다(이슈 #15 결정 3).
 const mergeSchemaSQL = `
 CREATE TABLE IF NOT EXISTS pqcaton_merge_results (
     org             TEXT NOT NULL,
@@ -65,11 +68,13 @@ CREATE TABLE IF NOT EXISTS pqcaton_merge_detections (
     item_key       TEXT NOT NULL,
     evidence_id    TEXT NOT NULL,
     node_id        TEXT NOT NULL,
-    managed        BOOLEAN NOT NULL,
+    managed_at_absorb BOOLEAN,
+    policy_input   JSONB,
     summary        JSONB NOT NULL,
     merge_seq      BIGINT NOT NULL,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (org, hash_rule, result_hash, processing_key, item_kind, item_key, evidence_id),
+    CONSTRAINT pqcaton_merge_detections_judged CHECK ((managed_at_absorb IS NULL) <> (policy_input IS NULL)),
     FOREIGN KEY (org, hash_rule, result_hash, processing_key)
         REFERENCES pqcaton_merge_processing (org, hash_rule, result_hash, processing_key)
 );
@@ -97,6 +102,17 @@ CREATE TABLE IF NOT EXISTS pqcaton_merge_absorbed_sources (
     merge_seq   BIGINT NOT NULL,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (org, seq, hash_rule, result_hash),
+    FOREIGN KEY (org, seq) REFERENCES pqcaton_merge_absorptions (org, seq)
+);
+CREATE TABLE IF NOT EXISTS pqcaton_merge_processed_observations (
+    org              TEXT NOT NULL,
+    seq              BIGINT NOT NULL,
+    processing_key   TEXT NOT NULL,
+    via              TEXT NOT NULL CHECK (via IN ('absorb', 'reprocess')),
+    unknown_excluded INTEGER NOT NULL CHECK (unknown_excluded >= 0),
+    merge_seq        BIGINT NOT NULL,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (org, seq, processing_key),
     FOREIGN KEY (org, seq) REFERENCES pqcaton_merge_absorptions (org, seq)
 );
 CREATE TABLE IF NOT EXISTS pqcaton_merge_run_sources (
@@ -235,13 +251,17 @@ CREATE TABLE IF NOT EXISTS pqcaton_merge_epoch_pairs (
 CREATE TABLE IF NOT EXISTS pqcaton_merge_commits (
     org        TEXT NOT NULL,
     seq        BIGINT NOT NULL CHECK (seq > 0),
-    kind       TEXT NOT NULL CHECK (kind IN ('absorb', 'preserve', 'removal', 'removal-cancel', 'exclusion', 'exclusion-cancel',
-                                             'run-source', 'epoch', 'transition')),
-    rows_added INTEGER NOT NULL CHECK (rows_added > 0),
+    kind       TEXT NOT NULL CONSTRAINT pqcaton_merge_commits_kind_check
+               CHECK (kind IN (` + commitKindList + `)),
+    row_count  INTEGER NOT NULL CHECK (row_count > 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (org, seq)
 );
 `
+
+// commitKindList — 장부 kind 칸이 받는 값(CommitKinds와 같다. 시험이 견준다).
+const commitKindList = `'absorb', 'preserve', 'removal', 'removal-cancel', 'exclusion', 'exclusion-cancel', 'run-source', 'epoch', ` +
+	`'transition', 'reprocess'`
 
 // mergeTables — 표마다 이 판이 읽고 쓰는 열. 스키마 확인은 이것으로 열이 다 있는지 센다.
 var mergeTables = map[string][]string{
@@ -249,7 +269,9 @@ var mergeTables = map[string][]string{
 		"is_gap", "collected_at_ns", "covered_layers", "missing_layers", "node_names", "created_at", "merge_seq"},
 	"pqcaton_merge_processing": {"org", "hash_rule", "result_hash", "processing_key", "ruleset", "detections", "created_at", "merge_seq"},
 	"pqcaton_merge_detections": {"org", "hash_rule", "result_hash", "processing_key", "item_kind", "item_key", "evidence_id",
-		"node_id", "managed", "summary", "created_at", "merge_seq"},
+		"node_id", "managed_at_absorb", "policy_input", "summary", "created_at", "merge_seq"},
+	// v0.44.0(이슈 #15): 관측을 정책 없이 처리한 연결.
+	"pqcaton_merge_processed_observations": {"org", "seq", "processing_key", "via", "unknown_excluded", "created_at", "merge_seq"},
 	"pqcaton_merge_absorptions": {"org", "seq", "node_id", "observation_key", "processing_key", "ruleset", "reproduced",
 		"reason", "policy_sha256", "snapshot_digest", "created_at", "merge_seq"},
 	"pqcaton_merge_absorbed_sources": {"org", "seq", "hash_rule", "result_hash", "created_at", "merge_seq"},
@@ -270,7 +292,7 @@ var mergeTables = map[string][]string{
 	"pqcaton_merge_observation_fingerprints": {"org", "seq", "snapshot_digest_v2", "created_at", "merge_seq"},
 	"pqcaton_merge_snapshot_originals_v2":    {"org", "digest", "snapshot", "created_at", "merge_seq"},
 	// v0.42.0(이슈 #13): 커밋 장부. 다른 표는 모두 merge_seq를 더했다.
-	"pqcaton_merge_commits": {"org", "seq", "kind", "rows_added", "created_at"},
+	"pqcaton_merge_commits": {"org", "seq", "kind", "row_count", "created_at"},
 }
 
 // TableNames — 표의 이름(정해진 순서). 권한 안내와 시험이 쓴다.
@@ -294,10 +316,55 @@ func seqTables() []string {
 // seqConstraint — 전환한 표에서 새 행의 merge_seq를 강제하는 검사의 이름. 전환 전의 행은 검사하지 않는다(NOT VALID).
 const seqConstraint = "pqcaton_merge_seq_set"
 
-// ErrSchemaNeedsTransition — 머지 표가 v0.41.0 이하의 꼴이라 커밋 장부로 전환해야 한다(이슈 #13). 전환은 모든 조직의 행을 보아야
-// 하므로 표 소유자이면서 BYPASSRLS인 롤이나 슈퍼유저가 pqcaton-decide prepare-store로 한다. 그 전에는 이 판이 쓰지 않는다.
-var ErrSchemaNeedsTransition = errors.New("the merge tables predate the commit ledger; run pqcaton-decide prepare-store " +
-	"as a role that owns the merge tables and has BYPASSRLS, or as a superuser, after stopping every absorbing job on this database")
+// ErrSchemaNeedsTransition — 머지 표가 v0.43.0 이하의 꼴이라 전환해야 한다. 전환은 표 소유자가 pqcaton-decide prepare-store로 한다.
+// v0.41.0 이하의 표는 커밋 장부도 만들어야 하고(이슈 #13), 그때는 모든 조직의 행을 보아야 하므로 BYPASSRLS도 있거나 슈퍼유저여야 한다.
+// 그 전에는 이 판이 읽지도 쓰지도 않는다.
+var ErrSchemaNeedsTransition = errors.New("the merge tables were made by an earlier release; run pqcaton-decide prepare-store " +
+	"as the role that owns the merge tables, or as a superuser, after stopping every job of an earlier release on this database " +
+	"(tables of v0.41.0 or earlier also need BYPASSRLS)")
+
+// oldSchema — 머지 표가 어느 옛 꼴인가.
+type oldSchema struct {
+	noSeq     []string // merge_seq가 없는 표(v0.41.0 이하)
+	managed   bool     // 검출 표의 칸이 managed다(v0.43.0 이하)
+	rowsAdded bool     // 장부의 칸이 rows_added다(v0.42.0 · v0.43.0)
+}
+
+func (s oldSchema) any() bool { return len(s.noSeq) > 0 || s.managed || s.rowsAdded }
+
+// tables — 바꿀 표(정렬, 중복 없음).
+func (s oldSchema) tables() []string {
+	out := slices.Clone(s.noSeq)
+	if s.managed {
+		out = append(out, detectionTable)
+	}
+	if s.rowsAdded {
+		out = append(out, ledgerTable)
+	}
+	return compactSorted(out)
+}
+
+const detectionTable = "pqcaton_merge_detections"
+
+func oldSchemaOf(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) (oldSchema, error) {
+	var s oldSchema
+	var err error
+	if s.noSeq, err = legacyTables(ctx, q); err != nil {
+		return s, err
+	}
+	for _, c := range []struct {
+		table, column string
+		has           *bool
+	}{{detectionTable, "managed", &s.managed}, {ledgerTable, "rows_added", &s.rowsAdded}} {
+		if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = $2 AND NOT attisdropped)`,
+			c.table, c.column).Scan(c.has); err != nil {
+			return s, fmt.Errorf("checking %s: %w", c.table, err)
+		}
+	}
+	return s, nil
+}
 
 // legacyTables — 이 연결이 보는 머지 표 가운데 merge_seq가 없는 것(v0.41.0 이하가 만든 표).
 func legacyTables(ctx context.Context, q interface {
@@ -385,8 +452,8 @@ func openPg(ctx context.Context, dsn string, o org.ID, readOnly bool) (*PgStore,
 	}
 	if readOnly {
 		missing, err := schemaMissing(ctx, pool)
-		if legacy, lerr := legacyTables(ctx, pool); lerr == nil && len(legacy) > 0 {
-			err = fmt.Errorf("%w (%v)", ErrSchemaNeedsTransition, legacy)
+		if old, lerr := oldSchemaOf(ctx, pool); lerr == nil && old.any() {
+			err = fmt.Errorf("%w (%v)", ErrSchemaNeedsTransition, old.tables())
 		}
 		if err == nil && len(missing) > 0 {
 			err = fmt.Errorf("%w (%v): create them as the owner with pqcaton-decide prepare-store, which absorbs nothing", ErrSchemaNotReady, missing)
@@ -424,12 +491,12 @@ func (p *PgStore) fail(s string) error {
 
 // ensureSchema — 판정 저장소와 같다: DDL이 되면 만들고, 안 되면 갖춰져 있는지만 본다.
 func ensureSchema(ctx context.Context, pool *pgxpool.Pool) error {
-	// v0.41.0 이하가 만든 표면 DDL을 돌리지 않는다. 장부 표만 생기고 옛 표는 그대로인 반쪽 상태를 만들지 않으려는 것이다. 전환은
+	// v0.43.0 이하가 만든 표면 DDL을 돌리지 않는다. 장부 표만 생기고 옛 표는 그대로인 반쪽 상태를 만들지 않으려는 것이다. 전환은
 	// prepare-store가 권한을 확인하고 한 트랜잭션으로 한다([Transition]).
-	if legacy, err := legacyTables(ctx, pool); err != nil {
+	if old, err := oldSchemaOf(ctx, pool); err != nil {
 		return err
-	} else if len(legacy) > 0 {
-		return fmt.Errorf("%w (%v)", ErrSchemaNeedsTransition, legacy)
+	} else if old.any() {
+		return fmt.Errorf("%w (%v)", ErrSchemaNeedsTransition, old.tables())
 	}
 	_, ddlErr := pool.Exec(ctx, mergeSchemaSQL)
 	if ddlErr == nil {
@@ -603,33 +670,19 @@ func (p *PgStore) Absorb(ctx context.Context, in *AbsorbInput) (bool, error) {
 	if err := p.fail("sources"); err != nil {
 		return false, err
 	}
-	for _, pr := range rs.Processing {
-		tag, err := tx.Exec(ctx, `INSERT INTO pqcaton_merge_processing (org, hash_rule, result_hash, processing_key, ruleset, detections,
-			merge_seq)
-			VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
-			p.org, pr.Source.HashRule, pr.Source.Hash, pr.ProcessingKey, pr.Ruleset, pr.Detections, st.seq)
-		if err != nil {
-			return false, fmt.Errorf("absorbing the processing of %s: %w", pr.Source, err)
-		}
-		st.count(tag)
+	if err := p.insertProcessing(ctx, st, rs.Processing); err != nil {
+		return false, err
 	}
 	if err := p.fail("processing"); err != nil {
 		return false, err
 	}
-	for _, d := range rs.Detections {
-		sum, err := json.Marshal(d.Summary)
-		if err != nil {
+	if err := p.insertDetections(ctx, st, rs.Detections); err != nil {
+		return false, err
+	}
+	if l := in.link(); l != nil {
+		if _, err := p.insertLink(ctx, st, *l); err != nil {
 			return false, err
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO pqcaton_merge_detections
-			(org, hash_rule, result_hash, processing_key, item_kind, item_key, evidence_id, node_id, managed, summary, merge_seq)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING`,
-			p.org, d.Source.HashRule, d.Source.Hash, d.ProcessingKey, string(d.Kind), d.ItemKey, d.EvidenceID, d.NodeID, d.Managed,
-			sum, st.seq)
-		if err != nil {
-			return false, fmt.Errorf("absorbing detection %s of %s: %w", d.ItemKey, d.Source, err)
-		}
-		st.count(tag)
 	}
 	if err := p.fail("detections"); err != nil {
 		return false, err
@@ -646,6 +699,134 @@ func (p *PgStore) Absorb(ctx context.Context, in *AbsorbInput) (bool, error) {
 		return false, fmt.Errorf("absorbing observation %d: %w", a.Seq, err)
 	}
 	return true, nil
+}
+
+func (p *PgStore) insertProcessing(ctx context.Context, st *seqTx, ps []ProcessingRecord) error {
+	for _, pr := range ps {
+		tag, err := st.tx.Exec(ctx, `INSERT INTO pqcaton_merge_processing (org, hash_rule, result_hash, processing_key, ruleset, detections,
+			merge_seq)
+			VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+			p.org, pr.Source.HashRule, pr.Source.Hash, pr.ProcessingKey, pr.Ruleset, pr.Detections, st.seq)
+		if err != nil {
+			return fmt.Errorf("recording the processing of %s: %w", pr.Source, err)
+		}
+		st.count(tag)
+	}
+	return nil
+}
+
+func (p *PgStore) insertDetections(ctx context.Context, st *seqTx, ds []DetectionRecord) error {
+	for _, d := range ds {
+		sum, err := json.Marshal(d.Summary)
+		if err != nil {
+			return err
+		}
+		// 판정 값이 있는 자산 기록은 판정을 비운다. 판정은 읽을 때 한다.
+		var managed, input any
+		if d.PolicyInput == nil {
+			managed = d.Managed
+		} else {
+			b, err := json.Marshal(d.PolicyInput)
+			if err != nil {
+				return err
+			}
+			input = b
+		}
+		tag, err := st.tx.Exec(ctx, `INSERT INTO pqcaton_merge_detections
+			(org, hash_rule, result_hash, processing_key, item_kind, item_key, evidence_id, node_id, managed_at_absorb, policy_input, summary,
+			 merge_seq)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING`,
+			p.org, d.Source.HashRule, d.Source.Hash, d.ProcessingKey, string(d.Kind), d.ItemKey, d.EvidenceID, d.NodeID, managed, input,
+			sum, st.seq)
+		if err != nil {
+			return fmt.Errorf("recording detection %s of %s: %w", d.ItemKey, d.Source, err)
+		}
+		st.count(tag)
+	}
+	return nil
+}
+
+func (p *PgStore) insertLink(ctx context.Context, st *seqTx, l ProcessedObservation) (bool, error) {
+	tag, err := st.tx.Exec(ctx, `INSERT INTO pqcaton_merge_processed_observations (org, seq, processing_key, via, unknown_excluded, merge_seq)
+		VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, p.org, l.Seq, l.ProcessingKey, string(l.Via), l.UnknownExcluded, st.seq)
+	if err != nil {
+		return false, fmt.Errorf("recording the processing of observation %d: %w", l.Seq, err)
+	}
+	st.count(tag)
+	return tag.RowsAffected() > 0, nil
+}
+
+// absorbedSources — 흡수한 관측 seq가 가져온 원천 결과.
+func absorbedSources(ctx context.Context, tx pgx.Tx, o org.ID, seq int64) ([]SourceID, error) {
+	rows, err := tx.Query(ctx, `SELECT hash_rule, result_hash FROM pqcaton_merge_absorbed_sources WHERE org=$1 AND seq=$2`, o, seq)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (SourceID, error) {
+		var s SourceID
+		err := r.Scan(&s.HashRule, &s.Hash)
+		return s, err
+	})
+}
+
+// Reprocess — Store. 커밋 잠금 하나로 충분하다: 머지 기록을 쓰는 트랜잭션은 모두 이 잠금을 잡고 쓴다.
+func (p *PgStore) Reprocess(ctx context.Context, items []ReprocessItem) (int, error) {
+	if err := validateReprocess(items); err != nil {
+		return 0, err
+	}
+	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	st, err := p.takeSeq(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, it := range items {
+		a := Absorption{Seq: it.Link.Seq}
+		var linked bool
+		err := tx.QueryRow(ctx, `SELECT ruleset, reason, EXISTS (SELECT 1 FROM pqcaton_merge_processed_observations
+			WHERE org=$1 AND seq=$2 AND processing_key=$3) FROM pqcaton_merge_absorptions WHERE org=$1 AND seq=$2`,
+			p.org, it.Link.Seq, it.Link.ProcessingKey).Scan(&a.Ruleset, &a.Reason, &linked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, notAbsorbed(it.Link.Seq)
+		}
+		if err != nil {
+			return 0, fmt.Errorf("reprocessing observation %d: %w", it.Link.Seq, err)
+		}
+		sources, err := absorbedSources(ctx, tx, p.org, it.Link.Seq)
+		if err != nil {
+			return 0, fmt.Errorf("reprocessing observation %d: %w", it.Link.Seq, err)
+		}
+		if err := checkReprocess(it, a, sources); err != nil {
+			return 0, err
+		}
+		if linked {
+			continue
+		}
+		if err := p.insertProcessing(ctx, st, it.Processing); err != nil {
+			return 0, err
+		}
+		if err := p.fail("processing"); err != nil {
+			return 0, err
+		}
+		if err := p.insertDetections(ctx, st, it.Detections); err != nil {
+			return 0, err
+		}
+		if err := p.fail("detections"); err != nil {
+			return 0, err
+		}
+		if _, err := p.insertLink(ctx, st, it.Link); err != nil {
+			return 0, err
+		}
+		n++
+	}
+	if _, err := p.finish(ctx, st, CommitReprocess); err != nil {
+		return 0, fmt.Errorf("reprocessing: %w", err)
+	}
+	return n, nil
 }
 
 // insertPreserved — 보존 자료를 흡수 트랜잭션 안에서 쓴다. 원문은 같은 식별 · 같은 지문이면 한 번만 쓴다. 원천 결과는 키 순서로
@@ -1021,7 +1202,7 @@ func (p *PgStore) finish(ctx context.Context, s *seqTx, kind CommitKind) (bool, 
 	if s.added == 0 {
 		return false, nil
 	}
-	if _, err := s.tx.Exec(ctx, `INSERT INTO pqcaton_merge_commits (org, seq, kind, rows_added) VALUES ($1,$2,$3,$4)`,
+	if _, err := s.tx.Exec(ctx, `INSERT INTO pqcaton_merge_commits (org, seq, kind, row_count) VALUES ($1,$2,$3,$4)`,
 		p.org, s.seq, string(kind), s.added); err != nil {
 		return false, fmt.Errorf("recording commit %d: %w", s.seq, err)
 	}
@@ -1166,11 +1347,16 @@ func (p *PgStore) Rows(ctx context.Context) (*Rows, error) {
 
 // readRows — 조직 o의 기록 전부와 행마다의 장부 순번, 커밋 장부를 읽는다. 전환 전의 행(merge_seq가 빈 것)은 순번 0이다.
 func readRows(ctx context.Context, tx pgx.Tx, o org.ID) (*Rows, error) {
-	return readRowsAs(ctx, tx, o, true)
+	return readRowsAs(ctx, tx, o, oldSchema{})
 }
 
-// readRowsAs — withSeq가 false면 merge_seq 칸과 장부를 읽지 않는다. 전환이 v0.41.0 이하의 표를 바꾸기 전에 읽을 때 쓴다.
-func readRowsAs(ctx context.Context, tx pgx.Tx, o org.ID, withSeq bool) (*Rows, error) {
+// readRowsAs — 표가 옛 꼴 old일 때의 읽기. merge_seq가 없으면 그 칸과 장부를 읽지 않는다. 전환이 표를 바꾸기 전에 읽을 때 쓴다.
+func readRowsAs(ctx context.Context, tx pgx.Tx, o org.ID, old oldSchema) (*Rows, error) {
+	withSeq := len(old.noSeq) == 0
+	managed := "managed_at_absorb, policy_input"
+	if old.managed {
+		managed = "managed, NULL::jsonb"
+	}
 	out := &Rows{}
 	out.seq.init()
 	q := func(sql string) string {
@@ -1207,15 +1393,24 @@ func readRowsAs(ctx context.Context, tx pgx.Tx, o org.ID, withSeq bool) (*Rows, 
 	}); err != nil {
 		return nil, err
 	}
-	if err := scanAll(ctx, tx, q(`SELECT hash_rule, result_hash, processing_key, item_kind, item_key, evidence_id, node_id, managed,
+	if err := scanAll(ctx, tx, q(`SELECT hash_rule, result_hash, processing_key, item_kind, item_key, evidence_id, node_id, `+managed+`,
 		summary, {seq} FROM pqcaton_merge_detections WHERE org=$1`), o, func(row pgx.Rows) error {
 		var r DetectionRecord
 		var kind string
-		var sum []byte
+		var sum, input []byte
+		var managed *bool
 		var n int64
 		if err := row.Scan(&r.Source.HashRule, &r.Source.Hash, &r.ProcessingKey, &kind, &r.ItemKey, &r.EvidenceID, &r.NodeID,
-			&r.Managed, &sum, &n); err != nil {
+			&managed, &input, &sum, &n); err != nil {
 			return err
+		}
+		if managed != nil {
+			r.Managed = *managed
+		}
+		if input != nil {
+			if err := json.Unmarshal(input, &r.PolicyInput); err != nil {
+				return err
+			}
 		}
 		r.Kind = ItemKind(kind)
 		if err := json.Unmarshal(sum, &r.Summary); err != nil {
@@ -1253,6 +1448,21 @@ func readRowsAs(ctx context.Context, tx pgx.Tx, o org.ID, withSeq bool) (*Rows, 
 			out.seq.absorbedSources[a] = n
 			return nil
 		}); err != nil {
+		return nil, err
+	}
+	if err := scanAll(ctx, tx, q(`SELECT seq, processing_key, via, unknown_excluded, {seq} FROM pqcaton_merge_processed_observations
+		WHERE org=$1`), o, func(row pgx.Rows) error {
+		var l ProcessedObservation
+		var via string
+		var n int64
+		if err := row.Scan(&l.Seq, &l.ProcessingKey, &via, &l.UnknownExcluded, &n); err != nil {
+			return err
+		}
+		l.Via = ProcessVia(via)
+		out.Processed = append(out.Processed, l)
+		out.seq.processed[linkKey{l.Seq, l.ProcessingKey}] = n
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	if err := scanAll(ctx, tx, q(`SELECT run_id, hash_rule, result_hash, node_id, file_name, file_sha256, carried_from_run,
@@ -1412,7 +1622,7 @@ func readRowsAs(ctx context.Context, tx pgx.Tx, o org.ID, withSeq bool) (*Rows, 
 		return nil, err
 	}
 	if withSeq {
-		if err := scanAll(ctx, tx, `SELECT seq, kind, rows_added, created_at FROM pqcaton_merge_commits WHERE org=$1 ORDER BY seq`, o,
+		if err := scanAll(ctx, tx, `SELECT seq, kind, row_count, created_at FROM pqcaton_merge_commits WHERE org=$1 ORDER BY seq`, o,
 			func(row pgx.Rows) error {
 				var c CommitRecord
 				var kind string

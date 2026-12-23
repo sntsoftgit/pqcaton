@@ -48,6 +48,9 @@ const (
 	// NotEvaluated — 관측이 없어 정책을 걸 대상이 없었다. MANAGED로 적으면 하지 않은 판정을
 	// 기록하는 것이고, EXCLUDED로 적으면 정책이 뺀 것과 구별되지 않는다.
 	NotEvaluated ManagedState = "NOT_EVALUATED"
+	// ManagementUnknown — 관측은 있으나 관리 근거가 하나도 없고, 관리 여부를 확인할 수 없는 근거가 있다(이슈 #15). 판정에 쓸 값을
+	// 남기지 않은 옛 머지 기록이 다른 정책으로 적재된 경우다. 관측된 것으로 세고 사람이 판정하지만, 자동통과와 계획에는 들지 않는다.
+	ManagementUnknown ManagedState = "UNKNOWN"
 )
 
 // AssetKey — reconciliation 대상의 동일성. 노드는 스코프 마스터 앵커(§1.4).
@@ -77,6 +80,8 @@ type Observed struct {
 	// 버전이 오르거나 강화 판정이 달라진 것을 id로는 알 수 없다. 판정의 근거가 바뀌었는지는
 	// 이 값으로 가른다.
 	Fingerprint string
+	// ManagementUnknown — 이 관측의 관리 여부를 현재 정책으로 확인할 수 없다(머지 보고서만 채운다). 관측된 것은 맞다.
+	ManagementUnknown bool
 	// appKeys — 이 finding에 걸린 앱 식별자 전부. 제외 근거의 경고문이 쓴다. 관리 근거에는
 	// 필요 없어 내보내지 않는다(소문자).
 	appKeys []string
@@ -114,7 +119,9 @@ type Source struct {
 	Path        string // 설치 경로. 세션 · 화면 · 보고서까지만 간다(계약에는 칸이 없다)
 	Fingerprint string
 	Evidence    string
-	Snapshot    SnapshotLocation
+	// ManagementUnknown — [Observed.ManagementUnknown]과 같다.
+	ManagementUnknown bool
+	Snapshot          SnapshotLocation
 }
 
 // ExcludedSource — 정책이 관리 대상에서 뺀 관측. **로컬 진단용이다.**
@@ -215,6 +222,7 @@ func rescanCandidate(k AssetKey, gaps NodeGaps) bool {
 // 관리 축은 근거의 구성에서 파생한다.
 //
 //	관리 근거 ≥ 1            → MANAGED (제외 근거가 함께 있어도. 대표값·신뢰도는 관리 근거에서만)
+//	관리 근거 없음 · 모름 ≥ 1 → UNKNOWN (제외 근거가 함께 있어도. 자동통과 · 계획에 안 들고 필수 판정)
 //	관측은 있으나 전부 제외   → EXCLUDED_BY_POLICY (대표값 비움 · 신뢰도 미평가 · 큐에 안 감)
 //	관리·제외 근거 모두 없음  → UNOBSERVED + NOT_EVALUATED (신뢰도는 상태 기본값이되 미평가)
 func reconcileAssets(declared []AssetKey, observed []Observed, excluded []Excluded, gaps NodeGaps) []Reconciled {
@@ -235,7 +243,8 @@ func reconcileAssets(declared []AssetKey, observed []Observed, excluded []Exclud
 	}
 	for _, o := range observed {
 		note(o.Key)
-		sources[o.Key] = append(sources[o.Key], Source{FindingID: o.FindingID, Path: o.Path, Fingerprint: o.Fingerprint, Evidence: o.Evidence, Snapshot: o.Snapshot})
+		sources[o.Key] = append(sources[o.Key], Source{FindingID: o.FindingID, Path: o.Path, Fingerprint: o.Fingerprint, Evidence: o.Evidence,
+			ManagementUnknown: o.ManagementUnknown, Snapshot: o.Snapshot})
 	}
 	for _, e := range excluded {
 		note(e.Key)
@@ -263,9 +272,12 @@ func reconcileAssets(declared []AssetKey, observed []Observed, excluded []Exclud
 		}
 		p := srcs[0]
 		r.Managed = Managed
+		if p.ManagementUnknown { // 관리 근거가 앞이므로, 맨 앞이 모름이면 관리 근거가 없다
+			r.Managed = ManagementUnknown
+		}
 		r.FindingID, r.Fingerprint, r.Sources = p.FindingID, p.Fingerprint, srcs
 		r.Confidence, r.ConfidenceEvaluated = confidence(r.State, p.Evidence), true
-		r.NeedsReview = r.State == Undeclared
+		r.NeedsReview = r.State == Undeclared || r.Managed == ManagementUnknown
 		out = append(out, r)
 	}
 	// 선언만 있고 관측 안 됨 → UNOBSERVED. 커버리지 갭이면 재수집 후보. 정책을 걸 finding이
@@ -308,11 +320,14 @@ func evidenceRank(e string) int {
 	return 3
 }
 
-// sortSources — 주 근거가 앞이다: 가장 강한 증거, 같으면 원천 노드 이름순, 그래도 같으면 finding id 순.
+// sortSources — 주 근거가 앞이다: 관리하는 것이 확인된 근거가 관리 여부를 모르는 근거보다 앞이고, 그 안에서 가장 강한 증거, 같으면 원천 노드 이름순, 그래도 같으면 finding id 순.
 // 「입력 순서의 첫 것」이 아니다 — 그것은 결과 파일의 순서에 달렸다.
 func sortSources(ss []Source) []Source {
 	out := append([]Source(nil), ss...)
 	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].ManagementUnknown != out[j].ManagementUnknown {
+			return !out[i].ManagementUnknown
+		}
 		ri, rj := evidenceRank(out[i].Evidence), evidenceRank(out[j].Evidence)
 		if ri != rj {
 			return ri < rj

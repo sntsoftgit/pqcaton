@@ -5,6 +5,7 @@ package merge_test
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -369,23 +370,28 @@ func TestTransitionOnPostgres(t *testing.T) {
 		for i, o := range []org.ID{uniqOrg("acme"), uniqOrg("beta")} {
 			led := ledgerIn(t, o)
 			s := openPg(t, dsn, o)
-			absorbResult(t, led, s, "a", opensslResult("web-01", 1700000100+int64(i), "libcrypto", "libssl"))
-			absorbResult(t, led, s, "b", opensslResult("web-01", 1700000900+int64(i), "libcrypto"))
+			for _, r := range []result{opensslResult("web-01", 1700000100+int64(i), "libcrypto", "libssl"), opensslResult("web-01", 1700000900+int64(i), "libcrypto")} {
+				ingestUnder(t, led, fmt.Sprint(r.Envelope.CollectedAt.Seconds), merge.Policy{}, r)
+				absorbV043(t, &merge.Absorber{Store: s, Ledger: led}, lastSeq(t, led, "web-01"), true)
+			}
 			if _, err := s.AppendRemoval(ctx, merge.RemovalFor(item(t, build(t, s, led).Merged, libssl), "kim", "retired")); err != nil {
 				t.Fatal(err)
 			}
 			views[o], before[o] = noHistoryBuild(t, s), merge.WithoutLedger(rows(t, s))
 		}
-		stmts := []string{`DROP TABLE ` + schema + `.pqcaton_merge_commits`}
+		stmts := append(asV043SQL(schema), `DROP TABLE `+schema+`.pqcaton_merge_commits`)
+		old := func(tb string) bool {
+			return tb != "pqcaton_merge_commits" && tb != "pqcaton_merge_processed_observations"
+		}
 		for _, tb := range merge.TableNames() {
-			if tb != "pqcaton_merge_commits" {
+			if old(tb) {
 				stmts = append(stmts, `ALTER TABLE `+schema+`.`+tb+` DROP COLUMN merge_seq`)
 			}
 		}
 		if owner != "" {
 			stmts = append(stmts, `GRANT USAGE, CREATE ON SCHEMA `+schema+` TO `+owner)
 			for _, tb := range merge.TableNames() {
-				if tb != "pqcaton_merge_commits" {
+				if old(tb) {
 					stmts = append(stmts, `ALTER TABLE `+schema+`.`+tb+` OWNER TO `+owner)
 				}
 			}
@@ -411,7 +417,7 @@ func TestTransitionOnPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !rep.Converted || len(rep.Tables) != len(merge.TableNames())-1 || len(rep.Orgs) != 2 {
+		if !rep.Converted || len(rep.Tables) != len(merge.TableNames())-2 || len(rep.Orgs) != 2 {
 			t.Fatalf("transition %+v", rep)
 		}
 		if again, err := merge.Transition(ctx, withPath(convert, schema)); err != nil || again.Converted {

@@ -42,6 +42,10 @@ type MergeRef struct {
 	Nodes []string `json:"nodes"`
 	// BasisRule — 근거 계산식 판. 지금은 [BasisRuleMergeV1] 하나다.
 	BasisRule string `json:"basis_rule"`
+
+	// unreprocessed — 다시 처리할 수 있는데 하지 않은 흡수 관측의 수(report.Result.Unreprocessed). 지금의 머지로 만든 기록에만 있고
+	// 파일에 적지 않는다. [CheckMerge]가 본다.
+	unreprocessed int
 }
 
 // BasisRule — 이 세션의 근거 계산식 판. 결과 폴더로 연 세션은 빈 값이다.
@@ -105,7 +109,8 @@ func MergeRefOf(r *report.Result, d decl.Declaration) (*MergeRef, error) {
 	nodes := slices.Clone(r.Merge.Nodes)
 	slices.Sort(nodes)
 	return &MergeRef{Version: r.Merge.Version, DeclarationDigest: decl.DigestV1(d), ProcessingKey: r.Merge.ProcessingKey,
-		NodeProcessingKeys: r.Merge.Keys.NodeMap(), Nodes: slices.Compact(nodes), BasisRule: BasisRuleMergeV1}, nil
+		NodeProcessingKeys: r.Merge.Keys.NodeMap(), Nodes: slices.Compact(nodes), BasisRule: BasisRuleMergeV1,
+		unreprocessed: len(r.Unreprocessed())}, nil
 }
 
 // FromMerged — 머지 기반 보고서(report.BuildMerged)로 세션을 세운다(설계안 5.11 셋째 단계). 항목 · 정책 결론 칸은
@@ -124,7 +129,7 @@ func FromMerged(r *report.Result, d decl.Declaration, orgName string, policy *sc
 	}
 	b.Session.ScopePolicyDigestV1 = invscope.PolicyDigest(policy)
 	b.Session.Merge = ref
-	b.Unabsorbed = r.UnabsorbedCount()
+	b.Unabsorbed, b.Unreprocessed = r.UnabsorbedCount(), len(r.Unreprocessed())
 	return b, nil
 }
 
@@ -136,7 +141,7 @@ var ErrMergeStale = errors.New("the session no longer matches the merge")
 // 유효한 제거의 수(report.Result.UnmigratedRemovals, v0.41.0)다. 결과 폴더 세션은 견주지 않는다.
 //
 // 선언이 바뀌었거나 머지 버전 · 처리 조건 · 대상 노드가 바뀌었으면 사람이 본 것과 지금의 근거가 다르다. 흡수하지 않은 관측이
-// 있으면 머지가 상류의 최신을 덮지 못한다. 옮기지 못한 옛 제거가 있으면 그 제거가 빼던 항목이 안전하게 빠졌는지 모른다. 어느
+// 있으면 머지가 상류의 최신을 덮지 못한다. 재처리하지 않은 관측(now가 센다, 이슈 #15)이 있으면 관리 여부나 자산이 빠져 있을 수 있다. 옮기지 못한 옛 제거가 있으면 그 제거가 빼던 항목이 안전하게 빠졌는지 모른다. 어느
 // 쪽이든 확정하면 서명이 본 적 없는 상태에 붙는다.
 func CheckMerge(sf Session, now *MergeRef, unabsorbed, unmigrated int) error {
 	if sf.Merge == nil {
@@ -157,6 +162,9 @@ func CheckMerge(sf Session, now *MergeRef, unabsorbed, unmigrated int) error {
 	case unabsorbed > 0:
 		return fmt.Errorf("%w: %d observation(s) in the pqcota history are not absorbed; run pqcaton-decide absorb, then rereview",
 			ErrMergeStale, unabsorbed)
+	case now.unreprocessed > 0:
+		return fmt.Errorf("%w: %d absorbed observation(s) are not reprocessed yet, so the current asset-scope policy cannot be applied to them; "+
+			"run pqcaton-decide reprocess (or absorb, if their originals are only in the pqcota history), then rereview", ErrMergeStale, now.unreprocessed)
 	case unmigrated > 0:
 		return fmt.Errorf("%w: %d old edge removal(s) could not be moved to the current edge key and hold their items; "+
 			"see pqcaton-report -merged, cancel them (pqcaton-decide cancel-removal), remove again what still has to go (remove-item), "+
