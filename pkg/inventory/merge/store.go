@@ -53,6 +53,13 @@ type Store interface {
 	// RecordEpoch — 이력 복원의 번호 짝을 남긴다(이슈 #9 요구 6). 같은 Base의 기록이 있으면 짝을 더한다. 같은 번호에 다른 짝이면
 	// ErrInvalid다.
 	RecordEpoch(ctx context.Context, e Epoch) error
+	// ActivatePolicy — 정책을 활성화한 기록을 더한다(이슈 #15). 원문까지 활성 정책과 같으면 아무것도 쓰지 않고 그 기록과 false를 돌려준다.
+	// 이미 활성화 기록이 있는데 다른 정책을 채택하면(ActivatedAdopt) ErrPolicyAdopted다. 머지 기록과 커밋 장부는 바뀌지 않는다.
+	ActivatePolicy(ctx context.Context, in ActivationInput) (PolicyActivation, bool, error)
+	// PolicyActivations — 활성화 기록 전부, 차례대로. 마지막 것이 활성 정책이다. 보통은 [Active]를 쓴다.
+	PolicyActivations(ctx context.Context) ([]PolicyActivation, error)
+	// PolicyOriginal — 원문의 SHA-256으로 정책 파일의 바이트를 읽는다. 없으면 ErrPreservedCorrupt다.
+	PolicyOriginal(ctx context.Context, sha string) ([]byte, error)
 }
 
 // stamped — 메모리 저장소가 매기는 반영 시각(Postgres의 created_at에 해당). 흡수하는 쪽이 넣은 값은 덮는다.
@@ -74,6 +81,9 @@ type MemStore struct {
 	snapshots map[string][]byte
 	// snapshotsV2 — 저장된 v2 지문이 있는 스냅샷의 원문(v0.41.0). v1이 같고 v2가 다른 스냅샷이 한 칸으로 접히지 않는다.
 	snapshotsV2 map[string][]byte
+	// policies · activations — 활성 정책의 원문과 기록(이슈 #15).
+	policies    map[string][]byte
+	activations []PolicyActivation
 }
 
 // snapKey — 보존할 스냅샷 원문의 자리: v1 지문 칸이거나 v2 지문 칸.

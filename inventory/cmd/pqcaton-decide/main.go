@@ -26,6 +26,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -77,7 +78,8 @@ const usage = `usage:
         refuses unless it matches the policy recorded in the session (no -scope-assets means
         "no policy", which a session opened with a policy file does not match). A session file
         that records no policy is refused; open a new one.
-        A session opened with -merged also needs -decl <declaration.json> (and -upstream-org if used):
+        For a session opened with -merged the policy is the active one (activate-scope), and -scope-assets, if
+        given, is only checked against it. Such a session also needs -decl <declaration.json> (and -upstream-org if used):
         close rebuilds the merge, read-only, and refuses unless the declaration digest, the merge
         version, the processing conditions and the nodes match the session and no observation in
         the pqcota history is left unabsorbed; it says whether to rereview or absorb first
@@ -110,23 +112,25 @@ const usage = `usage:
         this policy, within 10 seconds in all, or nothing is written. A session can take a baseline round
         only once
 
-  pqcaton-decide activate-scope <session.json> -decl <declaration.json> -results <results-dir>
-        -scope-assets <active.csv> -candidate <asset-scope.csv> -scope-session <scope-session.json>
-        [-org <name>] [-upstream-org <name>] [-state-dir <dir>]
-        Activate the policy finalized on the asset scope screen: the active policy file is replaced (the old one archived), the
-        review session is archived and a new round rebuilt under the new policy opens, all in one transaction
-        with a scope-activation record, after the pqcota history (PQCOTA_DSN) matched the candidate policy
-        for every node (10 seconds in all). If the two policies mean the same, nothing is written. A candidate
-        that is not exactly what the asset scope screen finalized is refused. -verify-upstream is accepted and changes nothing;
-        -confirm-ingest is no longer supported
+  pqcaton-decide activate-scope -candidate <asset-scope.csv> -scope-session <scope-session.json>
+        [-org <name>] [-state-dir <dir>] [-dry-run]
+        Make the policy finalized in an asset scope session the **active policy** of the organization, in the
+        pqcaton record store (PQCATON_DSN). The merge applies it from then on to every record, including
+        observations absorbed earlier; nothing has to be loaded or collected again. Who approved it is the
+        reviewer of that session. A candidate or session that is not exactly what was finalized is refused.
+        Sessions opened from the merge under another policy need a rereview. If the file is the active one
+        already, nothing is written. -dry-run checks the same and writes nothing
 
-  pqcaton-decide activate-scope ... -dry-run
-        Check only the local preconditions (the session is under the active policy, the candidate is what
-        the asset scope screen finalized). Nothing is written and upstream is not looked at
+  pqcaton-decide activate-scope -adopt <scope-assets.csv> -operator <name> [-org <name>] [-dry-run]
+  pqcaton-decide activate-scope -adopt-none -operator <name> [-org <name>] [-dry-run]
+        Record the policy in use, or that there is none, as the first activation of an organization. Until then
+        the commands that show or judge what is managed in the merge stop; absorb, reprocess and the exclusion
+        and restore commands work. Refused once another policy is active
 
-  pqcaton-decide scope-status <session.json> [-scope-assets <csv>]
-        Print the active policy digest, the session's digest and id, and the policy lock (none,
-        baseline, unactivated), one per line
+  pqcaton-decide scope-status [<session.json>] [-scope-assets <csv>] [-org <name>]
+        Print the active policy (its activation number, digest, file fingerprint, who approved it and when) from
+        the record store (PQCATON_DSN). With a session, also the session's digest and id, and the policy lock
+        (none, baseline, unactivated), one per line. Without PQCATON_DSN the policy is the -scope-assets file
 
   pqcaton-decide absorb <declaration.json> [-results <results-dir>] [-org <name>] [-upstream-org <name>]
         Absorb the observations of every node in the pqcota history (PQCOTA_DSN) that links to the
@@ -160,7 +164,7 @@ const usage = `usage:
         [-scope-assets <csv>] [-org <name>] [-upstream-org <name>]
         Exclude one observation of the pqcota history from absorbing, when it was
         loaded under another ruleset and cannot be processed, so that it no longer blocks
-        finalizing. Refused if it can be absorbed or already is. -scope-assets is the policy in use. -dry-run
+        finalizing. Refused if it can be absorbed or already is. -scope-assets is accepted and not used. -dry-run
         writes nothing: for each result it shows whether a result already absorbed covers it, and a
         fingerprint of that. -confirm records the exclusion only if the fingerprint is still the same. Items
         that nothing covers are shown as not confirmed. The exclusion is kept in the reports and changes the
@@ -219,8 +223,8 @@ const usage = `usage:
   conclusion, or the signature is missing, close does not finalize and says why.`
 
 func main() {
-	// prepare-store와 reprocess는 위치 인자 없이 쓴다. 나머지 명령의 모자란 인자는 아래 need가 본다.
-	if len(os.Args) < 2 || (len(os.Args) < 3 && os.Args[1] != "prepare-store" && os.Args[1] != "reprocess") {
+	// 아래 넷은 인자 없이 부를 수 있다. 나머지 명령의 모자란 인자는 아래 need가 본다.
+	if len(os.Args) < 2 || (len(os.Args) < 3 && !slices.Contains([]string{"prepare-store", "reprocess", "scope-status", "activate-scope"}, os.Args[1])) {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -229,22 +233,24 @@ func main() {
 	fs := flag.NewFlagSet(sub, flag.ExitOnError)
 	judgments := fs.String("judgments", "", "file to append judgments to (JSONL, append-only)")
 	results := fs.String("results", "", "directory of collected results. Given this, **this machine is not scanned** and those results are reconciled instead (declaration is JSON)")
-	scopeAssets := fs.String("scope-assets", "", "asset-scope policy (scope-assets.csv) — give the SAME file pqcota-ingest was given, or the snapshot fingerprints will not match the central history and the plan's evidence cannot be traced back")
+	scopeAssets := fs.String("scope-assets", "", "asset-scope policy (scope-assets.csv) for a results folder or this machine: give the SAME file pqcota-ingest was given, or the snapshot fingerprints will not match the central history and the plan's evidence cannot be traced back. For the merge it does not choose the policy: it is only checked against the active one (activate-scope)")
 	view := fs.Bool("view", false, "also print the reconciliation as a table (the session still goes to stdout)")
 	orgName := fs.String("org", "local", "organization the reconciliation and judgments are bound to")
 	out := fs.String("o", "", "close: file to write the finalized plan to (needed with -judgments); rereview: where to write the session (default: the session file)")
-	stateDir := fs.String("state-dir", "", "close -o, new-round, rereview: state directory (default: .pqcaton next to the session file). Use the one pqcaton-ui uses")
+	stateDir := fs.String("state-dir", "", "close -o, new-round, rereview, activate-scope: state directory (default: .pqcaton next to the session file). Use the one pqcaton-ui uses")
 	declPath := fs.String("decl", "", "new-round, rereview, remove-item, close of a merged session: declaration (declaration.json) to reconcile against")
 	reportPath := fs.String("report", "", "new-round: where to write the change report (default: beside the new session)")
+	adopt := fs.String("adopt", "", "activate-scope: adopt this asset-scope policy (scope-assets.csv) as the first active policy of the organization")
+	adoptNone := fs.Bool("adopt-none", false, "activate-scope: record that the organization uses no asset-scope policy, as its first activation")
 	candidate := fs.String("candidate", "", "activate-scope: the policy finalized on the asset scope screen (asset-scope.csv)")
 	scopeSession := fs.String("scope-session", "", "activate-scope: the asset scope session that finalized -candidate")
-	_ = fs.Bool("verify-upstream", false, "baseline, activate-scope: accepted for compatibility; the pqcota history reconciliation always runs (PQCOTA_DSN)")
-	confirmIngest := fs.Bool("confirm-ingest", false, "baseline, activate-scope: no longer supported (an operator statement does not replace the pqcota history reconciliation)")
-	upstreamOrg := fs.String("upstream-org", "", "baseline, activate-scope, absorb, exclude-observation, restore-history, reprocess, remove-item, open -merged, new-round -merged, rereview, close of a merged session: organization in the pqcota history; must be -org (the default), any other value is refused before the lookup")
+	_ = fs.Bool("verify-upstream", false, "baseline: accepted for compatibility; the pqcota history reconciliation always runs (PQCOTA_DSN)")
+	confirmIngest := fs.Bool("confirm-ingest", false, "baseline: no longer supported (an operator statement does not replace the pqcota history reconciliation)")
+	upstreamOrg := fs.String("upstream-org", "", "baseline, absorb, exclude-observation, restore-history, reprocess, remove-item, open -merged, new-round -merged, rereview, close of a merged session: organization in the pqcota history; must be -org (the default), any other value is refused before the lookup")
 	merged := fs.Bool("merged", false, "open, new-round, delta: reconcile the merge (pqcaton-report -merged) instead of a results folder or this machine")
-	dry := fs.Bool("dry-run", false, "activate-scope: check the local preconditions only; write nothing and do not look upstream. exclude-observation: show what would be recorded; write nothing. restore-history: list what would be restored; write nothing. reprocess: count what would be reprocessed; write nothing")
+	dry := fs.Bool("dry-run", false, "activate-scope: check what would be activated; write nothing. exclude-observation: show what would be recorded; write nothing. restore-history: list what would be restored; write nothing. reprocess: count what would be reprocessed; write nothing")
 	allowBeforeRetention := fs.Bool("allow-before-retention", false, "restore-history: also restore observations older than a retention cut of the pqcota history")
-	operator := fs.String("operator", "", "exclude-observation, cancel-exclusion, remove-item, cancel-removal: who decides")
+	operator := fs.String("operator", "", "activate-scope -adopt, exclude-observation, cancel-exclusion, remove-item, cancel-removal: who decides")
 	reason := fs.String("reason", "", "exclude-observation, cancel-exclusion, remove-item, cancel-removal: why")
 	confirm := fs.String("confirm", "", "exclude-observation: the fingerprint -dry-run printed")
 	// 위치 인자를 먼저 걷고 나머지를 플래그로 넘긴다 - 순서를 사람이 외우지 않게.
@@ -294,18 +300,20 @@ func main() {
 			break
 		}
 		err = newRound(pos[0], *declPath, *results, *scopeAssets, *orgName, *out, *reportPath, *stateDir)
-	case "baseline", "activate-scope":
+	case "baseline":
 		need(1)
-		uorg := *upstreamOrg // 비었거나 -org와 같아야 한다(reconcileUpstream이 조회 전에 본다)
-		if sub == "baseline" {
-			err = baselineRound(pos[0], *declPath, *results, *scopeAssets, *orgName, *stateDir, uorg, *confirmIngest)
-		} else {
-			scopeSessionPath, dryRun = *scopeSession, *dry
-			err = activateScope(pos[0], *declPath, *results, *scopeAssets, *candidate, *orgName, *stateDir, uorg, *confirmIngest)
-		}
+		// -upstream-org는 비었거나 -org와 같아야 한다(reconcileUpstream이 조회 전에 본다)
+		err = baselineRound(pos[0], *declPath, *results, *scopeAssets, *orgName, *stateDir, *upstreamOrg, *confirmIngest)
+	case "activate-scope":
+		err = activateScope(os.Stdout, activateArgs{candidate: *candidate, scopeSession: *scopeSession, adopt: *adopt, adoptNone: *adoptNone,
+			operator: *operator, orgName: *orgName, stateDir: *stateDir, dry: *dry,
+			old: len(pos) > 0 || *declPath != "" || *results != "" || *scopeAssets != "" || *confirmIngest})
 	case "scope-status":
-		need(1)
-		err = scopeStatus(pos[0], *scopeAssets)
+		sess := ""
+		if len(pos) > 0 {
+			sess = pos[0]
+		}
+		err = scopeStatus(os.Stdout, sess, *scopeAssets, *orgName)
 	case "rereview":
 		need(1)
 		err = rereview(pos[0], *declPath, *out, *orgName, *upstreamOrg, *scopeAssets, *stateDir)
@@ -501,14 +509,7 @@ func closeSession(path, judgmentPath, orgName, out, stateDir, scopeAssets, declP
 	if err != nil {
 		return err
 	}
-	active, err := activePolicy(scopeAssets)
-	if err != nil {
-		return err
-	}
-	if err := review.CheckScopePolicy(sf, active); err != nil {
-		return err
-	}
-	if _, err := checkMergedClose(sf, declPath, orgName, upstreamOrg, scopeAssets); err != nil {
+	if _, _, err := checkMergedClose(sf, declPath, orgName, upstreamOrg, scopeAssets); err != nil {
 		return err
 	}
 	// **관문은 review.Finalize 하나다.** 화면도 같은 것을 쓴다 — 관문이 둘이면 언젠가
@@ -592,13 +593,6 @@ func closeToFile(path, judgmentPath, orgName, out, stateDir, scopeAssets, declPa
 	if err != nil {
 		return err
 	}
-	active, err := activePolicy(scopeAssets)
-	if err != nil {
-		return err
-	}
-	if err := review.CheckScopePolicy(sf, active); err != nil {
-		return err
-	}
 	payload, err := review.PayloadSHA256(sf, orgName, withJudg)
 	if err != nil {
 		return err
@@ -606,20 +600,14 @@ func closeToFile(path, judgmentPath, orgName, out, stateDir, scopeAssets, declPa
 	id := store.Identity{Kind: "review", Org: orgName, SessionID: sf.SessionID}
 	var written review.Output
 	res, err := st.FinalizeChecked(id, targets, store.Check{}, payload, store.CommandWait, func() (store.Parts, error) {
-		// 잠금 안에서 다시 읽는다. 그 사이 세션이 바뀌었으면 지문이 달라 쓰지 않는다. 정책도 다시 읽어 대조한다.
+		// 잠금 안에서 다시 읽는다. 그 사이 세션이 바뀌었으면 지문이 달라 쓰지 않는다. 정책은 여기서 읽어 대조한다.
 		sf, err := review.Load(path)
 		if err != nil {
 			return store.Parts{}, err
 		}
-		active, err := activePolicy(scopeAssets)
-		if err != nil {
-			return store.Parts{}, err
-		}
-		if err := review.CheckScopePolicy(sf, active); err != nil {
-			return store.Parts{}, err
-		}
-		// 머지 기반 세션이면 지금의 머지와 견준다. 잠금 안에서 해야 견준 세션과 쓰는 세션이 같다.
-		merged, err := checkMergedClose(sf, declPath, orgName, upstreamOrg, scopeAssets)
+		// 정책을 견주고, 머지 기반 세션이면 지금의 머지와도 견준다. 잠금 안에서 해야 견준 세션과 쓰는 세션이 같다. 이미 확정한 세션이면
+		// 여기까지 오지 않는다: 영수증이 먼저이므로, 확정한 뒤 정책이 바뀌었어도 「이미 확정함」이다(이슈 #15 결정 8).
+		active, merged, err := checkMergedClose(sf, declPath, orgName, upstreamOrg, scopeAssets)
 		if err != nil {
 			return store.Parts{}, err
 		}

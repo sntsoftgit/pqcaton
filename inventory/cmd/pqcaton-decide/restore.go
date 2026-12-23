@@ -14,7 +14,6 @@ import (
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
-	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/upstream"
 )
 
@@ -35,10 +34,7 @@ func restoreHistory(w io.Writer, orgName, upstreamOrg, scopeAssets string, allow
 	if err != nil {
 		return fmt.Errorf("%w; nothing was written", err)
 	}
-	policy, err := review.LoadAssetPolicy(scopeAssets)
-	if err != nil {
-		return err
-	}
+	notePolicyUnused(w, scopeAssets)
 	if err := missingDSN(); err != nil {
 		return err
 	}
@@ -71,7 +67,7 @@ func restoreHistory(w io.Writer, orgName, upstreamOrg, scopeAssets string, allow
 		fmt.Fprintln(w, "dry run: nothing was written")
 		return nil
 	}
-	if err := r.Verify(ctx, res, merge.CurrentKeys(policy)); err != nil {
+	if err := r.Verify(ctx, res, merge.CurrentKeys(nil)); err != nil {
 		if errors.Is(err, merge.ErrQueryFailed) {
 			return fmt.Errorf("%w: %s", merge.ErrQueryFailed, upstream.Classify(err))
 		}

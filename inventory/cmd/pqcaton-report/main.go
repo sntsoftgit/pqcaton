@@ -9,11 +9,11 @@
 //	results-dir: *.json (pqcota-nodescan / pqcota-netcap 산출) 모음
 //	declaration.json: 고객 선언(assets·edges·scope) — 대조 기준
 //
-// usage: pqcaton-report -merged [-org 이름] [-upstream-org 이름] [-dot 파일] [[-from 순번] -at 순번] <declaration.json>
+// usage: pqcaton-report -merged [-org 이름] [-upstream-org 이름] [-dot 파일] [[-from 순번] -at 순번 [-policy 지문]] <declaration.json>
 //
 //	결과 폴더 대신 머지(pqcaton 기록 저장소, PQCATON_DSN)와 pqcota 이력(PQCOTA_DSN)으로 만든다(설계안 5.11 결정 3).
 //	흡수하지 않는다 - 흡수는 pqcaton-decide absorb가 한다. -at은 장부 순번의 과거 머지를 기록 저장소만으로 재현한다(이슈 #13).
-//	최신 순번이면 PQCOTA_DSN이 있을 때만 지금 머지와 견준다. -transition은 재처리 순번을 고정한다(이슈 #15). -from S를 더하면 순번 S ~ -at의 기록만으로 재현한다(이슈 #14).
+//	최신 순번이면 PQCOTA_DSN이 있을 때만 지금 머지와 견준다. -transition은 재처리 순번을, -policy는 전에 활성화한 정책을 고정한다(이슈 #15). 정책은 활성화 기록이 정한다. -from S를 더하면 순번 S ~ -at의 기록만으로 재현한다(이슈 #14).
 //
 // usage: pqcaton-report -merged -timeline [-org 이름] [-before 순번] [-limit 수] <declaration.json>
 //
@@ -28,6 +28,7 @@ import (
 	"strings"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/reconcile"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
@@ -41,15 +42,17 @@ func main() {
 	dotFlag := fs.String("dot", "topology.dot", "-merged: where to write the topology DOT")
 	at := fs.Int64("at", 0, "-merged: replay the merge as of commit N of the commit ledger (read-only, does not read the pqcota history)")
 	transition := fs.Int64("transition", 0, "-at: read observations absorbed before v0.44.0 as reprocessed up to commit T of the ledger, a reprocess commit, or 0 for none (default: the last one)")
+	policyDigest := fs.String("policy", "", "-at: replay under this asset-scope policy, activated earlier, by its digest (scope-policy-v1:... or -v2:...; default: the active policy)")
 	from := fs.Int64("from", 0, "-at: replay only the records committed from commit S to the -at commit (read-only)")
 	timeline := fs.Bool("timeline", false, "-merged: list the merge timeline (commits that changed the merge version) and stop")
 	before := fs.Int64("before", 0, "-timeline: list the slots that start before commit N (the next page)")
 	limit := fs.Int("limit", 20, "-timeline: slots per page")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: pqcaton-report <results-dir> <declaration.json> [topology-out.dot]   (env PQCATON_SCOPE_ASSETS = the scope-assets.csv given to pqcota-ingest)")
-		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged [-org <name>] [-upstream-org <name>] [-dot <file>] <declaration.json>   (env PQCOTA_DSN, PQCATON_DSN, PQCATON_SCOPE_ASSETS)")
-		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged [-from <commit>] -at <commit> [-transition <commit>] [-org <name>] [-upstream-org <name>] [-dot <file>] <declaration.json>   (env PQCATON_DSN, PQCATON_SCOPE_ASSETS; PQCOTA_DSN only to compare the latest commit)")
-		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged -timeline [-org <name>] [-before <commit>] [-limit <n>] <declaration.json>   (env PQCATON_DSN, PQCATON_SCOPE_ASSETS)")
+		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged [-org <name>] [-upstream-org <name>] [-dot <file>] <declaration.json>   (env PQCOTA_DSN, PQCATON_DSN)")
+		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged [-from <commit>] -at <commit> [-transition <commit>] [-policy <digest>] [-org <name>] [-upstream-org <name>] [-dot <file>] <declaration.json>   (env PQCATON_DSN; PQCOTA_DSN only to compare the latest commit)")
+		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged -timeline [-org <name>] [-before <commit>] [-limit <n>] <declaration.json>   (env PQCATON_DSN)")
+		fmt.Fprintln(os.Stderr, "       With -merged the asset-scope policy is the active one in the record store (pqcaton-decide activate-scope); PQCATON_SCOPE_ASSETS, if set, is only checked against it.")
 	}
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
@@ -65,8 +68,8 @@ func main() {
 	// 머지 옵션은 -merged에서만 뜻이 있다. 스냅샷 보고서에 주면 무시되는 대신 거절한다.
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-	if !*merged && (set["org"] || set["upstream-org"] || set["dot"] || set["at"] || set["transition"] || set["timeline"]) {
-		fmt.Fprintln(os.Stderr, "❌ -org, -upstream-org, -dot, -at, -transition and -timeline go with -merged; the results-folder report takes positional arguments only")
+	if !*merged && (set["org"] || set["upstream-org"] || set["dot"] || set["at"] || set["transition"] || set["policy"] || set["from"] || set["timeline"]) {
+		fmt.Fprintln(os.Stderr, "❌ -org, -upstream-org, -dot, -at, -from, -transition, -policy and -timeline go with -merged; the results-folder report takes positional arguments only")
 		os.Exit(2)
 	}
 	if (set["before"] || set["limit"]) && !*timeline {
@@ -89,6 +92,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "❌ -transition goes with -at and takes the number of a reprocess commit, or 0")
 		os.Exit(2)
 	}
+	if set["policy"] && (!set["at"] || *policyDigest == "") {
+		fmt.Fprintln(os.Stderr, "❌ -policy goes with -at and takes the digest of a policy that was activated")
+		os.Exit(2)
+	}
 	fixed := transition
 	if !set["transition"] {
 		fixed = nil
@@ -99,18 +106,16 @@ func main() {
 
 	// 자산 스코프 정책 — 상류 pqcota-ingest에 준 것과 **같은 파일**을 PQCATON_SCOPE_ASSETS로 준다.
 	// 다르면 스냅샷 지문이 중앙 이력과 어긋나 계획의 근거를 되짚지 못한다. 위치 인자를 늘리지 않으려고
-	// 환경변수로 받는다. 머지 보고서에서는 이 정책의 처리 조건이 「현재 조건」이다.
-	policy, err := review.LoadAssetPolicy(os.Getenv("PQCATON_SCOPE_ASSETS"))
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "❌", err)
-		os.Exit(2)
-	}
+	// 환경변수로 받는다. 머지 보고서의 정책은 활성화 기록이 정하고, 이 파일은 그것과 같은지만 본다(이슈 #15).
+	scopeAssets := os.Getenv("PQCATON_SCOPE_ASSETS")
+	pol := policyArgs{file: scopeAssets, digest: *policyDigest}
 
 	var (
-		r           *report.Result
-		dotOut      string
-		replayDiff  report.ReplayDiff
-		notCompared string
+		r      *report.Result
+		dotOut string
+		rep    replayed
+		active *merge.ActivePolicy
+		err    error
 	)
 	if *merged {
 		if err := mergedArgs(args); err != nil {
@@ -120,7 +125,7 @@ func main() {
 		d := loadDeclaration(args[0])
 		switch {
 		case *timeline:
-			t, err := buildTimeline(d, policy, *orgName, *before, *limit)
+			t, err := buildTimeline(d, pol, *orgName, *before, *limit)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "❌", err)
 				os.Exit(1)
@@ -128,12 +133,13 @@ func main() {
 			printTimeline(os.Stdout, t, args[0], *orgName)
 			return
 		case *at > 0:
-			if r, replayDiff, notCompared, err = buildReplay(d, policy, *orgName, *upstreamOrg, *from, *at, fixed); err != nil {
+			if rep, err = buildReplay(d, pol, *orgName, *upstreamOrg, *from, *at, fixed); err != nil {
 				fmt.Fprintln(os.Stderr, "❌", err)
 				os.Exit(1)
 			}
+			r, active = rep.r, rep.policy
 		default:
-			if r, err = buildMerged(d, policy, *orgName, *upstreamOrg); err != nil {
+			if r, active, err = buildMerged(d, pol, *orgName, *upstreamOrg); err != nil {
 				fmt.Fprintln(os.Stderr, "❌", err)
 				os.Exit(1)
 			}
@@ -149,6 +155,11 @@ func main() {
 		if len(args) > 2 {
 			dotOut = args[2]
 		}
+		policy, err := review.LoadAssetPolicy(scopeAssets)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "❌", err)
+			os.Exit(2)
+		}
 		d := loadDeclaration(declPath)
 		// **계산은 공용 패키지가 한다.** 화면(`pqcaton-ui`)이 같은 것을 그리므로, 계산이 두
 		// 곳에 있으면 화면과 글이 다른 답을 내는 날이 온다.
@@ -162,9 +173,9 @@ func main() {
 	}
 	printReport(r, dotOut)
 	if *merged {
-		printMerged(os.Stdout, r, *orgName, os.Getenv("PQCATON_SCOPE_ASSETS"), args[0])
+		printMerged(os.Stdout, r, active, *orgName, args[0])
 		if r.Replay != nil {
-			printReplay(os.Stdout, r, replayDiff, notCompared)
+			printReplay(os.Stdout, rep)
 		}
 	}
 }

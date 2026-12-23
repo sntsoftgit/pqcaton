@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -49,7 +51,7 @@ func TestReplayReport(t *testing.T) {
 	absorbAs(t, led, st, "web-01", "a", 1700000100)
 	absorbAs(t, led, st, "web-01", "b", 1700000900)
 
-	r, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 1, nil)
+	r, diff, notCompared, err := replayOf(d, "local", "", 1, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,8 +59,8 @@ func TestReplayReport(t *testing.T) {
 		t.Fatalf("replay %+v diff %+v %q, history opened %d time(s)", r.Replay, diff, notCompared, opened)
 	}
 	var out bytes.Buffer
-	printMerged(&out, r, "local", "", "declaration.json")
-	printReplay(&out, r, diff, notCompared)
+	printMerged(&out, r, activeIn(t, st), "local", "declaration.json")
+	printReplay(&out, replayed{r: r, diff: diff, notCompared: notCompared})
 	got := out.String()
 	for _, want := range []string{"Replay — the merge as of commit 1 of 2", "commit 1: absorb", "identity: organization local · commits 1-1 · ",
 		"read-only", "the pqcota history is not read"} {
@@ -90,21 +92,21 @@ func TestReplayReport(t *testing.T) {
 	}
 
 	// 최신 칸: PQCOTA_DSN이 없으면 견주지 않고 그렇다고 적는다. 있으면 지금 머지와 견준다.
-	latest, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 2, nil)
+	latest, diff, notCompared, err := replayOf(d, "local", "", 1, 2, nil)
 	if err != nil || latest.Replay.At != 2 || diff.Compared || !strings.Contains(notCompared, upstream.DSNEnv) || opened != 0 {
 		t.Fatalf("the latest commit without the history: %+v %q %v", diff, notCompared, err)
 	}
 	t.Setenv(upstream.DSNEnv, secret)
-	if _, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 2, nil); err != nil || !diff.Compared || diff.Differs || notCompared != "" ||
+	if _, diff, notCompared, err := replayOf(d, "local", "", 1, 2, nil); err != nil || !diff.Compared || diff.Differs || notCompared != "" ||
 		diff.CurrentVersion != latest.Replay.Version || opened != 1 {
 		t.Fatalf("the latest commit: %+v %q %v", diff, notCompared, err)
 	}
 	t.Setenv(upstream.DSNEnv, "")
-	if _, _, _, err := buildReplay(d, nil, "local", "", 1, 3, nil); !errors.Is(err, merge.ErrReplaySeq) {
+	if _, _, _, err := replayOf(d, "local", "", 1, 3, nil); !errors.Is(err, merge.ErrReplaySeq) {
 		t.Fatalf("a commit past the ledger: %v", err)
 	}
 
-	tl, err := buildTimeline(d, nil, "local", 0, 1)
+	tl, err := buildTimeline(d, policyArgs{}, "local", 0, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,31 +139,31 @@ func TestReplayTargetsComeFromTheRecordsThen(t *testing.T) {
 
 	d := decl.Declaration{Scope: []string{"web-01"}, Nodes: []decl.Node{{Name: "web-01"}}}
 	absorbAs(t, led, st, "web-01", "a", 1700000100)
-	before, _, _, err := buildReplay(d, nil, "local", "", 1, 1, nil)
+	before, _, _, err := replayOf(d, "local", "", 1, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tl0, err := buildTimeline(d, nil, "local", 0, 10)
+	tl0, err := buildTimeline(d, policyArgs{}, "local", 0, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	absorbAs(t, led, st, "node:ab12", "b", 1700000900) // fqdn web-01: 선언 노드의 새 별칭
 
-	after, _, _, err := buildReplay(d, nil, "local", "", 1, 1, nil)
+	after, _, _, err := replayOf(d, "local", "", 1, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if after.Replay.Version != before.Replay.Version || !reflect.DeepEqual(after.Replay.Identity, before.Replay.Identity) {
 		t.Fatalf("commit 1 changed after a later absorb: %+v → %+v", before.Replay.Identity, after.Replay.Identity)
 	}
-	second, _, _, err := buildReplay(d, nil, "local", "", 1, 2, nil)
+	second, _, _, err := replayOf(d, "local", "", 1, 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(second.Replay.Identity.Nodes, []string{"node:ab12", "web-01"}) {
 		t.Fatalf("commit 2 targets %v", second.Replay.Identity.Nodes)
 	}
-	tl, err := buildTimeline(d, nil, "local", 0, 10)
+	tl, err := buildTimeline(d, policyArgs{}, "local", 0, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +188,7 @@ func TestReplayIsNotComparedAcrossCommits(t *testing.T) {
 		absorbAs(t, led, st, "web-01", "b", 1700000900) // 두 조회 사이의 흡수
 		return memHistory{led}, nil
 	}
-	r, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 1, nil)
+	r, diff, notCompared, err := replayOf(d, "local", "", 1, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +196,7 @@ func TestReplayIsNotComparedAcrossCommits(t *testing.T) {
 		t.Fatalf("compared across commits: %+v %q", diff, notCompared)
 	}
 	var out bytes.Buffer
-	printReplay(&out, r, diff, notCompared)
+	printReplay(&out, replayed{r: r, diff: diff, notCompared: notCompared})
 	if got := out.String(); !strings.Contains(got, "not compared with the latest merge: the ledger moved from commit 1 to 2") ||
 		strings.Contains(got, "the latest merge differs") {
 		t.Fatalf("the notice:\n%s", got)
@@ -202,7 +204,7 @@ func TestReplayIsNotComparedAcrossCommits(t *testing.T) {
 
 	// 다시 최신 순번을 재현하면 같은 순번끼리 견준다.
 	openMergedHistory = func(string, string) (mergedHistory, error) { return memHistory{led}, nil }
-	if _, diff, notCompared, err := buildReplay(d, nil, "local", "", 1, 2, nil); err != nil || !diff.Compared || diff.Differs || notCompared != "" {
+	if _, diff, notCompared, err := replayOf(d, "local", "", 1, 2, nil); err != nil || !diff.Compared || diff.Differs || notCompared != "" {
 		t.Fatalf("the same commit: %+v %q %v", diff, notCompared, err)
 	}
 }
@@ -223,7 +225,7 @@ func TestReplayRangeReport(t *testing.T) {
 	absorbAs(t, led, st, "web-01", "a", 1700000100)
 	absorbAs(t, led, st, "web-01", "b", 1700000900)
 
-	r, diff, notCompared, err := buildReplay(d, nil, "local", "", 2, 2, nil)
+	r, diff, notCompared, err := replayOf(d, "local", "", 2, 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +233,7 @@ func TestReplayRangeReport(t *testing.T) {
 		t.Fatalf("range %+v diff %+v %q, history opened %d time(s)", r.Replay.Identity, diff, notCompared, opened)
 	}
 	var out bytes.Buffer
-	printReplay(&out, r, diff, notCompared)
+	printReplay(&out, replayed{r: r, diff: diff, notCompared: notCompared})
 	got := out.String()
 	for _, want := range []string{"the merge of commits 2 to 2 (the ledger ends at 2)", "from commit 2: absorb",
 		"identity: organization local · commits 2-2 · ", "apply as they stood at the last commit", "read-only"} {
@@ -242,12 +244,44 @@ func TestReplayRangeReport(t *testing.T) {
 	if _, err := review.FromReport(r, d, "local"); !errors.Is(err, merge.ErrReplayReadOnly) {
 		t.Fatalf("a session from a range replay: %v", err)
 	}
-	if _, diff, _, err := buildReplay(d, nil, "local", "", 1, 2, nil); err != nil || !diff.Compared || opened != 1 {
+	if _, diff, _, err := replayOf(d, "local", "", 1, 2, nil); err != nil || !diff.Compared || opened != 1 {
 		t.Fatalf("from 1: %+v %v (opened %d)", diff, err, opened)
 	}
-	if _, _, _, err := buildReplay(d, nil, "local", "", 3, 2, nil); !errors.Is(err, merge.ErrReplaySeq) {
+	if _, _, _, err := replayOf(d, "local", "", 3, 2, nil); !errors.Is(err, merge.ErrReplaySeq) {
 		t.Fatalf("from past the end: %v", err)
 	}
+}
+
+// replayOf — 활성 정책으로 재현한다.
+func replayOf(d decl.Declaration, orgName, upstreamOrg string, from, at int64, transition *int64) (*report.Result, report.ReplayDiff, string, error) {
+	x, err := buildReplay(d, policyArgs{}, orgName, upstreamOrg, from, at, transition)
+	return x.r, x.diff, x.notCompared, err
+}
+
+// activate — 정책 원문 raw(nil이면 정책 없음)를 활성화한다. 처음이면 채택이다.
+func activate(t *testing.T, st merge.Store, raw []byte) merge.PolicyActivation {
+	t.Helper()
+	ctx := context.Background()
+	in := merge.ActivationInput{Raw: raw, Approver: "kim", Source: merge.ActivatedAdopt}
+	if list, err := st.PolicyActivations(ctx); err != nil {
+		t.Fatal(err)
+	} else if len(list) > 0 {
+		in.Source, in.ScopeSession = merge.ActivatedCandidate, "scope-1"
+	}
+	a, _, err := st.ActivatePolicy(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func activeIn(t *testing.T, st merge.Store) *merge.ActivePolicy {
+	t.Helper()
+	a, err := merge.Active(context.Background(), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
 }
 
 func replayStores(t *testing.T) (*history.MemStore, *merge.MemStore) {
@@ -260,6 +294,7 @@ func replayStores(t *testing.T) (*history.MemStore, *merge.MemStore) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	activate(t, st, nil)
 	return led, st
 }
 
@@ -299,6 +334,7 @@ func TestReplayTransitionOption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	activate(t, st, nil)
 	if _, err := (&merge.Absorber{Store: unmatched{st}, Ledger: led}).AbsorbNode(ctx, "web-01"); err != nil {
 		t.Fatal(err)
 	}
@@ -310,25 +346,25 @@ func TestReplayTransitionOption(t *testing.T) {
 	openMergedStore = func(context.Context, string, org.ID) (mergedStore, error) { return memMerge{st}, nil }
 	d := decl.Declaration{Scope: []string{"web-01"}, Nodes: []decl.Node{{Name: "web-01"}}}
 
-	r, _, _, err := buildReplay(d, nil, "local", "", 1, 1, nil)
+	r, _, _, err := replayOf(d, "local", "", 1, 1, nil)
 	if err != nil || r.Replay.Identity.Transition != 2 || len(r.Merge.Merged.Unprocessed) != 0 {
 		t.Fatalf("the default: %v %+v", err, r)
 	}
 	var out bytes.Buffer
-	printReplay(&out, r, report.ReplayDiff{}, "")
+	printReplay(&out, replayed{r: r})
 	if !strings.Contains(out.String(), "-transition 2 gives this replay again") {
 		t.Fatalf("the reprocessing is not named:\n%s", out.String())
 	}
 	zero, one, two := int64(0), int64(1), int64(2)
-	r0, _, _, err := buildReplay(d, nil, "local", "", 1, 1, &zero)
+	r0, _, _, err := replayOf(d, "local", "", 1, 1, &zero)
 	if err != nil || r0.Replay.Identity.Transition != 0 || len(r0.Merge.Merged.Unprocessed) != 1 {
 		t.Fatalf("without the reprocessing: %v", err)
 	}
-	r2, _, why, err := buildReplay(d, nil, "local", "", 1, 2, &two)
+	r2, _, why, err := replayOf(d, "local", "", 1, 2, &two)
 	if err != nil || !strings.Contains(why, "fixed to reprocessing commit 2") || r2.Replay.Identity.Transition != 2 {
 		t.Fatalf("fixed: %v %q", err, why)
 	}
-	if _, _, _, err := buildReplay(d, nil, "local", "", 1, 1, &one); !errors.Is(err, merge.ErrReplaySeq) {
+	if _, _, _, err := replayOf(d, "local", "", 1, 1, &one); !errors.Is(err, merge.ErrReplaySeq) {
 		t.Fatalf("a commit that is not a reprocess: %v", err)
 	}
 }
@@ -340,4 +376,148 @@ func (s unmatched) Absorb(ctx context.Context, in *merge.AbsorbInput) (bool, err
 	in.Absorption.Reproduced, in.Absorption.Reason = false, merge.ReasonNoPolicy
 	in.Processing, in.Detections = nil, nil
 	return s.MemStore.Absorb(ctx, in)
+}
+
+// IC-MG171 — **재현은 전에 활성화한 정책을 적용 지문으로 골라 쓴다(이슈 #15 결정 5).** 정책을 바꾼 뒤 옛 지문을 준 재현은 바꾸기 전의 재현과
+// 식별 · 버전이 같고, 주지 않은 재현은 새 정책으로 읽는다. 옛 정책의 재현은 지금 머지와 견주지 않고 그 까닭을 적는다. 활성화한 적 없는
+// 지문은 거절한다. 보고서는 정책의 활성화 번호 · 승인자를 적는다.
+func TestReplayUnderAnEarlierPolicy(t *testing.T) {
+	t.Setenv(upstream.DSNEnv, "")
+	t.Setenv(decision.DSNEnv, "test")
+	led, st := replayStores(t)
+	oh, os_ := openMergedHistory, openMergedStore
+	t.Cleanup(func() { openMergedHistory, openMergedStore = oh, os_ })
+	openMergedStore = func(context.Context, string, org.ID) (mergedStore, error) { return memMerge{st}, nil }
+	d := decl.Declaration{Scope: []string{"web-01"}, Nodes: []decl.Node{{Name: "web-01"}}}
+	absorbAs(t, led, st, "web-01", "a", 1700000100)
+	was, err := buildReplay(d, policyArgs{}, "local", "", 1, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := was.policy.Digest
+	now := activate(t, st, []byte("action,runtime,lib,app_key,note\nexclude,openssl,libssl*,*,not managed\n"))
+
+	again, err := buildReplay(d, policyArgs{digest: old}, "local", "", 1, 1, nil)
+	if err != nil || !reflect.DeepEqual(again.r.Replay.Identity, was.r.Replay.Identity) || again.r.Replay.Version != was.r.Replay.Version {
+		t.Fatalf("the replay under the earlier policy changed: %v\n%+v\n%+v", err, was.r.Replay.Identity, again.r.Replay.Identity)
+	}
+	if again.diff.Compared || !strings.Contains(again.notCompared, "not the active policy") {
+		t.Fatalf("compared with a merge of another policy: %+v %q", again.diff, again.notCompared)
+	}
+	cur, err := buildReplay(d, policyArgs{}, "local", "", 1, 1, nil)
+	if err != nil || cur.r.Replay.Identity.PolicyDigest != now.Digest || cur.r.Replay.Version == was.r.Replay.Version {
+		t.Fatalf("the replay under the active policy: %v %+v", err, cur.r)
+	}
+	if _, err := buildReplay(d, policyArgs{digest: "scope-policy-v1:none"}, "local", "", 1, 1, nil); !errors.Is(err, merge.ErrPolicyNotActivated) {
+		t.Fatalf("a digest that was never activated: %v", err)
+	}
+	var out bytes.Buffer
+	printMerged(&out, cur.r, cur.policy, "local", "declaration.json")
+	if !strings.Contains(out.String(), "activation 2 (file ") || !strings.Contains(out.String(), "approved by kim") {
+		t.Fatalf("the report does not name the activation:\n%s", out.String())
+	}
+}
+
+// IC-MG173 — **재현과 지금 머지를 견주는 사이에 정책이 바뀌면 견주지 않는다(이슈 #15 2단계 검토).** 장부 순번은 그대로이므로 순번만으로는
+// 알 수 없다. 재현한 뒤 뜻이 다른 정책이 활성화되면(여기서는 이력을 여는 사이) 같다고도 다르다고도 적지 않고 새 활성화를 밝힌다. 메모만 다른
+// 정책이면 머지가 같으므로 견준다.
+func TestReplayIsNotComparedAcrossActivations(t *testing.T) {
+	t.Setenv(upstream.DSNEnv, "test")
+	t.Setenv(decision.DSNEnv, "test")
+	led, st := replayStores(t)
+	oh, os_ := openMergedHistory, openMergedStore
+	t.Cleanup(func() { openMergedHistory, openMergedStore = oh, os_ })
+	openMergedStore = func(context.Context, string, org.ID) (mergedStore, error) { return memMerge{st}, nil }
+	d := decl.Declaration{Scope: []string{"web-01"}, Nodes: []decl.Node{{Name: "web-01"}}}
+	absorbAs(t, led, st, "web-01", "a", 1700000100)
+	between := func(raw string) replayed {
+		t.Helper()
+		openMergedHistory = func(string, string) (mergedHistory, error) {
+			activate(t, st, []byte(raw))
+			return memHistory{led}, nil
+		}
+		x, err := buildReplay(d, policyArgs{}, "local", "", 1, 1, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	const head = "action,runtime,lib,app_key,note\n"
+	x := between(head + "exclude,openssl,libssl*,*,first\n")
+	if x.diff.Compared || x.diff.Differs || !strings.Contains(x.notCompared, "(activation 2)") || x.policy.Seq != 1 {
+		t.Fatalf("compared across activations: %+v %q", x.diff, x.notCompared)
+	}
+	var out bytes.Buffer
+	printReplay(&out, x)
+	if got := out.String(); !strings.Contains(got, "not compared with the latest merge: the active policy changed to ") ||
+		strings.Contains(got, "the latest merge differs") {
+		t.Fatalf("the notice:\n%s", got)
+	}
+	if x := between(head + "exclude,openssl,libssl*,*,second\n"); !x.diff.Compared || x.diff.Differs || x.notCompared != "" {
+		t.Fatalf("a policy that differs in a note: %+v %q", x.diff, x.notCompared)
+	}
+}
+
+// IC-MG170 — **보고서는 활성 정책으로만 머지를 읽는다(이슈 #15 결정 6).** 활성화 기록이 없으면 현재 · 재현 · 타임라인이 모두 멈추고 채택
+// 명령을 안내한다. PQCATON_SCOPE_ASSETS의 파일은 정책을 고르지 않는다: 메모만 다른 파일은 통과하고, 뜻이 다르거나 읽을 수 없는 파일이면
+// 멈춘다. 오류에 연결 문자열은 없다.
+func TestReportNeedsTheActivePolicy(t *testing.T) {
+	const secret = "postgres://reader:s3cret-pass@db.internal:5432/pqcaton"
+	t.Setenv(upstream.DSNEnv, secret)
+	t.Setenv(decision.DSNEnv, secret)
+	led, _ := replayStores(t)
+	st, err := merge.NewMemStore(org.ID("local"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oh, os_ := openMergedHistory, openMergedStore
+	t.Cleanup(func() { openMergedHistory, openMergedStore = oh, os_ })
+	openMergedHistory = func(string, string) (mergedHistory, error) { return memHistory{led}, nil }
+	openMergedStore = func(context.Context, string, org.ID) (mergedStore, error) { return memMerge{st}, nil }
+	d := decl.Declaration{Scope: []string{"web-01"}, Nodes: []decl.Node{{Name: "web-01"}}}
+	absorbAs(t, led, st, "web-01", "a", 1700000100)
+
+	all := func(file string) []error {
+		_, _, e1 := buildMerged(d, policyArgs{file: file}, "local", "")
+		_, e2 := buildReplay(d, policyArgs{file: file}, "local", "", 1, 1, nil)
+		_, e3 := buildTimeline(d, policyArgs{file: file}, "local", 0, 10)
+		return []error{e1, e2, e3}
+	}
+	dir := t.TempDir()
+	file := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	const head = "action,runtime,lib,app_key,note\n"
+	active := file("active.csv", head+"exclude,openssl,libssl*,*,not managed\n")
+	for i, err := range all(active) {
+		if !errors.Is(err, merge.ErrNoActivePolicy) || !strings.Contains(err.Error(), "activate-scope -adopt") || strings.Contains(err.Error(), "s3cret") {
+			t.Fatalf("%d: without an activation: %v", i, err)
+		}
+	}
+	raw, err := os.ReadFile(active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activate(t, st, raw)
+	for _, f := range []string{"", active, file("notes.csv", head+"exclude,openssl,libssl*,*,another note\n")} {
+		for i, err := range all(f) {
+			if err != nil {
+				t.Fatalf("%d: %q: %v", i, f, err)
+			}
+		}
+	}
+	for i, err := range all(file("other.csv", head+"exclude,openssl,libcrypto*,*,\n")) {
+		if !errors.Is(err, merge.ErrPolicyFileDiffers) {
+			t.Fatalf("%d: another policy: %v", i, err)
+		}
+	}
+	for i, err := range all(filepath.Join(dir, "missing.csv")) {
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%d: a missing file: %v", i, err)
+		}
+	}
 }

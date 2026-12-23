@@ -22,8 +22,8 @@ import (
 
 // IC-MG101 — **노드별 정책(pqcota v0.27.0의 node 칸)이 보고서 → 세션 → 확정 검사 · 반영 제외까지 이어진다.** node:ab12에만
 // 걸리는 규칙이 든 정책으로 적재 · 흡수하면, 관측은 그 노드의 처리 조건으로 재현되어 미처리가 없다. 세션의 머지 기록은 대표 처리
-// 조건(노드별 표지)과 노드별 키(node:ab12)를 들고, 파일로 쓰고 읽어도 같으며, 확정 검사를 지난다. 규칙을 다른 노드로 옮기면 대표
-// 처리 조건이 달라 확정 검사가 ErrMergeStale이다. 그 정책으로 다시 적재 · 흡수해 세션을 열면 새 대표 값과 노드별 키를 들고 확정 검사를
+// 조건(노드별 표지)과 노드별 키(node:ab12)를 들고, 파일로 쓰고 읽어도 같으며, 확정 검사를 지난다. 규칙을 다른 노드로 옮긴 정책을
+// 활성화하면 확정 검사가 ErrScopePolicy다. 그 정책으로 다시 적재 · 흡수해 세션을 열면 새 대표 값과 노드별 키를 들고 확정 검사를
 // 지난다(재검토는 같은 정책만 받으므로 쓰지 않는다).
 // 앞 규칙 판으로 적재한 관측의 반영 제외는 그 노드의 처리 조건으로 판단한다.
 func TestNodePolicyThroughSessionCloseRereviewAndExclusion(t *testing.T) {
@@ -50,6 +50,7 @@ func TestNodePolicyThroughSessionCloseRereviewAndExclusion(t *testing.T) {
 	if err := absorb(&bytes.Buffer{}, decl, []string{polA}, "local", ""); err != nil {
 		t.Fatal(err)
 	}
+	usePolicy(t, st, polA)
 	b, in, err := sessionFromMerge(decl, "local", "", polA)
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +71,7 @@ func TestNodePolicyThroughSessionCloseRereviewAndExclusion(t *testing.T) {
 	if err != nil || !maps.Equal(back.Merge.NodeProcessingKeys, sf.Merge.NodeProcessingKeys) || back.Merge.ProcessingKey != sf.Merge.ProcessingKey {
 		t.Fatalf("the node keys did not survive the file: %+v %v", back.Merge, err)
 	}
-	if _, err := checkMergedClose(sf, decl, "local", "", polA); err != nil {
+	if _, _, err := checkMergedClose(sf, decl, "local", "", polA); err != nil {
 		t.Fatalf("close check under the same node policy: %v", err)
 	}
 
@@ -80,8 +81,9 @@ func TestNodePolicyThroughSessionCloseRereviewAndExclusion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := checkMergedClose(sf, decl, "local", "", polB); !errors.Is(err, review.ErrMergeStale) {
-		t.Fatalf("close check after moving the node rule: %v, want ErrMergeStale", err)
+	usePolicy(t, st, polB)
+	if _, _, err := checkMergedClose(sf, decl, "local", "", polB); !errors.Is(err, review.ErrScopePolicy) {
+		t.Fatalf("close check after moving the node rule: %v, want ErrScopePolicy", err)
 	}
 	// 정책을 바꾸면 재검토로 넘기지 않는다(재검토는 같은 정책만 받는다). 새 정책으로 다시 적재 · 흡수한 뒤 그 정책으로 세션을 연다.
 	load("b", pB, 1700000100) // 같은 결과를 새 정책으로(상류가 새 관측을 만든다)
@@ -97,7 +99,7 @@ func TestNodePolicyThroughSessionCloseRereviewAndExclusion(t *testing.T) {
 	if got.Merge.ProcessingKey != keysB.Representative() || !maps.Equal(got.Merge.NodeProcessingKeys, keysB.NodeMap()) {
 		t.Fatalf("merge record under the moved rule %+v, want %s and %v", got.Merge, keysB.Representative(), keysB.NodeMap())
 	}
-	if _, err := checkMergedClose(got, decl, "local", "", polB); err != nil {
+	if _, _, err := checkMergedClose(got, decl, "local", "", polB); err != nil {
 		t.Errorf("close check of the session under the moved rule: %v", err)
 	}
 
@@ -151,7 +153,7 @@ func TestNodeRuleExcludesOnlyThatNode(t *testing.T) {
 		{"no rule", "action,runtime,lib,app_key,note\n", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			led, _ := absorbWorld(t)
+			led, st := absorbWorld(t)
 			decl := writeFile(t, "declaration.json", `{"scope":["web-01","db-01"],"nodes":[{"name":"web-01","ips":[]},{"name":"db-01","ips":[]}]}`)
 			pol := writeFile(t, "asset-scope.csv", c.policy)
 			p, err := merge.LoadPolicy(pol)
@@ -167,6 +169,7 @@ func TestNodeRuleExcludesOnlyThatNode(t *testing.T) {
 			if err := absorb(&bytes.Buffer{}, decl, []string{pol}, "local", ""); err != nil {
 				t.Fatal(err)
 			}
+			usePolicy(t, st, pol)
 			b, in, err := sessionFromMerge(decl, "local", "", pol)
 			if err != nil {
 				t.Fatal(err)

@@ -10,7 +10,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/scope"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
@@ -39,14 +38,15 @@ var (
 var errMergedWith = errors.New("-merged reconciles the merge: give the declaration only " +
 	"(no -results, no label for this machine)")
 
-// mergedReport — 두 저장소를 조회 전용으로 열고 머지 기반 보고서를 만든다. 오류에는 연결 정보를 싣지 않는다.
-func mergedReport(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstreamOrg string) (*report.Result, error) {
+// mergedReport — 두 저장소를 조회 전용으로 열고 활성 정책으로 머지 기반 보고서를 만든다. scopeAssets는 정책을 고르지 않는다: 주면 활성
+// 정책과 같은지만 본다(이슈 #15). 오류에는 연결 정보를 싣지 않는다.
+func mergedReport(d decl.Declaration, scopeAssets, orgName, upstreamOrg string) (*report.Result, *merge.ActivePolicy, error) {
 	uorg, err := upstream.OrgFor(upstreamOrg, orgName)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if d.OrgOrDefault() != orgName {
-		return nil, fmt.Errorf("%w (declaration: %s, -org: %s)", report.ErrMergeOrg, d.OrgOrDefault(), orgName)
+		return nil, nil, fmt.Errorf("%w (declaration: %s, -org: %s)", report.ErrMergeOrg, d.OrgOrDefault(), orgName)
 	}
 	var miss []string
 	if os.Getenv(upstream.DSNEnv) == "" {
@@ -56,7 +56,7 @@ func mergedReport(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstre
 		miss = append(miss, decision.DSNEnv+" (the pqcaton record store, a read-only account is enough)")
 	}
 	if len(miss) > 0 {
-		return nil, fmt.Errorf("-merged needs %s", strings.Join(miss, " and "))
+		return nil, nil, fmt.Errorf("-merged needs %s", strings.Join(miss, " and "))
 	}
 	// 이력을 열지 못해도 머지는 기록 저장소만으로 만든다(이슈 #9). 미반영 확인만 「확인하지 못함」이 된다.
 	var hist absorbHistory
@@ -69,23 +69,30 @@ func mergedReport(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstre
 	st, err := openMergedStore(ctx, os.Getenv(decision.DSNEnv), org.ID(orgName))
 	cancel()
 	if err != nil {
-		return nil, fmt.Errorf("opening the pqcaton record store: %s", recordStoreError(err))
+		return nil, nil, fmt.Errorf("opening the pqcaton record store: %s", recordStoreError(err))
 	}
 	defer st.Close()
-	r, err := report.BuildMerged(context.Background(), st, hist, d, policy)
+	active, err := merge.ActiveFor(context.Background(), st, scopeAssets)
 	if err != nil {
-		return nil, mergedError(err)
+		return nil, nil, mergedError(err)
 	}
-	return r, nil
+	r, err := report.BuildMerged(context.Background(), st, hist, d, active.Policy)
+	if err != nil {
+		return nil, nil, mergedError(err)
+	}
+	return r, active, nil
 }
 
 // mergedError — 이 리포의 패키지가 만든 문장은 그대로, 드라이버 오류는 연결 정보 없는 분류로.
 func mergedError(err error) error {
 	for _, known := range []error{merge.ErrSchemaNotReady, merge.ErrSchemaNeedsTransition, merge.ErrOrgMismatch, merge.ErrHistoryChanged, merge.ErrHistoryMismatch,
-		report.ErrMergeOrg, decision.ErrRLSInert, org.ErrEmpty} {
+		report.ErrMergeOrg, decision.ErrRLSInert, org.ErrEmpty, merge.ErrNoActivePolicy, merge.ErrPolicyFileDiffers, merge.ErrPreservedCorrupt} {
 		if errors.Is(err, known) {
 			return err
 		}
+	}
+	if f := (*merge.PolicyFileError)(nil); errors.As(err, &f) {
+		return err
 	}
 	if errors.Is(err, merge.ErrQueryFailed) {
 		return fmt.Errorf("%w: %s", merge.ErrQueryFailed, upstream.Classify(err))
@@ -93,10 +100,10 @@ func mergedError(err error) error {
 	return errors.New(merge.ClassifyStore(err))
 }
 
-// mergedInputs — 머지 기반 세션의 입력: 선언 · 정책 · 그것으로 만든 보고서.
+// mergedInputs — 머지 기반 세션의 입력: 선언 · 활성 정책 · 그것으로 만든 보고서.
 type mergedInputs struct {
 	decl   decl.Declaration
-	policy *scope.AssetPolicy
+	active *merge.ActivePolicy
 	report *report.Result
 }
 
@@ -106,15 +113,11 @@ func loadMerged(declPath, scopeAssets, orgName, upstreamOrg string) (mergedInput
 	if err != nil {
 		return in, err
 	}
-	policy, err := review.LoadAssetPolicy(scopeAssets)
+	r, active, err := mergedReport(d, scopeAssets, orgName, upstreamOrg)
 	if err != nil {
 		return in, err
 	}
-	r, err := mergedReport(d, policy, orgName, upstreamOrg)
-	if err != nil {
-		return in, err
-	}
-	return mergedInputs{decl: d, policy: policy, report: r}, nil
+	return mergedInputs{decl: d, active: active, report: r}, nil
 }
 
 // sessionFromMerge — 머지 기반 세션을 세운다(설계안 5.11 셋째 단계). 대조는 머지 보고서와 같은 계산이다.
@@ -123,7 +126,7 @@ func sessionFromMerge(declPath, orgName, upstreamOrg, scopeAssets string) (*revi
 	if err != nil {
 		return nil, in, err
 	}
-	b, err := review.FromMerged(in.report, in.decl, orgName, in.policy)
+	b, err := review.FromMerged(in.report, in.decl, orgName, in.active.Policy)
 	if err != nil {
 		return nil, in, err
 	}
@@ -350,27 +353,44 @@ func upstreamNote(c merge.UpstreamCheck) string {
 
 // checkMergedClose — 머지 기반 세션의 확정 검사. 머지를 조회 전용으로 다시 만들어 세션의 기록과 견준다([review.CheckMerge]).
 // 결과 폴더 세션은 그냥 지나간다(nil). 기록 저장소를 읽지 못하면 확정하지 않는다: 지금의 머지를 모르면 세션이 맞는지도 모른다.
-// pqcota 이력은 미반영 확인에만 쓰고, 확인하지 못해도 확정한다(이슈 #9). 돌려주는 값은 영수증에 적을 머지다.
-func checkMergedClose(sf review.Session, declPath, orgName, upstreamOrg, scopeAssets string) (*store.ReceiptMerge, error) {
+// pqcota 이력은 미반영 확인에만 쓰고, 확인하지 못해도 확정한다(이슈 #9). 돌려주는 값은 확정에 쓴 정책의 적용 지문과 영수증에 적을
+// 머지다. 정책은 활성 정책이고(이슈 #15), 결과 폴더 세션의 정책은 scopeAssets 파일이다.
+func checkMergedClose(sf review.Session, declPath, orgName, upstreamOrg, scopeAssets string) (string, *store.ReceiptMerge, error) {
 	if sf.Merge == nil {
-		return nil, nil
+		digest, err := activePolicy(scopeAssets)
+		if err != nil {
+			return "", nil, err
+		}
+		return digest, nil, review.CheckScopePolicy(sf, digest)
 	}
 	if declPath == "" {
-		return nil, fmt.Errorf("%w: a session opened from the merge needs -decl <declaration.json> to be finalized", review.ErrMergeStale)
+		return "", nil, fmt.Errorf("%w: a session opened from the merge needs -decl <declaration.json> to be finalized", review.ErrMergeStale)
 	}
 	in, err := loadMerged(declPath, scopeAssets, orgName, upstreamOrg)
 	if err != nil {
-		return nil, fmt.Errorf("%w: rebuilding the merge failed, so the session cannot be checked: %v", review.ErrMergeStale, err)
+		return "", nil, fmt.Errorf("%w: rebuilding the merge failed, so the session cannot be checked: %w", review.ErrMergeStale, err)
+	}
+	digest := in.active.Digest
+	if sf.ScopePolicyDigestV1 != digest {
+		return "", nil, fmt.Errorf("%w: the session was judged under %s, but activation %d made %s the active policy. Nothing was finalized; "+
+			"rereview the session under the active policy", review.ErrScopePolicy, orNone(sf.ScopePolicyDigestV1), in.active.Seq, digest)
 	}
 	now, err := review.MergeRefOf(in.report, in.decl)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	if err := review.CheckMerge(sf, now, in.report.UnabsorbedCount(), len(in.report.UnmigratedRemovals())); err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	warnUnchecked(in.report)
 	warnExclusions(in.report)
 	c := in.report.UpstreamCheck()
-	return &store.ReceiptMerge{Version: now.Version, UpstreamChecked: c.Checked, UpstreamNotChecked: c.Class()}, nil
+	return digest, &store.ReceiptMerge{Version: now.Version, UpstreamChecked: c.Checked, UpstreamNotChecked: c.Class()}, nil
+}
+
+func orNone(digest string) string {
+	if digest == "" {
+		return "no recorded policy"
+	}
+	return digest
 }

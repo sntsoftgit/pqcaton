@@ -71,7 +71,32 @@ func absorbWorld(t *testing.T) (*history.MemStore, *merge.MemStore) {
 	openMergedHistory, openMergedStore = openAbsorbHistory, openAbsorbStore
 	t.Setenv(upstream.DSNEnv, "test")
 	t.Setenv(decision.DSNEnv, "test")
+	usePolicy(t, st, "") // 활성화 기록이 있어야 머지를 읽는다(이슈 #15). 처음에는 정책 없음이다
 	return led, st
+}
+
+// usePolicy — 정책 파일 path(비면 정책 없음)를 활성 정책으로 만든다. 처음이면 채택이고, 그다음부터는 자산 스코프 세션의 후보다.
+func usePolicy(t *testing.T, st merge.Store, path string) merge.PolicyActivation {
+	t.Helper()
+	ctx := context.Background()
+	in := merge.ActivationInput{Approver: "kim", Source: merge.ActivatedAdopt}
+	if path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.Raw = raw
+	}
+	if list, err := st.PolicyActivations(ctx); err != nil {
+		t.Fatal(err)
+	} else if len(list) > 0 {
+		in.Source, in.ScopeSession = merge.ActivatedCandidate, "scope-1"
+	}
+	a, _, err := st.ActivatePolicy(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
 }
 
 // hostResult — 수집기가 자기 id로 보내고 봉투에 호스트명만 실은 openssl 결과.

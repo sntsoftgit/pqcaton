@@ -6,7 +6,7 @@ package main
 // 정책 회차의 명령 길. 화면과 같은 절차(rulesetround.Open)와 **같은 대조 함수**(upstream.Reconcile)를 쓴다.
 //
 //   - baseline: 정책 기록이 없는 옛 세션에서, 지금 정책을 기준선으로 채택하는 회차를 연다.
-//   - activate-scope: 자산 스코프 화면에서 확정한 정책을 활성화하며 회차를 연다.
+// 정책의 활성화는 회차를 열지 않는다(이슈 #15). activate.go에 있다.
 //
 // **pqcota 이력 대조는 언제나 한다.** pqcaton은 pqcota가 연결되어 동작하는 환경에서만 실행하며(PQCOTA_DSN), 운영자 진술은
 // 대조를 대신하지 못한다. -verify-upstream은 호환을 위해 받지만 동작을 고르지 않는다. -confirm-ingest는 지원을 끝냈고 주면
@@ -80,7 +80,7 @@ func reconcileUpstream(sessPath, declPath, resultsDir, policyPath, upstreamOrg, 
 }
 
 // openScopeRound — 회차를 연다. 입력 스냅샷(1) → pqcota 이력 대조(2 · 3) → 실행 잠금(4) → 잠금 안의 재확인과 쓰기(5 · 6).
-// policyPath는 대조에 쓰는 정책이다(기준선은 지금 정책, 활성화는 후보 정책).
+// policyPath는 대조에 쓰는 정책이다.
 func openScopeRound(req rulesetround.Request, declPath, resultsDir, scopeAssets, policyPath, upstreamOrg, stateDir string) (rulesetround.Result, error) {
 	if stateDir == "" {
 		stateDir = store.DefaultDir(req.OldPath)
@@ -101,33 +101,7 @@ func openScopeRound(req rulesetround.Request, declPath, resultsDir, scopeAssets,
 		return rulesetround.Result{}, err
 	}
 	defer st.Close()
-	if a := req.Activation; a != nil {
-		if err := candidateFinalized(st, a.CandidatePath, req.Org); err != nil {
-			return rulesetround.Result{}, err
-		}
-	}
 	return rulesetround.Open(st, req, chk, store.CommandWait)
-}
-
-// scopeSessionPath — 후보 정책을 확정한 자산 스코프 세션 파일. candidateFinalized가 쓴다.
-var scopeSessionPath string
-
-// candidateFinalized — 후보 정책이 자산 스코프 화면의 확정이 쓴 그대로인가(그 출력을 적은 scope 영수증이 있다).
-func candidateFinalized(st *store.State, candidate, org string) error {
-	if scopeSessionPath == "" {
-		return errors.New("activate-scope needs -scope-session (the asset scope session that finalized the candidate policy)")
-	}
-	sf, err := invscope.LoadSession(scopeSessionPath)
-	if err != nil {
-		return err
-	}
-	if sf.SessionID == "" {
-		return errors.New("the scope session records no session_id; finalize the policy again on the asset scope screen")
-	}
-	if _, err := st.OutputReceipt(store.Identity{Kind: "scope", Org: org, SessionID: sf.SessionID}, candidate); err != nil {
-		return fmt.Errorf("%w: %v — finalize the policy on the asset scope screen; a hand-edited file is not activated", rulesetround.ErrNoCandidate, err)
-	}
-	return nil
 }
 
 func baselineRound(oldPath, declPath, resultsDir, scopeAssets, orgName, stateDir, upstreamOrg string, confirm bool) error {
@@ -152,94 +126,5 @@ func baselineRound(oldPath, declPath, resultsDir, scopeAssets, orgName, stateDir
 	}
 	fmt.Fprintf(os.Stderr, "baseline round %s under %s (%s)\n   archive: %s\n   report:  %s\n", res.NewSessionID, digest, rulesetround.BasisUpstream, res.Archive, res.Report)
 	fmt.Fprintln(os.Stderr, "   earlier conclusions are reference values only (\"previous\"); judge each item again before close")
-	return nil
-}
-
-// dryRun — 쓰기 전에 지역 전제만 본다(상류는 보지 않고 아무것도 쓰지 않는다). 데모가 상류 적재 전에 부른다.
-var dryRun bool
-
-func activateScope(oldPath, declPath, resultsDir, scopeAssets, candidate, orgName, stateDir, upstreamOrg string, confirm bool) error {
-	if confirm {
-		return errConfirmIngest
-	}
-	if declPath == "" || resultsDir == "" || scopeAssets == "" || candidate == "" {
-		return errors.New("activate-scope needs -decl, -results, -scope-assets (the active policy file, may not exist yet) and -candidate (asset-scope.csv finalized on the asset scope screen)")
-	}
-	if _, err := os.Stat(candidate); err != nil {
-		return fmt.Errorf("%w: %v", rulesetround.ErrNoCandidate, err)
-	}
-	to, err := invscope.PolicyFileDigest(candidate)
-	if err != nil {
-		return fmt.Errorf("%w: %v", rulesetround.ErrNoCandidate, err)
-	}
-	from, err := invscope.PolicyFileDigest(scopeAssets)
-	if err != nil {
-		return err
-	}
-	if from == to {
-		fmt.Fprintln(os.Stderr, "the candidate policy is already the active policy; nothing to activate, nothing was written")
-		if dryRun {
-			return rulesetround.ErrSamePolicy
-		}
-		return nil
-	}
-	if dryRun {
-		return activationPreflight(oldPath, candidate, orgName, stateDir, from)
-	}
-	req := rulesetround.Request{OldPath: oldPath, OutPath: oldPath, Org: orgName, NewID: review.NewSessionID(),
-		Activation: &rulesetround.Activation{PolicyPath: scopeAssets, CandidatePath: candidate, From: from, To: to},
-		Rebuild: func() (review.Session, error) {
-			sf, _, err := sessionFromResults(declPath, orgName, resultsDir, candidate)
-			return sf, err
-		}}
-	res, err := openScopeRound(req, declPath, resultsDir, scopeAssets, candidate, upstreamOrg, stateDir)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(os.Stderr, "activated %s (was %s, %s)\n   new round %s\n   archive: %s\n   report:  %s\n", to, from, rulesetround.BasisUpstream, res.NewSessionID, res.Archive, res.Report)
-	fmt.Fprintln(os.Stderr, "   earlier conclusions are reference values only (\"previous\"); plans made under the old policy are not signed or generated")
-	return nil
-}
-
-// activationPreflight — 활성화의 지역 전제: 판정 세션이 지금 활성 정책으로 판정됐고(잠금 없음), 후보가 자산 스코프 화면의 확정이 쓴 그대로다.
-// 상태 폴더를 읽기만 한다.
-func activationPreflight(oldPath, candidate, orgName, stateDir, from string) error {
-	sf, err := review.Load(oldPath)
-	if err != nil {
-		return err
-	}
-	if l := review.ScopeLock(sf, from); l != "" {
-		return &review.ScopeChanged{Lock: l, Session: sf.ScopePolicyDigestV1, Active: from}
-	}
-	if stateDir == "" {
-		stateDir = store.DefaultDir(oldPath)
-	}
-	st, err := store.OpenCommand(stateDir, []string{oldPath, candidate}, store.Options{})
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	if err := candidateFinalized(st, candidate, orgName); err != nil {
-		return err
-	}
-	fmt.Fprintln(os.Stderr, "dry run: ready to activate (nothing was written, upstream not looked at)")
-	return nil
-}
-
-// scopeStatus — 활성 정책 · 판정 세션 · 정책 잠금을 적는다. 데모와 종단 검증이 읽는다(한 줄에 이름과 값).
-func scopeStatus(sessPath, scopeAssets string) error {
-	active, err := invscope.PolicyFileDigest(scopeAssets)
-	if err != nil {
-		return err
-	}
-	sf, err := review.Load(sessPath)
-	if err != nil {
-		return err
-	}
-	lock := review.ScopeLock(sf, active)
-	if lock == "" {
-		lock = "none"
-	}
-	fmt.Printf("active %s\nsession %s\nsession_id %s\nlock %s\n", active, sf.ScopePolicyDigestV1, sf.SessionID, lock)
 	return nil
 }

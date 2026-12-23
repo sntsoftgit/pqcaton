@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -44,8 +45,8 @@ func positiveSeq(s, what string) (int64, error) {
 // excludeArgs — exclude-observation의 입력.
 type excludeArgs struct {
 	seq                  string
-	policies             []string // 더 시도해 본 정책 파일
-	scopeAssets          string   // 지금 쓰는 정책
+	policies             []string // 받되 쓰지 않는다(이슈 #15)
+	scopeAssets          string   // 같다
 	orgName, upstreamOrg string
 	operator, reason     string
 	confirm              string
@@ -69,20 +70,7 @@ func excludeObservation(w io.Writer, a excludeArgs) error {
 	if err != nil {
 		return fmt.Errorf("%w; nothing was read or written", err)
 	}
-	var cur merge.Policy
-	if a.scopeAssets != "" {
-		if cur, err = merge.LoadPolicy(a.scopeAssets); err != nil {
-			return err
-		}
-	}
-	var pols []merge.Policy
-	for _, p := range a.policies {
-		pol, err := merge.LoadPolicy(p)
-		if err != nil {
-			return err
-		}
-		pols = append(pols, pol)
-	}
+	notePolicyUnused(w, append([]string{a.scopeAssets}, a.policies...)...)
 	if err := missingDSN(); err != nil {
 		return err
 	}
@@ -103,7 +91,7 @@ func excludeObservation(w io.Writer, a excludeArgs) error {
 		return fmt.Errorf("opening the pqcaton record store: %s; nothing was written", recordStoreError(err))
 	}
 	defer st.Close()
-	e := &merge.Excluder{Store: st, Ledger: hist, Current: cur, Policies: pols}
+	e := &merge.Excluder{Store: st, Ledger: hist}
 
 	if a.dry {
 		x, err := e.Preview(ctx, seq)
@@ -152,6 +140,12 @@ func prepareStore(w io.Writer, orgName string) error {
 	}
 	defer st.Close()
 	fmt.Fprintln(w, "the tables of the pqcaton record store are in place; nothing was absorbed")
+	if l, err := st.PolicyActivations(ctx); err != nil {
+		return fmt.Errorf("reading the active policy: %s", recordStoreError(err))
+	} else if len(l) == 0 {
+		fmt.Fprintf(w, "organization %s has no active asset-scope policy yet: record the one in use with pqcaton-decide activate-scope -adopt "+
+			"<scope-assets.csv> -operator <name> -org %s, or -adopt-none if there is none\n", orgName, orgName)
+	}
 	p, err := merge.PlanReprocess(ctx, st, nil)
 	if err != nil {
 		return fmt.Errorf("reading the merge store: %s", recordStoreError(err))
@@ -188,6 +182,13 @@ func cancelExclusion(w io.Writer, seqArg, orgName, operator, reason string) erro
 	fmt.Fprintf(w, "cancellation %d recorded: exclusion %d no longer applies. If observation %d of node %s is still in the pqcota history, "+
 		"it is unabsorbed again and blocks finalizing until it is absorbed\n", x.Seq, seq, x.ObservationSeq, x.NodeID)
 	return nil
+}
+
+// notePolicyUnused — 준비 명령에 준 정책 파일은 쓰지 않는다고 알린다. 활성화 여부에 따라 결과가 달라지지 않는다(이슈 #15).
+func notePolicyUnused(w io.Writer, files ...string) {
+	if slices.ContainsFunc(files, func(f string) bool { return f != "" }) {
+		fmt.Fprintln(w, "the asset-scope policy file given is not used: the policy is applied when the merge is read (pqcaton-decide activate-scope)")
+	}
 }
 
 // warnExclusions — 머지 세션을 열거나 다시 세거나 확정할 때, 사람이 반영에서 뺀 관측을 미반영과 따로 알린다.

@@ -125,13 +125,7 @@ func Open(dir string, opt Options) (*State, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &State{Dir: abs, uid: opt.UID, warn: opt.Warn, faultFn: opt.Fault}
-	if s.uid <= 0 {
-		s.uid = os.Getuid()
-	}
-	if s.warn == nil {
-		s.warn = func(m string) { fmt.Fprintln(os.Stderr, "warning:", m) }
-	}
+	s := newState(abs, opt)
 	if err := platformCheck(s.warn); err != nil {
 		return nil, err
 	}
@@ -150,6 +144,17 @@ func Open(dir string, opt Options) (*State, error) {
 	return s, nil
 }
 
+func newState(abs string, opt Options) *State {
+	s := &State{Dir: abs, uid: opt.UID, warn: opt.Warn, faultFn: opt.Fault}
+	if s.uid <= 0 {
+		s.uid = os.Getuid()
+	}
+	if s.warn == nil {
+		s.warn = func(m string) { fmt.Fprintln(os.Stderr, "warning:", m) }
+	}
+	return s
+}
+
 func (s *State) ensureDir() error {
 	fi, err := os.Lstat(s.Dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -165,6 +170,11 @@ func (s *State) ensureDir() error {
 	if err != nil {
 		return err
 	}
+	return s.checkDir(fi)
+}
+
+// checkDir: 상태 디렉토리가 링크가 아니고, 내 것이고, 남에게 닫혀 있는가.
+func (s *State) checkDir(fi fs.FileInfo) error {
 	if fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir() {
 		return fmt.Errorf("%w: the state directory %s is not a plain directory (a symbolic link or a file)", ErrUnsafeFile, s.Dir)
 	}
@@ -209,6 +219,12 @@ func (s *State) ensureID() error {
 			return fmt.Errorf("create %s: %w", p, err)
 		}
 	}
+	return s.readID()
+}
+
+// readID: state.json의 ID와 형식을 읽는다. 만들지 않는다.
+func (s *State) readID() error {
+	p := filepath.Join(s.Dir, stateFile)
 	b, err := s.readPrivate(p)
 	if err != nil {
 		return err

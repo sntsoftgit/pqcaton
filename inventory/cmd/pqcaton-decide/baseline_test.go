@@ -87,6 +87,7 @@ func TestV038BaselineAndOldSession(t *testing.T) {
 	if err := absorb(&bytes.Buffer{}, decl, []string{pol}, "local", ""); err != nil {
 		t.Fatal(err)
 	}
+	usePolicy(t, st, pol)
 	b, in, err := sessionFromMerge(decl, "local", "", pol)
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +135,7 @@ func TestV038BaselineAndOldSession(t *testing.T) {
 	if reflect.DeepEqual(was.Merge, b.Session.Merge) {
 		t.Error("the v0.38.0 session's merge record equals the one made under v5")
 	}
-	if _, err := checkMergedClose(was, decl, "local", "", pol); err == nil || !strings.Contains(err.Error(), "processing conditions") {
+	if _, _, err := checkMergedClose(was, decl, "local", "", pol); err == nil || !strings.Contains(err.Error(), "processing conditions") {
 		t.Errorf("the v0.38.0 session under v5: close check err = %v, want the processing conditions to differ", err)
 	}
 

@@ -257,7 +257,7 @@ CREATE TABLE IF NOT EXISTS pqcaton_merge_commits (
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (org, seq)
 );
-`
+` + policySchemaSQL
 
 // commitKindList — 장부 kind 칸이 받는 값(CommitKinds와 같다. 시험이 견준다).
 const commitKindList = `'absorb', 'preserve', 'removal', 'removal-cancel', 'exclusion', 'exclusion-cancel', 'run-source', 'epoch', ` +
@@ -292,7 +292,10 @@ var mergeTables = map[string][]string{
 	"pqcaton_merge_observation_fingerprints": {"org", "seq", "snapshot_digest_v2", "created_at", "merge_seq"},
 	"pqcaton_merge_snapshot_originals_v2":    {"org", "digest", "snapshot", "created_at", "merge_seq"},
 	// v0.42.0(이슈 #13): 커밋 장부. 다른 표는 모두 merge_seq를 더했다.
-	"pqcaton_merge_commits": {"org", "seq", "kind", "row_count", "created_at"},
+	ledgerTable: {"org", "seq", "kind", "row_count", "created_at"},
+	// v0.44.0(이슈 #15): 활성 정책의 원문과 활성화 기록. 머지의 입력이 아니라 merge_seq가 없다.
+	policyTable:     {"org", "file_sha256", "digest", "content", "created_at"},
+	activationTable: {"org", "seq", "file_sha256", "digest", "approver", "source", "scope_session", "created_at"},
 }
 
 // TableNames — 표의 이름(정해진 순서). 권한 안내와 시험이 쓴다.
@@ -305,13 +308,13 @@ func TableNames() []string {
 	return out
 }
 
-// ledgerTable — 커밋 장부 표(이슈 #13). 이 표만 merge_seq가 없다.
+// ledgerTable — 커밋 장부 표(이슈 #13).
 const ledgerTable = "pqcaton_merge_commits"
 
-// seqTables — merge_seq를 가진 표(장부 밖의 표 전부, 정해진 순서).
-func seqTables() []string {
-	return slices.DeleteFunc(TableNames(), func(t string) bool { return t == ledgerTable })
-}
+// seqTables — merge_seq를 가진 표(정해진 순서). 장부와 활성 정책의 표에는 없다.
+func seqTables() []string { return slices.DeleteFunc(TableNames(), noSeqTable) }
+
+func noSeqTable(t string) bool { return t == ledgerTable || t == policyTable || t == activationTable }
 
 // seqConstraint — 전환한 표에서 새 행의 merge_seq를 강제하는 검사의 이름. 전환 전의 행은 검사하지 않는다(NOT VALID).
 const seqConstraint = "pqcaton_merge_seq_set"
@@ -537,9 +540,9 @@ func schemaMissing(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
 			t, mergeTables[t]).Scan(&cols); err != nil {
 			return nil, fmt.Errorf("checking the columns of %s: %w", t, err)
 		}
-		// 장부 밖의 표는 새 행의 merge_seq가 강제돼 있어야 한다: 새로 만든 표는 NOT NULL, 전환한 표는 검사(NOT VALID).
+		// 머지 기록의 표는 새 행의 merge_seq가 강제돼 있어야 한다: 새로 만든 표는 NOT NULL, 전환한 표는 검사(NOT VALID).
 		enforced := true
-		if t != ledgerTable && cols == len(mergeTables[t]) {
+		if !noSeqTable(t) && cols == len(mergeTables[t]) {
 			if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'merge_seq'
 				AND attnotnull) OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass($1) AND conname = $2)`,
 				t, seqConstraint).Scan(&enforced); err != nil {

@@ -407,19 +407,23 @@ PY
 ([환경 변수](environment-variables.ko.md)). `open`과 `close` 사이에 판정을 채우는 일은 위와 같습니다.
 
 ```bash
+./bin/pqcaton-decide activate-scope -adopt scope-assets.csv -operator kim -org acme   # 조직마다 한 번. 정책이 없으면 -adopt-none
 ./bin/pqcaton-decide absorb declaration.json -org acme
-PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme declaration.json
-./bin/pqcaton-decide open declaration.json -merged -scope-assets scope-assets.csv -org acme > session.json
-./bin/pqcaton-decide rereview session.json -decl declaration.json -scope-assets scope-assets.csv -org acme
-./bin/pqcaton-decide close session.json -decl declaration.json -scope-assets scope-assets.csv -o plan.json -judgments judgments.jsonl -org acme
-./bin/pqcaton-decide delta judgments.jsonl declaration.json -merged -scope-assets scope-assets.csv -org acme
+./bin/pqcaton-report -merged -org acme declaration.json
+./bin/pqcaton-decide open declaration.json -merged -org acme > session.json
+./bin/pqcaton-decide rereview session.json -decl declaration.json -org acme
+./bin/pqcaton-decide close session.json -decl declaration.json -o plan.json -judgments judgments.jsonl -org acme
+./bin/pqcaton-decide delta judgments.jsonl declaration.json -merged -org acme
 ```
 
 - **`absorb`:** 선언에 이어지는 노드의 관측을 흡수합니다. v0.44.0부터는 자산 스코프 정책을 적용하지 않고 모든 자산을 기록하므로 정책
   파일이 필요 없습니다. 규칙 판이 지금과 다른 관측은 기록으로만 남고 검출을 만들지 않습니다. 출처 없이 적재된 옛 관측(상류
   v0.21.0 전)은 스냅샷에 남은 자산과 통신을 「확인 불가」 근거로 보존합니다. 노드마다 새로 흡수한 수 · 이미 흡수된 수 · 재현하지 못한 수와 그 이유를 적습니다.
-- **자산 스코프 정책:** 보고서 · 세션 · 확정이 머지를 읽을 때 지금 정책(`-scope-assets`, 보고서는 `PQCATON_SCOPE_ASSETS`)을
-  적용합니다. 정책을 바꿔도 다시 적재하거나 흡수하지 않습니다(v0.44.0부터).
+- **자산 스코프 정책:** 보고서 · 세션 · 확정은 머지를 읽을 때 기록 저장소에 적힌 **활성 정책**을 적용합니다(v0.44.0부터). 첫 정책은
+  `activate-scope -adopt`로 적습니다. 그 전에는 이 명령들이 멈추고, 흡수는 됩니다. 정책을 바꿔도 다시 적재하거나 흡수하지
+  않습니다([자산 스코프 정책 바꾸기](#자산-스코프-정책-바꾸기)).
+- 이 명령들에 정책 파일(`-scope-assets`, 보고서는 `PQCATON_SCOPE_ASSETS`)을 주어도 그 파일이 정책을 고르지는 않습니다. 활성 정책과
+  같은지만 확인하고, 다르면 멈춥니다.
 - **`pqcaton-report -merged`:** 머지를 읽기만 하고 흡수하지 않습니다.
 - **`open -merged`:** 세션에 머지 버전 · 선언 지문 · 처리 조건 · 대상 노드를 남깁니다. `-results`나 이 기계의 이름표와 함께 주면
   거절합니다.
@@ -430,10 +434,30 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
 - **`delta -merged`:** 머지 세션에서 확정한 판정은 `-merged`로 견줍니다. 판정 원장은 판정마다 근거를 센 계산식을 남기므로, 입력이
   다르면 올바른 입력을 알리며 멈춥니다.
 
+#### 자산 스코프 정책 바꾸기
+
+자산 스코프 세션(`pqcaton-scope`)에서 변경을 확정한 뒤, 확정된 파일을 활성화합니다.
+
+```bash
+./bin/pqcaton-decide activate-scope -candidate asset-scope.csv -scope-session scope-session.json -org acme
+```
+
+```bash
+./bin/pqcaton-decide scope-status -org acme
+```
+
+- 기록 저장소에 정책 파일 · 번호 · 승인자(자산 스코프 세션의 검토자) · 시각을 한 줄로 더합니다. 다시 적재하거나 대조하거나 새 회차를
+  열지 않습니다. `-dry-run`은 같은 검사를 하고 아무것도 쓰지 않습니다. 끝나지 않은 파일 저장이 있으면 복구하지 않고 멈춥니다.
+- 첫 정책은 `-adopt`나 `-adopt-none`으로 적습니다. 그 전에는 확정한 정책도 활성화하지 못합니다.
+- 확정한 뒤 손으로 고친 파일이나 세션은 거절합니다.
+- 그때부터 머지는 모든 기록에 새 정책을 적용합니다. 다른 정책으로 연 머지 세션은 확정하지 못합니다. 이미 확정한 세션은 확정된 그대로입니다.
+- 메모나 서식만 다른 파일도 새 활성화로 적지만, 머지와 세션은 그대로입니다.
+- 과거 머지를 옛 정책으로 다시 보려면 보고서가 적어 준 지문을 줍니다: `pqcaton-report -merged -at <순번> -policy <지문>`.
+
 결과 폴더로 이미 연 세션의 입력은 사람이 새 회차를 열 때만 머지로 바뀝니다(v0.37.0부터). 먼저 흡수한 뒤 엽니다.
 
 ```bash
-./bin/pqcaton-decide new-round session.json -decl declaration.json -merged -scope-assets scope-assets.csv -o merged.json -org acme
+./bin/pqcaton-decide new-round session.json -decl declaration.json -merged -o merged.json -org acme
 ```
 
 - 상류 규칙 판 · 자산 스코프 정책 · 조직이 이전 세션과 같아야 하고, 흡수하지 않은 관측이 없어야 합니다. 규칙 판이나 정책이
@@ -448,11 +472,11 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
 쓰지 않기로 정하면 **흡수하기 전에** 반영에서 제외합니다(v0.37.0부터). 관측 번호는 `pqcaton-report -merged`가 알려 줍니다.
 
 ```bash
-./bin/pqcaton-decide exclude-observation 12 -dry-run -scope-assets scope-assets.csv -org acme
+./bin/pqcaton-decide exclude-observation 12 -dry-run -org acme
 ```
 
 ```bash
-./bin/pqcaton-decide exclude-observation 12 -confirm <지문> -operator <이름> -reason <사유> -scope-assets scope-assets.csv -org acme
+./bin/pqcaton-decide exclude-observation 12 -confirm <지문> -operator <이름> -reason <사유> -org acme
 ```
 
 ```bash
@@ -593,14 +617,17 @@ GRANT SELECT, INSERT ON pqcaton_merge_commits TO pqcaton_app;
 3. 소유자가 아닌 롤로 쓰면 그 롤에 새 표의 권한을 줍니다.
 4. 조직마다 `reprocess`를 돌립니다. 먼저 `-dry-run`으로 몇 건을 처리하는지 봅니다.
 5. 「the originals are only in the pqcota history」인 관측이 있으면 그 조직의 `absorb`를 돌립니다. 원문을 채우고 이어서 재처리합니다.
-6. 화면과 예약 작업도 v0.44.0 코어를 쓰는 판으로 올린 뒤에 다시 시작합니다. 열어 둔 머지 세션은 `rereview`합니다.
+6. 지금 쓰는 자산 스코프 정책을 조직마다 한 번 활성 정책으로 적습니다. 정책을 쓰지 않으면 `-adopt <파일>` 자리에 `-adopt-none`을
+   줍니다. 그 전에는 머지의 보고서와 세션이 멈춥니다.
+7. 화면과 예약 작업도 v0.44.0 코어를 쓰는 판으로 올린 뒤에 다시 시작합니다. 열어 둔 머지 세션은 `rereview`합니다.
 
 ```bash
 ./bin/pqcaton-decide prepare-store -org acme
 ```
 
 ```sql
-GRANT SELECT, INSERT ON pqcaton_merge_processed_observations TO pqcaton_app;
+GRANT SELECT, INSERT ON pqcaton_merge_processed_observations, pqcaton_merge_policy_originals,
+  pqcaton_merge_policy_activations TO pqcaton_app;
 -- 조회 전용 롤에는 SELECT만 줍니다
 ```
 
@@ -610,6 +637,10 @@ GRANT SELECT, INSERT ON pqcaton_merge_processed_observations TO pqcaton_app;
 
 ```bash
 ./bin/pqcaton-decide reprocess -org acme
+```
+
+```bash
+./bin/pqcaton-decide activate-scope -adopt scope-assets.csv -operator kim -org acme
 ```
 
 - `reprocess`는 기록 저장소에 보존한 원문으로 관측을 정책 없이 다시 처리합니다. 옛 기록은 고치지 않고 새 기록을 더하며, 조직 하나가
@@ -685,11 +716,11 @@ v0.40.0부터는 흡수할 때 원문을 기록 저장소에 보존하므로, �
 이력으로 복원하고, `PQCOTA_DSN`에는 이력에 적재할 수 있는 계정을 둡니다.
 
 ```bash
-./bin/pqcaton-decide restore-history -org acme -scope-assets scope-assets.csv -dry-run
+./bin/pqcaton-decide restore-history -org acme -dry-run
 ```
 
 ```bash
-./bin/pqcaton-decide restore-history -org acme -scope-assets scope-assets.csv
+./bin/pqcaton-decide restore-history -org acme
 ```
 
 - `-dry-run`은 복원할 관측과 뺄 관측을 적고 아무것도 쓰지 않습니다.
@@ -732,12 +763,13 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO pqcaton_acme;
 ```
 
 ```bash
+./bin/pqcaton-decide activate-scope -adopt scope-assets.csv -operator kim -org acme
 ./bin/pqcaton-decide absorb declaration.json -org acme
-./bin/pqcaton-decide open declaration.json -merged -scope-assets scope-assets.csv -org acme > session.json
+./bin/pqcaton-decide open declaration.json -merged -org acme > session.json
 ```
 
-판정은 처음부터 다시 합니다. 옛 결론은 자동으로 옮기지 않으므로 보관본을 보며 정합니다. 지금 쓰는 정책 파일을 그대로 복사했으면 정책을
-다시 활성화하지 않아도 됩니다.
+판정은 처음부터 다시 합니다. 옛 결론은 자동으로 옮기지 않으므로 보관본을 보며 정합니다. 새 데이터베이스에는 활성 정책이 없으므로 지금 쓰는
+정책을 `-adopt`로 한 번 적습니다(정책이 없으면 `-adopt-none`).
 
 #### 옛 기록 닫기
 

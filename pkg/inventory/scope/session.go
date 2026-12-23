@@ -109,11 +109,16 @@ func NewSession(layers []Layer, base *kscope.AssetPolicy, orgName string) Sessio
 
 // LoadSession — 세션 파일을 읽는다.
 func LoadSession(path string) (Session, error) {
-	var sf Session
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return sf, err
+		return Session{}, err
 	}
+	return DecodeSession(raw)
+}
+
+// DecodeSession — 세션 파일의 바이트를 읽는다. LoadSession이 읽는 것과 같다.
+func DecodeSession(raw []byte) (Session, error) {
+	var sf Session
 	if err := json.Unmarshal(raw, &sf); err != nil {
 		return sf, fmt.Errorf("session file: %w", err)
 	}

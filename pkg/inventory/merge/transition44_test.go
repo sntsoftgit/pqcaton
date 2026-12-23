@@ -21,7 +21,8 @@ import (
 func asV043SQL(schema string) []string {
 	det, com := schema+".pqcaton_merge_detections", schema+".pqcaton_merge_commits"
 	return []string{
-		`DROP TABLE ` + schema + `.pqcaton_merge_processed_observations`,
+		`DROP TABLE ` + schema + `.pqcaton_merge_processed_observations, ` + schema + `.pqcaton_merge_policy_activations, ` + schema +
+			`.pqcaton_merge_policy_originals`,
 		`ALTER TABLE ` + det + ` DROP COLUMN policy_input`,
 		`ALTER TABLE ` + det + ` RENAME COLUMN managed_at_absorb TO managed`,
 		`ALTER TABLE ` + det + ` ALTER COLUMN managed SET NOT NULL`,
@@ -30,6 +31,11 @@ func asV043SQL(schema string) []string {
 		`ALTER TABLE ` + com + ` ADD CONSTRAINT pqcaton_merge_commits_kind_check CHECK (kind IN ('absorb', 'preserve', 'removal',
 			'removal-cancel', 'exclusion', 'exclusion-cancel', 'run-source', 'epoch', 'transition'))`,
 	}
+}
+
+// madeByV044 — v0.43.0에는 없던 표.
+func madeByV044(table string) bool {
+	return table == "pqcaton_merge_processed_observations" || strings.HasPrefix(table, "pqcaton_merge_policy_")
 }
 
 // IC-MG154 — **v0.42.0 · v0.43.0의 표는 표 소유자가 이름만 바꾸어 전환하고, 그 뒤 옛 판의 조회와 쓰기는 모두 막힌다(이슈 #15 결정 3).**
@@ -72,7 +78,7 @@ func TestTransitionFromV043OnPostgres(t *testing.T) {
 	exec(`GRANT USAGE, CREATE ON SCHEMA ` + schema + ` TO ` + ownerRole)
 	exec(`GRANT USAGE ON SCHEMA ` + schema + ` TO ` + writerRole)
 	for _, tb := range merge.TableNames() {
-		if tb != "pqcaton_merge_processed_observations" {
+		if !madeByV044(tb) {
 			exec(`ALTER TABLE ` + schema + `.` + tb + ` OWNER TO ` + ownerRole)
 			exec(`GRANT SELECT, INSERT ON ` + schema + `.` + tb + ` TO ` + writerRole)
 		}

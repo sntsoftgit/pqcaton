@@ -226,6 +226,9 @@ func (a *atStore) CancelExclusion(context.Context, int64, string, string) (Absor
 	return AbsorbExclusion{}, ErrReplayReadOnly
 }
 func (a *atStore) RecordEpoch(context.Context, Epoch) error { return ErrReplayReadOnly }
+func (a *atStore) ActivatePolicy(context.Context, ActivationInput) (PolicyActivation, bool, error) {
+	return PolicyActivation{}, false, ErrReplayReadOnly
+}
 
 // TimelineCommit — 타임라인에 싣는 장부 줄: 번호 · 종류 · 더한 행 수 · 기록 시각과 그 줄이 더한 기록의 대상([Rows.TargetsOf]).
 type TimelineCommit struct {

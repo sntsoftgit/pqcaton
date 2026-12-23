@@ -56,7 +56,7 @@ func TestMergedReport(t *testing.T) {
 	d := decl.Declaration{Scope: []string{"web-01"}, Nodes: []decl.Node{{Name: "web-01"}}}
 	t.Setenv(upstream.DSNEnv, "")
 	t.Setenv(decision.DSNEnv, "")
-	if _, err := buildMerged(d, nil, "local", ""); err == nil ||
+	if _, _, err := buildMerged(d, policyArgs{}, "local", ""); err == nil ||
 		!strings.Contains(err.Error(), upstream.DSNEnv) || !strings.Contains(err.Error(), decision.DSNEnv) {
 		t.Fatalf("both missing settings should be named: %v", err)
 	}
@@ -72,6 +72,7 @@ func TestMergedReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	activate(t, st, nil)
 	oh, os_ := openMergedHistory, openMergedStore
 	t.Cleanup(func() { openMergedHistory, openMergedStore = oh, os_ })
 	openMergedHistory = func(string, string) (mergedHistory, error) { return memHistory{led}, nil }
@@ -91,7 +92,7 @@ func TestMergedReport(t *testing.T) {
 	if err != nil || len(obs) != 1 {
 		t.Fatalf("observations %v %v", obs, err)
 	}
-	r, err := buildMerged(d, nil, "local", "")
+	r, _, err := buildMerged(d, policyArgs{}, "local", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +100,7 @@ func TestMergedReport(t *testing.T) {
 		t.Fatalf("the report must not absorb: %+v", rows.Absorptions)
 	}
 	var out bytes.Buffer
-	printMerged(&out, r, "local", "/etc/pqcaton/asset-scope.csv", "declaration.json")
+	printMerged(&out, r, activeIn(t, st), "local", "declaration.json")
 	got := out.String()
 	for _, want := range []string{
 		"not absorbed yet",
@@ -114,7 +115,7 @@ func TestMergedReport(t *testing.T) {
 	if strings.Contains(got, "s3cret") || strings.Contains(got, "db.internal") {
 		t.Fatalf("the connection string leaked:\n%s", got)
 	}
-	if _, err := buildMerged(decl.Declaration{Org: "another"}, nil, "local", ""); !errors.Is(err, report.ErrMergeOrg) {
+	if _, _, err := buildMerged(decl.Declaration{Org: "another"}, policyArgs{}, "local", ""); !errors.Is(err, report.ErrMergeOrg) {
 		t.Fatalf("a declaration of another organization: %v", err)
 	}
 }
@@ -191,17 +192,22 @@ func TestMergedReportShowsUnprocessedResults(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		raw, err := os.ReadFile(pP.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		activate(t, st, raw)
 		openMergedHistory = func(string, string) (mergedHistory, error) { return memHistory{led}, nil }
 		openMergedStore = func(context.Context, string, org.ID) (mergedStore, error) { return memMerge{st}, nil }
 	}
 	report := func(pol merge.Policy) string {
 		t.Helper()
-		r, err := buildMerged(d, pol.Policy, "local", "")
+		r, active, err := buildMerged(d, policyArgs{file: pol.Path}, "local", "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		var out bytes.Buffer
-		printMerged(&out, r, "local", pol.Path, "declaration.json")
+		printMerged(&out, r, active, "local", "declaration.json")
 		return out.String()
 	}
 
@@ -249,7 +255,7 @@ func TestMergedReportPrintsExclusions(t *testing.T) {
 		AbsorbExclusions: []merge.ExclusionStatus{status(1, 4, merge.StandInJudgment{State: merge.StandInLimited, Why: merge.StandWhyPartialUnknown})},
 		PrunedExclusions: []merge.ExclusionStatus{status(2, 3, merge.StandInJudgment{State: merge.StandInNone, Why: merge.StandWhyNoLater})}}}}}
 	var out bytes.Buffer
-	printMerged(&out, r, "local", "", "declaration.json")
+	printMerged(&out, r, &merge.ActivePolicy{}, "local", "declaration.json")
 	got := out.String()
 	for _, want := range []string{"1 in the pqcota history, 1 pruned since", "observation 4: no-matching-policy", "observation 3 (pruned)",
 		"the policy file is lost", "[when excluded: none, no-later-result]", "except the excluded ones above"} {
@@ -286,6 +292,7 @@ func TestMergedReportOnAReplacedHistory(t *testing.T) {
 		}
 		return h
 	}
+	activate(t, st, nil)
 	first := history1(1700000100)
 	if _, err := (&merge.Absorber{Store: st, Ledger: first}).AbsorbNode(context.Background(), "web-01"); err != nil {
 		t.Fatal(err)
@@ -296,20 +303,20 @@ func TestMergedReportOnAReplacedHistory(t *testing.T) {
 	openMergedHistory = func(_, _ string) (mergedHistory, error) { return memHistory{use}, nil }
 	openMergedStore = func(context.Context, string, org.ID) (mergedStore, error) { return memMerge{st}, nil }
 	d := decl.Declaration{Scope: []string{"web-01"}, Nodes: []decl.Node{{Name: "web-01"}}}
-	if _, err := buildMerged(d, nil, "local", ""); err != nil {
+	if _, _, err := buildMerged(d, policyArgs{}, "local", ""); err != nil {
 		t.Fatalf("the history it was absorbed from: %v", err)
 	}
-	want, err := buildMerged(d, nil, "local", "")
+	want, _, err := buildMerged(d, policyArgs{}, "local", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	use = history1(1700000900)
-	r, err := buildMerged(d, nil, "local", "")
+	r, _, err := buildMerged(d, policyArgs{}, "local", "")
 	if err != nil || r.UpstreamCheck().Class() != "history-mismatch" || r.Merge.Version != want.Merge.Version {
 		t.Fatalf("a replaced history: %v", err)
 	}
 	var out bytes.Buffer
-	printMerged(&out, r, "local", "", "declaration.json")
+	printMerged(&out, r, activeIn(t, st), "local", "declaration.json")
 	if got := out.String(); !strings.Contains(got, "could not be checked in the pqcota history (history-mismatch") ||
 		!strings.Contains(got, "observation 1 is recorded for node web-01") || strings.Contains(got, "s3cret") ||
 		strings.Contains(got, "every observation of the target nodes") {

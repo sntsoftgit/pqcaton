@@ -71,12 +71,13 @@ not replace an earlier JVM observation. Put the two connections in `PQCOTA_DSN` 
 (pqcaton record store) ([environment variables](environment-variables.md)). Filling in the judgments between `open` and `close` is the same as above.
 
 ```bash
+./bin/pqcaton-decide activate-scope -adopt scope-assets.csv -operator kim -org acme   # once per organization; -adopt-none without a policy
 ./bin/pqcaton-decide absorb declaration.json -org acme
-PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme declaration.json
-./bin/pqcaton-decide open declaration.json -merged -scope-assets scope-assets.csv -org acme > session.json
-./bin/pqcaton-decide rereview session.json -decl declaration.json -scope-assets scope-assets.csv -org acme
-./bin/pqcaton-decide close session.json -decl declaration.json -scope-assets scope-assets.csv -o plan.json -judgments judgments.jsonl -org acme
-./bin/pqcaton-decide delta judgments.jsonl declaration.json -merged -scope-assets scope-assets.csv -org acme
+./bin/pqcaton-report -merged -org acme declaration.json
+./bin/pqcaton-decide open declaration.json -merged -org acme > session.json
+./bin/pqcaton-decide rereview session.json -decl declaration.json -org acme
+./bin/pqcaton-decide close session.json -decl declaration.json -o plan.json -judgments judgments.jsonl -org acme
+./bin/pqcaton-decide delta judgments.jsonl declaration.json -merged -org acme
 ```
 
 - **`absorb`:** absorbs the observations of the nodes that link to the declaration. From v0.44.0 it records every asset without applying
@@ -84,11 +85,14 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
   detections. An old observation ingested without a source (before upstream v0.21.0) keeps the assets and communications left
   in its snapshot as "unverifiable" evidence. Each node's line counts newly absorbed,
   already absorbed and not reproduced observations, with the reasons.
-- **The asset-scope policy:** the report, sessions and finalizing apply the current policy (`-scope-assets`, or `PQCATON_SCOPE_ASSETS`
-  for the report) when they read the merge. Changing the policy needs no loading or absorbing again (from v0.44.0).
+- **The asset-scope policy:** the report, sessions and finalizing apply the **active policy** recorded in the record store when they read
+  the merge (from v0.44.0). `activate-scope -adopt` records the first one. Until then these commands stop; absorbing works. Changing the
+  policy needs no loading or absorbing again (see [Changing the asset-scope policy](#changing-the-asset-scope-policy)).
 - **`pqcaton-report -merged`:** only reads the merge; it does not absorb.
 - **`open -merged`:** the session records the merge version, the declaration digest, the processing conditions and the nodes. It is
   refused together with `-results` or a label for this machine.
+- A policy file given to these commands (`-scope-assets`, or `PQCATON_SCOPE_ASSETS` for the report) does not choose the policy. It is only
+  checked against the active one, and a different policy stops the command.
 - **`rereview`:** reconciles the same session again after the merge changed. Only items whose basis is the same keep their
   conclusion, and any change removes the signature.
 - **`close`:** a merged session needs `-decl`, and is finalized only when the merge, rebuilt, matches the session. Otherwise it says
@@ -97,11 +101,34 @@ PQCATON_SCOPE_ASSETS=scope-assets.csv ./bin/pqcaton-report -merged -org acme dec
 - **`delta -merged`:** judgments finalized from a merged session are compared with `-merged`. The judgment ledger records the rule each
   judgment's basis was counted with, so a mismatched input stops with the right one named.
 
+#### Changing the asset-scope policy
+
+Finalize the change in an asset scope session (`pqcaton-scope`), then activate the finalized file:
+
+```bash
+./bin/pqcaton-decide activate-scope -candidate asset-scope.csv -scope-session scope-session.json -org acme
+```
+
+```bash
+./bin/pqcaton-decide scope-status -org acme
+```
+
+- It adds one line to the record store: the policy file, its number, who approved it (the reviewer of the asset scope session) and when.
+  Nothing is loaded, reconciled or opened again. `-dry-run` checks the same and writes nothing. If a save to these files has not
+  finished, it does not recover it and stops.
+- The first policy is recorded with `-adopt` or `-adopt-none`. Before that a finalized policy is not activated either.
+- A file or session changed by hand after finalizing is refused.
+- The merge applies the new policy to every record from then on. A merged session opened under another policy is not finalized. One
+  already finalized stays finalized.
+- A file that differs only in notes or layout is recorded as a new activation, but the merge and the sessions stay as they were.
+- A past merge can be replayed under an earlier policy with its digest, printed by the report:
+  `pqcaton-report -merged -at <commit> -policy <digest>`.
+
 A session already opened from a results folder changes its input to the merge only in a new round, opened by a person (from v0.37.0).
 Absorb first, then:
 
 ```bash
-./bin/pqcaton-decide new-round session.json -decl declaration.json -merged -scope-assets scope-assets.csv -o merged.json -org acme
+./bin/pqcaton-decide new-round session.json -decl declaration.json -merged -o merged.json -org acme
 ```
 
 - The upstream ruleset, the asset-scope policy and the organization must be the same as the old session's, and no observation may be
@@ -116,11 +143,11 @@ An observation that cannot be reproduced, because it was ingested under another 
 `pqcaton-report -merged` lists the observation numbers.
 
 ```bash
-./bin/pqcaton-decide exclude-observation 12 -dry-run -scope-assets scope-assets.csv -org acme
+./bin/pqcaton-decide exclude-observation 12 -dry-run -org acme
 ```
 
 ```bash
-./bin/pqcaton-decide exclude-observation 12 -confirm <fingerprint> -operator <name> -reason <text> -scope-assets scope-assets.csv -org acme
+./bin/pqcaton-decide exclude-observation 12 -confirm <fingerprint> -operator <name> -reason <text> -org acme
 ```
 
 ```bash
@@ -265,11 +292,13 @@ absorbed are reprocessed once. Go in this order:
 2. Install the v0.44.0 commands and run **v0.44.0's** `prepare-store` with the connection of the owner of the merge tables. Coming
    straight from v0.41.0 or earlier it also does the transition of v0.42.0, which needs a superuser's connection, or an owner with
    `BYPASSRLS`.
-3. A role that is not the owner needs the rights on the new table.
+3. A role that is not the owner needs the rights on the new tables.
 4. Run `reprocess` for each organization. Look at what it will process with `-dry-run` first.
 5. If it reports observations whose originals are only in the pqcota history, run `absorb` for that organization: it fills in the
    originals and reprocesses them.
-6. Upgrade the screen and scheduled jobs to a version that uses the v0.44.0 core, and only then resume them. Open merged sessions need
+6. Record the asset-scope policy in use as the active policy, once for each organization. If none is used, give `-adopt-none` in place of
+   `-adopt <file>`. Until then the report and the sessions on the merge stop.
+7. Upgrade the screen and scheduled jobs to a version that uses the v0.44.0 core, and only then resume them. Open merged sessions need
    a `rereview`.
 
 ```bash
@@ -277,7 +306,8 @@ absorbed are reprocessed once. Go in this order:
 ```
 
 ```sql
-GRANT SELECT, INSERT ON pqcaton_merge_processed_observations TO pqcaton_app;
+GRANT SELECT, INSERT ON pqcaton_merge_processed_observations, pqcaton_merge_policy_originals,
+  pqcaton_merge_policy_activations TO pqcaton_app;
 -- a read-only role needs SELECT only
 ```
 
@@ -287,6 +317,10 @@ GRANT SELECT, INSERT ON pqcaton_merge_processed_observations TO pqcaton_app;
 
 ```bash
 ./bin/pqcaton-decide reprocess -org acme
+```
+
+```bash
+./bin/pqcaton-decide activate-scope -adopt scope-assets.csv -operator kim -org acme
 ```
 
 - `reprocess` processes the observations again without a policy, from the originals kept in the record store. It adds records and
@@ -371,11 +405,11 @@ From v0.40.0 absorbing keeps the originals in the record store, so a lost pqcota
 history before loading anything new, with a `PQCOTA_DSN` account that can load into the history.
 
 ```bash
-./bin/pqcaton-decide restore-history -org acme -scope-assets scope-assets.csv -dry-run
+./bin/pqcaton-decide restore-history -org acme -dry-run
 ```
 
 ```bash
-./bin/pqcaton-decide restore-history -org acme -scope-assets scope-assets.csv
+./bin/pqcaton-decide restore-history -org acme
 ```
 
 - `-dry-run` lists what would be restored and what is left out, and writes nothing.
@@ -419,12 +453,13 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO pqcaton_acme;
 ```
 
 ```bash
+./bin/pqcaton-decide activate-scope -adopt scope-assets.csv -operator kim -org acme
 ./bin/pqcaton-decide absorb declaration.json -org acme
-./bin/pqcaton-decide open declaration.json -merged -scope-assets scope-assets.csv -org acme > session.json
+./bin/pqcaton-decide open declaration.json -merged -org acme > session.json
 ```
 
-Every item is judged again. Earlier conclusions are not carried over; use the kept copy for reference. If the policy file in use was copied as
-it is, the policy does not need to be activated again.
+Every item is judged again. Earlier conclusions are not carried over; use the kept copy for reference. The new database has no active policy,
+so the policy in use is recorded once with `-adopt` (or `-adopt-none`).
 
 #### Closing the old records
 

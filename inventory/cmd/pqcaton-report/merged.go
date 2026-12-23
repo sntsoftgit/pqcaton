@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/scope"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
@@ -71,26 +70,58 @@ func upstreamNote(c merge.UpstreamCheck) string {
 	return c.Err.Error()
 }
 
-// buildMerged — 두 저장소를 열고 머지 기반 보고서를 만든다. 오류에는 연결 정보를 싣지 않는다.
-func buildMerged(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstreamOrg string) (*report.Result, error) {
+// policyArgs — 정책에 관한 입력. 머지의 정책은 활성화 기록이 정한다(이슈 #15).
+type policyArgs struct {
+	file   string // PQCATON_SCOPE_ASSETS. 정책을 고르지 않는다: 활성 정책과 같은지만 본다
+	digest string // -policy: 재현에 쓸, 전에 활성화한 정책의 적용 지문. 비면 활성 정책
+}
+
+// policy — 쓸 정책과, 지금의 활성 정책. digest를 주지 않으면 둘이 같다.
+func (a policyArgs) policy(ctx context.Context, st merge.Store) (use, active *merge.ActivePolicy, err error) {
+	if active, err = merge.ActiveFor(ctx, st, a.file); err != nil || a.digest == "" {
+		return active, active, err
+	}
+	use, err = merge.ActivatedAs(ctx, st, a.digest)
+	return use, active, err
+}
+
+// buildMerged — 두 저장소를 열고 활성 정책으로 머지 기반 보고서를 만든다. 오류에는 연결 정보를 싣지 않는다.
+func buildMerged(d decl.Declaration, pol policyArgs, orgName, upstreamOrg string) (*report.Result, *merge.ActivePolicy, error) {
 	var r *report.Result
+	var use *merge.ActivePolicy
 	err := withStores(d, orgName, upstreamOrg, func(st mergedStore, hist mergedHistory) error {
+		ctx := context.Background()
 		var err error
-		r, err = report.BuildMerged(context.Background(), st, hist, d, policy)
+		if use, _, err = pol.policy(ctx, st); err != nil {
+			return err
+		}
+		r, err = report.BuildMerged(ctx, st, hist, d, use.Policy)
 		return err
 	})
-	return r, err
+	return r, use, err
+}
+
+// replayed — 재현한 보고서와 그것이 쓴 정책, 지금 머지와의 견줌(못 견주었으면 그 까닭).
+type replayed struct {
+	r           *report.Result
+	policy      *merge.ActivePolicy
+	diff        report.ReplayDiff
+	notCompared string
 }
 
 // buildReplay — 순번 at의 머지를 재현한 보고서(이슈 #13). **기록 저장소만 연다**(결정 2): PQCOTA_DSN이 없어도 된다. 최신 칸이면
 // 지금 머지와 견주는데, 지금 머지는 이력을 읽어 만들므로 PQCOTA_DSN이 있고 이력을 열 수 있을 때만 견준다. 못 견주면 그 까닭을 남긴다.
-func buildReplay(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstreamOrg string, from, at int64, transition *int64) (*report.Result, report.ReplayDiff, string, error) {
-	var r *report.Result
-	var diff report.ReplayDiff
-	var notCompared string
+func buildReplay(d decl.Declaration, pol policyArgs, orgName, upstreamOrg string, from, at int64, transition *int64) (replayed, error) {
+	var out replayed
 	err := withRecordStore(d, orgName, func(st mergedStore) error {
 		ctx := context.Background()
-		var err error
+		use, active, err := pol.policy(ctx, st)
+		if err != nil {
+			return err
+		}
+		policy := use.Policy
+		out.policy = use
+		var r *report.Result
 		if transition != nil {
 			r, err = report.BuildReplayRangeAt(ctx, st, d, policy, from, at, *transition)
 		} else {
@@ -99,12 +130,17 @@ func buildReplay(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstrea
 		if err != nil {
 			return err
 		}
+		out.r = r
 		// 지금 머지와 견주는 것은 처음부터의 최신 칸뿐이다(구간 재현은 지금 머지와 견줄 대상이 아니다).
 		if r.Replay.At != r.Replay.Head || r.Replay.From != 1 {
 			return nil
 		}
+		if use.Digest != active.Digest {
+			out.notCompared = "the replay uses " + use.Digest + ", which is not the active policy"
+			return nil
+		}
 		if transition != nil {
-			notCompared = "the replay is fixed to reprocessing commit " + fmt.Sprint(*transition)
+			out.notCompared = "the replay is fixed to reprocessing commit " + fmt.Sprint(*transition)
 			return nil
 		}
 		uorg, err := upstream.OrgFor(upstreamOrg, orgName)
@@ -112,12 +148,12 @@ func buildReplay(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstrea
 			return err
 		}
 		if os.Getenv(upstream.DSNEnv) == "" {
-			notCompared = upstream.DSNEnv + " is not set"
+			out.notCompared = upstream.DSNEnv + " is not set"
 			return nil
 		}
 		hist, err := openMergedHistory(os.Getenv(upstream.DSNEnv), uorg)
 		if err != nil {
-			notCompared = "the pqcota history could not be opened: " + upstream.Classify(err)
+			out.notCompared = "the pqcota history could not be opened: " + upstream.Classify(err)
 			return nil
 		}
 		defer hist.Close()
@@ -126,22 +162,35 @@ func buildReplay(d decl.Declaration, policy *scope.AssetPolicy, orgName, upstrea
 			return err
 		}
 		if c := cur.UpstreamCheck(); !c.Checked {
-			notCompared = "the latest merge could not check the pqcota history (" + c.Class() + ")"
+			out.notCompared = "the latest merge could not check the pqcota history (" + c.Class() + ")"
 			return nil
 		}
-		diff = report.CompareReplay(r, cur)
-		notCompared = diff.NotCompared
+		// 장부 순번이 그대로여도 그 사이에 다른 정책이 활성화되었으면 cur은 지금 머지가 아니다. cur을 만든 뒤에 본다.
+		now, err := merge.Active(ctx, st)
+		if err != nil {
+			return err
+		}
+		if now.Digest != use.Digest {
+			out.notCompared = fmt.Sprintf("the active policy changed to %s (activation %d) after the replay was made", now.Digest, now.Seq)
+			return nil
+		}
+		out.diff = report.CompareReplay(r, cur)
+		out.notCompared = out.diff.NotCompared
 		return nil
 	})
-	return r, diff, notCompared, err
+	return out, err
 }
 
 // buildTimeline — 머지 타임라인 한 쪽. 기록 저장소만 연다.
-func buildTimeline(d decl.Declaration, policy *scope.AssetPolicy, orgName string, before int64, limit int) (*merge.Timeline, error) {
+func buildTimeline(d decl.Declaration, pol policyArgs, orgName string, before int64, limit int) (*merge.Timeline, error) {
 	var t *merge.Timeline
 	err := withRecordStore(d, orgName, func(st mergedStore) error {
-		var err error
-		t, err = report.TimelineOf(context.Background(), st, d, policy, before, limit)
+		ctx := context.Background()
+		use, _, err := pol.policy(ctx, st)
+		if err != nil {
+			return err
+		}
+		t, err = report.TimelineOf(ctx, st, d, use.Policy, before, limit)
 		return err
 	})
 	return t, err
@@ -210,10 +259,14 @@ func withStores(d decl.Declaration, orgName, upstreamOrg string, f func(mergedSt
 // storeError — 이 리포의 패키지가 만든 문장은 그대로, 드라이버 오류는 연결 정보 없는 분류로.
 func storeError(err error) error {
 	for _, known := range []error{merge.ErrSchemaNotReady, merge.ErrSchemaNeedsTransition, merge.ErrReplaySeq, merge.ErrInvalid, merge.ErrOrgMismatch, merge.ErrHistoryChanged, merge.ErrHistoryMismatch,
-		report.ErrMergeOrg, decision.ErrRLSInert, org.ErrEmpty} {
+		report.ErrMergeOrg, decision.ErrRLSInert, org.ErrEmpty, merge.ErrNoActivePolicy, merge.ErrPolicyFileDiffers, merge.ErrPolicyNotActivated,
+		merge.ErrPreservedCorrupt} {
 		if errors.Is(err, known) {
 			return err
 		}
+	}
+	if f := (*merge.PolicyFileError)(nil); errors.As(err, &f) {
+		return err
 	}
 	if errors.Is(err, merge.ErrQueryFailed) {
 		return fmt.Errorf("%w: %s", merge.ErrQueryFailed, upstream.Classify(err))
@@ -222,7 +275,7 @@ func storeError(err error) error {
 }
 
 // printMerged — 머지 기반 보고서에만 있는 절: 확인 못 함의 나눔, 과거 검출 · 미선언, 흡수 안내.
-func printMerged(w io.Writer, r *report.Result, orgName, policyPath, declPath string) {
+func printMerged(w io.Writer, r *report.Result, pol *merge.ActivePolicy, orgName, declPath string) {
 	fmt.Fprintln(w, "\n──────── ④ From the merge — what the latest results no longer show ────────")
 	plain, unconfirmed := r.UnobservedSplit()
 	fmt.Fprintf(w, "  UNOBSERVED %d = not seen %d + seen only in earlier results %d (could not be confirmed now; still to be judged)\n",
@@ -268,7 +321,7 @@ func printMerged(w io.Writer, r *report.Result, orgName, policyPath, declPath st
 			}
 		}
 	}
-	printPolicy(w, r, policyPath)
+	printPolicy(w, r, pol)
 	printExclusions(w, r)
 	printUnprocessed(w, r)
 	printUnmigrated(w, r)
@@ -314,16 +367,17 @@ func printMerged(w io.Writer, r *report.Result, orgName, policyPath, declPath st
 
 // printPolicy — 관리 · 제외를 정한 정책과, 그 정책을 적용하지 못한 것(이슈 #15): 재처리하지 않은 관측, 출처 없는 옛 관측에서 적재할 때
 // 빠진 자산.
-func printPolicy(w io.Writer, r *report.Result, policyPath string) {
+func printPolicy(w io.Writer, r *report.Result, pol *merge.ActivePolicy) {
 	if r.Merge == nil {
 		return
 	}
 	m := r.Merge.Merged
-	if policyPath == "" {
-		policyPath = "none"
+	what := "file " + short(pol.FileSHA256)
+	if pol.FileSHA256 == "" {
+		what = "no policy"
 	}
-	fmt.Fprintf(w, "\n  asset-scope policy: %s (%s), applied now to every record; not the policy the observations were loaded under\n",
-		policyPath, short(m.PolicyDigest))
+	fmt.Fprintf(w, "\n  asset-scope policy: %s, activation %d (%s, approved by %s, %s), applied now to every record; not the policy the observations were loaded under\n",
+		m.PolicyDigest, pol.Seq, what, pol.Approver, pol.ActivatedAt.Format(time.RFC3339))
 	if n := len(m.Unreprocessed); n > 0 {
 		fmt.Fprintf(w, "  ⚠ %d observation(s) absorbed before v0.44.0 are not reprocessed yet: assets the policy left out then may be missing or of unknown "+
 			"management, and a session opened from this merge cannot be finalized. Run pqcaton-decide reprocess (or absorb, if the originals are "+
@@ -426,8 +480,8 @@ func printUnmigrated(w io.Writer, r *report.Result) {
 }
 
 // printReplay — 재현 보고서의 머리말(이슈 #13): 어느 순번의 머지인지, 무엇을 읽지 않았는지, 최신 칸이면 지금 머지와의 차이.
-func printReplay(w io.Writer, r *report.Result, diff report.ReplayDiff, notCompared string) {
-	rv := r.Replay
+func printReplay(w io.Writer, x replayed) {
+	rv, diff, notCompared := x.r.Replay, x.diff, x.notCompared
 	if rv.From > 1 {
 		fmt.Fprintf(w, "\n──────── ⑤ Replay — the merge of commits %d to %d (the ledger ends at %d) ────────\n", rv.From, rv.At, rv.Head)
 		f := rv.FromCommit
