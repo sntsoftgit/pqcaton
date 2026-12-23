@@ -1,0 +1,26 @@
+{"ev":"open","run":"l3-check","seq":0}
+{"seq":1,"run":"l3-check","ev":"ready"}
+{"seq":2,"run":"l3-check","ev":"begin","check":true}
+{"seq":3,"run":"l3-check","ev":"play","play":"63b13ff1-decf-fd48-7375-000000000002","hosts":["pay-db"]}
+{"seq":4,"run":"l3-check","ev":"task","play":"63b13ff1-decf-fd48-7375-000000000002","task":"63b13ff1-decf-fd48-7375-00000000000d","name":"Gathering Facts"}
+{"seq":5,"run":"l3-check","ev":"start","host":"pay-db","task":"63b13ff1-decf-fd48-7375-00000000000d"}
+{"seq":6,"run":"l3-check","ev":"result","host":"pay-db","task":"63b13ff1-decf-fd48-7375-00000000000d","status":"ok"}
+{"seq":7,"run":"l3-check","ev":"task","play":"63b13ff1-decf-fd48-7375-000000000002","task":"63b13ff1-decf-fd48-7375-000000000004","name":"staging directory"}
+{"seq":8,"run":"l3-check","ev":"start","host":"pay-db","task":"63b13ff1-decf-fd48-7375-000000000004"}
+{"seq":9,"run":"l3-check","ev":"result","host":"pay-db","task":"63b13ff1-decf-fd48-7375-000000000004","status":"changed"}
+{"seq":10,"run":"l3-check","ev":"task","play":"63b13ff1-decf-fd48-7375-000000000002","task":"63b13ff1-decf-fd48-7375-000000000005","name":"config directory"}
+{"seq":11,"run":"l3-check","ev":"start","host":"pay-db","task":"63b13ff1-decf-fd48-7375-000000000005"}
+{"seq":12,"run":"l3-check","ev":"result","host":"pay-db","task":"63b13ff1-decf-fd48-7375-000000000005","status":"changed"}
+{"seq":13,"run":"l3-check","ev":"task","play":"63b13ff1-decf-fd48-7375-000000000002","task":"63b13ff1-decf-fd48-7375-000000000006","name":"① deactivate (pre) (from the plan)"}
+{"seq":14,"run":"l3-check","ev":"start","host":"pay-db","task":"63b13ff1-decf-fd48-7375-000000000006"}
+{"seq":15,"run":"l3-check","ev":"result","host":"pay-db","task":"63b13ff1-decf-fd48-7375-000000000006","status":"skipped","skip":"check_mode"}
+{"seq":16,"run":"l3-check","ev":"task","play":"63b13ff1-decf-fd48-7375-000000000002","task":"63b13ff1-decf-fd48-7375-000000000007","name":"place the config fragment (/etc/pqcota/openssl-pqc.cnf)"}
+{"seq":17,"run":"l3-check","ev":"start","host":"pay-db","task":"63b13ff1-decf-fd48-7375-000000000007"}
+{"seq":18,"run":"l3-check","ev":"result","host":"pay-db","task":"63b13ff1-decf-fd48-7375-000000000007","status":"changed"}
+{"seq":19,"run":"l3-check","ev":"task","play":"63b13ff1-decf-fd48-7375-000000000002","task":"63b13ff1-decf-fd48-7375-000000000008","name":"② activate (from the plan)"}
+{"seq":20,"run":"l3-check","ev":"start","host":"pay-db","task":"63b13ff1-decf-fd48-7375-000000000008"}
+{"seq":21,"run":"l3-check","ev":"result","host":"pay-db","task":"63b13ff1-decf-fd48-7375-000000000008","status":"skipped","skip":"check_mode"}
+{"seq":22,"run":"l3-check","ev":"task","play":"63b13ff1-decf-fd48-7375-000000000002","task":"63b13ff1-decf-fd48-7375-000000000009","name":"③ restart (from the plan)"}
+{"seq":23,"run":"l3-check","ev":"start","host":"pay-db","task":"63b13ff1-decf-fd48-7375-000000000009"}
+{"seq":24,"run":"l3-check","ev":"result","host":"pay-db","task":"63b13ff1-decf-fd48-7375-000000000009","status":"skipped","skip":"check_mode"}
+{"seq":25,"run":"l3-check","ev":"end"}

@@ -1,0 +1,17 @@
+{"ev":"open","run":"l2-recheck","seq":0}
+{"seq":1,"run":"l2-recheck","ev":"ready"}
+{"seq":2,"run":"l2-recheck","ev":"begin","check":true}
+{"seq":3,"run":"l2-recheck","ev":"play","play":"bd1d9971-2186-56d9-5635-000000000002","hosts":["pay-db"]}
+{"seq":4,"run":"l2-recheck","ev":"task","play":"bd1d9971-2186-56d9-5635-000000000002","task":"bd1d9971-2186-56d9-5635-00000000000a","name":"Gathering Facts"}
+{"seq":5,"run":"l2-recheck","ev":"start","host":"pay-db","task":"bd1d9971-2186-56d9-5635-00000000000a"}
+{"seq":6,"run":"l2-recheck","ev":"result","host":"pay-db","task":"bd1d9971-2186-56d9-5635-00000000000a","status":"ok"}
+{"seq":7,"run":"l2-recheck","ev":"task","play":"bd1d9971-2186-56d9-5635-000000000002","task":"bd1d9971-2186-56d9-5635-000000000004","name":"staging directory"}
+{"seq":8,"run":"l2-recheck","ev":"start","host":"pay-db","task":"bd1d9971-2186-56d9-5635-000000000004"}
+{"seq":9,"run":"l2-recheck","ev":"result","host":"pay-db","task":"bd1d9971-2186-56d9-5635-000000000004","status":"ok"}
+{"seq":10,"run":"l2-recheck","ev":"task","play":"bd1d9971-2186-56d9-5635-000000000002","task":"bd1d9971-2186-56d9-5635-000000000005","name":"config directory"}
+{"seq":11,"run":"l2-recheck","ev":"start","host":"pay-db","task":"bd1d9971-2186-56d9-5635-000000000005"}
+{"seq":12,"run":"l2-recheck","ev":"result","host":"pay-db","task":"bd1d9971-2186-56d9-5635-000000000005","status":"ok"}
+{"seq":13,"run":"l2-recheck","ev":"task","play":"bd1d9971-2186-56d9-5635-000000000002","task":"bd1d9971-2186-56d9-5635-000000000006","name":"place the config fragment (/etc/pqcota/openssl-pqc.cnf)"}
+{"seq":14,"run":"l2-recheck","ev":"start","host":"pay-db","task":"bd1d9971-2186-56d9-5635-000000000006"}
+{"seq":15,"run":"l2-recheck","ev":"result","host":"pay-db","task":"bd1d9971-2186-56d9-5635-000000000006","status":"ok"}
+{"seq":16,"run":"l2-recheck","ev":"end"}

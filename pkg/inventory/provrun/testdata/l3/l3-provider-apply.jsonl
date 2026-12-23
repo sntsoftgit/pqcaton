@@ -1,0 +1,35 @@
+{"ev":"open","run":"l3-provider-apply","seq":0}
+{"seq":1,"run":"l3-provider-apply","ev":"ready"}
+{"seq":2,"run":"l3-provider-apply","ev":"begin","check":false}
+{"seq":3,"run":"l3-provider-apply","ev":"play","play":"5d03ed05-d186-bc55-d2de-000000000002","hosts":["pay-db"]}
+{"seq":4,"run":"l3-provider-apply","ev":"task","play":"5d03ed05-d186-bc55-d2de-000000000002","task":"5d03ed05-d186-bc55-d2de-000000000010","name":"Gathering Facts"}
+{"seq":5,"run":"l3-provider-apply","ev":"start","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-000000000010"}
+{"seq":6,"run":"l3-provider-apply","ev":"result","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-000000000010","status":"ok"}
+{"seq":7,"run":"l3-provider-apply","ev":"task","play":"5d03ed05-d186-bc55-d2de-000000000002","task":"5d03ed05-d186-bc55-d2de-000000000004","name":"staging directory"}
+{"seq":8,"run":"l3-provider-apply","ev":"start","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-000000000004"}
+{"seq":9,"run":"l3-provider-apply","ev":"result","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-000000000004","status":"changed"}
+{"seq":10,"run":"l3-provider-apply","ev":"task","play":"5d03ed05-d186-bc55-d2de-000000000002","task":"5d03ed05-d186-bc55-d2de-000000000005","name":"config directory"}
+{"seq":11,"run":"l3-provider-apply","ev":"start","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-000000000005"}
+{"seq":12,"run":"l3-provider-apply","ev":"result","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-000000000005","status":"changed"}
+{"seq":13,"run":"l3-provider-apply","ev":"task","play":"5d03ed05-d186-bc55-d2de-000000000002","task":"5d03ed05-d186-bc55-d2de-000000000006","name":"① deactivate (pre) (from the plan)"}
+{"seq":14,"run":"l3-provider-apply","ev":"start","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-000000000006"}
+{"seq":15,"run":"l3-provider-apply","ev":"result","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-000000000006","status":"changed"}
+{"seq":16,"run":"l3-provider-apply","ev":"task","play":"5d03ed05-d186-bc55-d2de-000000000002","task":"5d03ed05-d186-bc55-d2de-000000000007","name":"stage the provider module (oqsprovider)"}
+{"seq":17,"run":"l3-provider-apply","ev":"start","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-000000000007"}
+{"seq":18,"run":"l3-provider-apply","ev":"result","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-000000000007","status":"changed"}
+{"seq":19,"run":"l3-provider-apply","ev":"task","play":"5d03ed05-d186-bc55-d2de-000000000002","task":"5d03ed05-d186-bc55-d2de-000000000008","name":"verify the provider module sha256 (oqsprovider)"}
+{"seq":20,"run":"l3-provider-apply","ev":"start","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-000000000008"}
+{"seq":21,"run":"l3-provider-apply","ev":"result","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-000000000008","status":"ok"}
+{"seq":22,"run":"l3-provider-apply","ev":"task","play":"5d03ed05-d186-bc55-d2de-000000000002","task":"5d03ed05-d186-bc55-d2de-000000000009","name":"stop on sha256 mismatch"}
+{"seq":23,"run":"l3-provider-apply","ev":"start","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-000000000009"}
+{"seq":24,"run":"l3-provider-apply","ev":"result","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-000000000009","status":"ok"}
+{"seq":25,"run":"l3-provider-apply","ev":"task","play":"5d03ed05-d186-bc55-d2de-000000000002","task":"5d03ed05-d186-bc55-d2de-00000000000a","name":"place the config fragment (/etc/pqcota/openssl-pqc.cnf)"}
+{"seq":26,"run":"l3-provider-apply","ev":"start","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-00000000000a"}
+{"seq":27,"run":"l3-provider-apply","ev":"result","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-00000000000a","status":"changed"}
+{"seq":28,"run":"l3-provider-apply","ev":"task","play":"5d03ed05-d186-bc55-d2de-000000000002","task":"5d03ed05-d186-bc55-d2de-00000000000b","name":"② activate (from the plan)"}
+{"seq":29,"run":"l3-provider-apply","ev":"start","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-00000000000b"}
+{"seq":30,"run":"l3-provider-apply","ev":"result","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-00000000000b","status":"changed"}
+{"seq":31,"run":"l3-provider-apply","ev":"task","play":"5d03ed05-d186-bc55-d2de-000000000002","task":"5d03ed05-d186-bc55-d2de-00000000000c","name":"③ restart (from the plan)"}
+{"seq":32,"run":"l3-provider-apply","ev":"start","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-00000000000c"}
+{"seq":33,"run":"l3-provider-apply","ev":"result","host":"pay-db","task":"5d03ed05-d186-bc55-d2de-00000000000c","status":"changed"}
+{"seq":34,"run":"l3-provider-apply","ev":"end"}

@@ -1,0 +1,8 @@
+{"ev":"open","run":"l1-rb-check","seq":0}
+{"seq":1,"run":"l1-rb-check","ev":"ready"}
+{"seq":2,"run":"l1-rb-check","ev":"begin","check":true}
+{"seq":3,"run":"l1-rb-check","ev":"play","play":"73f992cb-a194-582c-09f4-000000000002","hosts":["pay-db"]}
+{"seq":4,"run":"l1-rb-check","ev":"task","play":"73f992cb-a194-582c-09f4-000000000002","task":"73f992cb-a194-582c-09f4-000000000006","name":"Gathering Facts"}
+{"seq":5,"run":"l1-rb-check","ev":"start","host":"pay-db","task":"73f992cb-a194-582c-09f4-000000000006"}
+{"seq":6,"run":"l1-rb-check","ev":"result","host":"pay-db","task":"73f992cb-a194-582c-09f4-000000000006","status":"ok"}
+{"seq":7,"run":"l1-rb-check","ev":"end"}

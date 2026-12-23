@@ -87,7 +87,8 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
 
 **목표**: 지금까지는 적재하고 흡수할 때의 자산 스코프 정책이 기록에 굳어서, 정책을 바꾸면 이미 흡수한 관측에는 반영되지 않았습니다.
 이제 관측은 정책 없이 처리해 두고, 조직의 **활성 정책** 하나를 보고서 · 세션 · 확정이 읽을 때 적용합니다
-([#15](https://github.com/sntsoftgit/pqcaton/issues/15)). 정책을 바꿔도 다시 수집하거나 적재하지 않습니다.
+([#15](https://github.com/sntsoftgit/pqcaton/issues/15)). 정책을 바꿔도 다시 수집하거나 적재하지 않습니다. 함께, 프로비저닝 실행의
+판정이 L3 명령 · provider 모듈 · 되돌리기 플레이북까지 다룹니다([#16](https://github.com/sntsoftgit/pqcaton/issues/16)).
 
 ### 받는 쪽이 달라지는 것
 
@@ -133,6 +134,11 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
   - 더한 것 가운데 화면이 쓸 것: `merge.Active` · `ActiveFor` · `ActivatedAs` · `PreviewActivation`, `merge.PlanReprocess` ·
     `Reprocess`, `merge.BuildRangeAt` · `report.BuildReplayRangeAt`, `merge.FinalizationOf` · `review.PinnedItems`,
     `review.Session.PolicySource` · `Org` · `OrgFor`, `upstream.CheckPlanEvidence`, `store.OpenPreview`.
+  - `provrun`은 부르는 쪽이 밝힌 만큼만 새 종류를 엽니다. `Playbook.Unsupported`는 L3와 provider를 전처럼 지원하지 않는
+    작업으로 돌려주므로, 코어만 올린 화면에서 확인 절차 없이 실행이 열리지 않습니다. `Evaluate`는 더 엄격해졌습니다: 지원하지 않는 작업이 든
+    플레이북은 기록이 모두 성공이어도 완료(`ready` · `no-change` · `applied`)로 판정하지 않습니다. 전에는 완료가 될 수 있었습니다. 더한 것: `ParseRollback`, `Playbook.UnsupportedFor` ·
+    `Providers`, `EvaluateWith` · `EvalOptions`, `Verdict.CanApply` · `Unverified`, 결과 `PreviewReadyCommands`(`ready-commands`), 노드
+    상태 `NodeUnverified`, 작업의 `Kind` · `Command` · `Provider`, 까닭 `WhyRewritten` · `WhyProviderVar`.
 
 ### 만든 것
 
@@ -149,7 +155,16 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
 - **재검토가 정책 변경을 받습니다**: `rereview`는 근거와 관리 여부가 그대로인 항목의 결론을 지키고, 정책이 바뀌었으면 서명을 지웁니다.
   결과 폴더의 세션도 `-results`로 재검토합니다.
 - **활성화 명령 안내**: `pqcaton-scope close -o`가 다음에 실행할 `activate-scope` 명령을 그대로 붙여 넣을 수 있게 알려 줍니다.
-- 새 케이스 IC-MG146 ~ IC-MG185, IC-S35.
+- **L3 명령의 판정**(`provrun`): 명령의 원문을 줄바꿈까지 그대로 돌려주어 적용 전에 보일 수 있습니다. 미리 보기는 `--check`라서 건너뛴
+  명령만 허용하고, 결과를 `ready-commands`로 내며, 확인하지 못한 작업의 목록을 함께 돌려줍니다. 적용에서는 건너뛰기를 허용하지
+  않습니다. 명령의 원문은 실행 기록에 남기지 않습니다.
+- **Ansible이 고쳐 읽는 명령은 막습니다**(`provrun`): 템플릿, `creates=/경로`처럼 Ansible이 옵션으로 떼어 가는 조각, `\N{이름}`
+  같은 이스케이프, 뜻이 달라지게 지워지는 `\`나 공백이 든 명령입니다. 예를 들어 `creates=`의 파일이 있으면 명령이 돌지 않고도 성공으로
+  기록됩니다.
+- **provider 모듈의 판정**(`provrun`): 기대 해시를 배치 전에 검증했다고 부르는 쪽이 알린 provider만 미리 보기에서 확인 작업의 건너뛰기를
+  허용합니다. 적용에서는 노드에 놓인 파일의 해시 확인까지 성공해야 합니다.
+- **되돌리기 플레이북의 판정**(`provrun`): 적용과 같은 규칙으로 미리 보기 · 권한 · 결과를 정합니다. 언제 되돌릴지는 정하지 않습니다.
+- 새 케이스 IC-MG146 ~ IC-MG185, IC-S35, IC-PR12 ~ IC-PR18.
 
 ### 알아 둘 것
 
@@ -167,6 +182,8 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
   뒤 다시 적재하지 않고 확정 · 생성하는 경우도 함께 봤습니다.
 - **v0.43.0에서 올리는 절차**를 위 순서와 권한 문장 그대로 데모의 기록 저장소에서 돌렸습니다. 운영 중인 기록 저장소에서는 돌려 보지
   않았습니다.
+- **L3 · provider · 되돌리기의 판정**은 상류 생성기 v0.29.0이 낸 플레이북을 격리 컨테이너에서 ansible-core 2.16.3으로 돌린 실제 기록으로
+  확인했습니다. 검토 화면은 아직 이 판정을 쓰지 않습니다.
 - 전체 시험과 Postgres 시험을 패키지마다 차례로 돌려 통과했습니다. 케이스 · 문체 · 문서 관문도 통과했습니다.
 - 결과는 발행 승인 때 발행 관문(`make release-check`) 요약과 함께 보고합니다.
 

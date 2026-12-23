@@ -1,0 +1,20 @@
+{"ev":"open","run":"x-creates","seq":0}
+{"seq":1,"run":"x-creates","ev":"ready"}
+{"seq":2,"run":"x-creates","ev":"begin","check":false}
+{"seq":3,"run":"x-creates","ev":"play","play":"e7ff9988-c0bd-c2e8-2716-000000000002","hosts":["pay-db"]}
+{"seq":4,"run":"x-creates","ev":"task","play":"e7ff9988-c0bd-c2e8-2716-000000000002","task":"e7ff9988-c0bd-c2e8-2716-00000000000b","name":"Gathering Facts"}
+{"seq":5,"run":"x-creates","ev":"start","host":"pay-db","task":"e7ff9988-c0bd-c2e8-2716-00000000000b"}
+{"seq":6,"run":"x-creates","ev":"result","host":"pay-db","task":"e7ff9988-c0bd-c2e8-2716-00000000000b","status":"ok"}
+{"seq":7,"run":"x-creates","ev":"task","play":"e7ff9988-c0bd-c2e8-2716-000000000002","task":"e7ff9988-c0bd-c2e8-2716-000000000004","name":"staging directory"}
+{"seq":8,"run":"x-creates","ev":"start","host":"pay-db","task":"e7ff9988-c0bd-c2e8-2716-000000000004"}
+{"seq":9,"run":"x-creates","ev":"result","host":"pay-db","task":"e7ff9988-c0bd-c2e8-2716-000000000004","status":"changed"}
+{"seq":10,"run":"x-creates","ev":"task","play":"e7ff9988-c0bd-c2e8-2716-000000000002","task":"e7ff9988-c0bd-c2e8-2716-000000000005","name":"config directory"}
+{"seq":11,"run":"x-creates","ev":"start","host":"pay-db","task":"e7ff9988-c0bd-c2e8-2716-000000000005"}
+{"seq":12,"run":"x-creates","ev":"result","host":"pay-db","task":"e7ff9988-c0bd-c2e8-2716-000000000005","status":"changed"}
+{"seq":13,"run":"x-creates","ev":"task","play":"e7ff9988-c0bd-c2e8-2716-000000000002","task":"e7ff9988-c0bd-c2e8-2716-000000000006","name":"place the config fragment (/etc/pqcota/openssl-pqc.cnf)"}
+{"seq":14,"run":"x-creates","ev":"start","host":"pay-db","task":"e7ff9988-c0bd-c2e8-2716-000000000006"}
+{"seq":15,"run":"x-creates","ev":"result","host":"pay-db","task":"e7ff9988-c0bd-c2e8-2716-000000000006","status":"changed"}
+{"seq":16,"run":"x-creates","ev":"task","play":"e7ff9988-c0bd-c2e8-2716-000000000002","task":"e7ff9988-c0bd-c2e8-2716-000000000007","name":"② activate (from the plan)"}
+{"seq":17,"run":"x-creates","ev":"start","host":"pay-db","task":"e7ff9988-c0bd-c2e8-2716-000000000007"}
+{"seq":18,"run":"x-creates","ev":"result","host":"pay-db","task":"e7ff9988-c0bd-c2e8-2716-000000000007","status":"ok"}
+{"seq":19,"run":"x-creates","ev":"end"}

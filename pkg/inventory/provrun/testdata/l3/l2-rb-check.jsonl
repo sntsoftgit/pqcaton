@@ -1,0 +1,11 @@
+{"ev":"open","run":"l2-rb-check","seq":0}
+{"seq":1,"run":"l2-rb-check","ev":"ready"}
+{"seq":2,"run":"l2-rb-check","ev":"begin","check":true}
+{"seq":3,"run":"l2-rb-check","ev":"play","play":"93031a49-44ea-aa76-1efe-000000000002","hosts":["pay-db"]}
+{"seq":4,"run":"l2-rb-check","ev":"task","play":"93031a49-44ea-aa76-1efe-000000000002","task":"93031a49-44ea-aa76-1efe-000000000008","name":"Gathering Facts"}
+{"seq":5,"run":"l2-rb-check","ev":"start","host":"pay-db","task":"93031a49-44ea-aa76-1efe-000000000008"}
+{"seq":6,"run":"l2-rb-check","ev":"result","host":"pay-db","task":"93031a49-44ea-aa76-1efe-000000000008","status":"ok"}
+{"seq":7,"run":"l2-rb-check","ev":"task","play":"93031a49-44ea-aa76-1efe-000000000002","task":"93031a49-44ea-aa76-1efe-000000000004","name":"remove the config fragment (/etc/pqcota/openssl-pqc.cnf)"}
+{"seq":8,"run":"l2-rb-check","ev":"start","host":"pay-db","task":"93031a49-44ea-aa76-1efe-000000000004"}
+{"seq":9,"run":"l2-rb-check","ev":"result","host":"pay-db","task":"93031a49-44ea-aa76-1efe-000000000004","status":"changed"}
+{"seq":10,"run":"l2-rb-check","ev":"end"}

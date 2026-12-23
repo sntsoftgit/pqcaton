@@ -65,3 +65,10 @@ path = ["pkg/inventory/provrun/testdata/*.jsonl"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 S&T Soft Co., Ltd."
 SPDX-License-Identifier = "BUSL-1.1"
+
+# 상류 생성기가 낸 플레이북과 ansible-core 2.16.3이 그것을 돌린 기록(L3 · provider · 되돌리기 판정의 입력). 바이트 그대로 읽는다.
+[[annotations]]
+path = ["pkg/inventory/provrun/testdata/l3/*"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 S&T Soft Co., Ltd."
+SPDX-License-Identifier = "BUSL-1.1"

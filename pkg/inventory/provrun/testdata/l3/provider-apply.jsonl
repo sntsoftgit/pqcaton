@@ -1,0 +1,38 @@
+{"ev":"open","run":"provider-apply","seq":0}
+{"seq":1,"run":"provider-apply","ev":"ready"}
+{"seq":2,"run":"provider-apply","ev":"begin","check":false}
+{"seq":3,"run":"provider-apply","ev":"play","play":"074ce604-2aba-82fe-c106-000000000002","hosts":["pay-db"]}
+{"seq":4,"run":"provider-apply","ev":"task","play":"074ce604-2aba-82fe-c106-000000000002","task":"074ce604-2aba-82fe-c106-000000000011","name":"Gathering Facts"}
+{"seq":5,"run":"provider-apply","ev":"start","host":"pay-db","task":"074ce604-2aba-82fe-c106-000000000011"}
+{"seq":6,"run":"provider-apply","ev":"result","host":"pay-db","task":"074ce604-2aba-82fe-c106-000000000011","status":"ok"}
+{"seq":7,"run":"provider-apply","ev":"task","play":"074ce604-2aba-82fe-c106-000000000002","task":"074ce604-2aba-82fe-c106-000000000004","name":"staging directory"}
+{"seq":8,"run":"provider-apply","ev":"start","host":"pay-db","task":"074ce604-2aba-82fe-c106-000000000004"}
+{"seq":9,"run":"provider-apply","ev":"result","host":"pay-db","task":"074ce604-2aba-82fe-c106-000000000004","status":"changed"}
+{"seq":10,"run":"provider-apply","ev":"task","play":"074ce604-2aba-82fe-c106-000000000002","task":"074ce604-2aba-82fe-c106-000000000005","name":"config directory"}
+{"seq":11,"run":"provider-apply","ev":"start","host":"pay-db","task":"074ce604-2aba-82fe-c106-000000000005"}
+{"seq":12,"run":"provider-apply","ev":"result","host":"pay-db","task":"074ce604-2aba-82fe-c106-000000000005","status":"changed"}
+{"seq":13,"run":"provider-apply","ev":"task","play":"074ce604-2aba-82fe-c106-000000000002","task":"074ce604-2aba-82fe-c106-000000000006","name":"stage the provider module (oqsprovider)"}
+{"seq":14,"run":"provider-apply","ev":"start","host":"pay-db","task":"074ce604-2aba-82fe-c106-000000000006"}
+{"seq":15,"run":"provider-apply","ev":"result","host":"pay-db","task":"074ce604-2aba-82fe-c106-000000000006","status":"changed"}
+{"seq":16,"run":"provider-apply","ev":"task","play":"074ce604-2aba-82fe-c106-000000000002","task":"074ce604-2aba-82fe-c106-000000000007","name":"verify the provider module sha256 (oqsprovider)"}
+{"seq":17,"run":"provider-apply","ev":"start","host":"pay-db","task":"074ce604-2aba-82fe-c106-000000000007"}
+{"seq":18,"run":"provider-apply","ev":"result","host":"pay-db","task":"074ce604-2aba-82fe-c106-000000000007","status":"ok"}
+{"seq":19,"run":"provider-apply","ev":"task","play":"074ce604-2aba-82fe-c106-000000000002","task":"074ce604-2aba-82fe-c106-000000000008","name":"stop on sha256 mismatch"}
+{"seq":20,"run":"provider-apply","ev":"start","host":"pay-db","task":"074ce604-2aba-82fe-c106-000000000008"}
+{"seq":21,"run":"provider-apply","ev":"result","host":"pay-db","task":"074ce604-2aba-82fe-c106-000000000008","status":"ok"}
+{"seq":22,"run":"provider-apply","ev":"task","play":"074ce604-2aba-82fe-c106-000000000002","task":"074ce604-2aba-82fe-c106-000000000009","name":"place the config fragment (/etc/pqcota/openssl-pqc.cnf)"}
+{"seq":23,"run":"provider-apply","ev":"start","host":"pay-db","task":"074ce604-2aba-82fe-c106-000000000009"}
+{"seq":24,"run":"provider-apply","ev":"result","host":"pay-db","task":"074ce604-2aba-82fe-c106-000000000009","status":"changed"}
+{"seq":25,"run":"provider-apply","ev":"task","play":"074ce604-2aba-82fe-c106-000000000002","task":"074ce604-2aba-82fe-c106-00000000000a","name":"stage the provider module (bcprov-jdk18on)"}
+{"seq":26,"run":"provider-apply","ev":"start","host":"pay-db","task":"074ce604-2aba-82fe-c106-00000000000a"}
+{"seq":27,"run":"provider-apply","ev":"result","host":"pay-db","task":"074ce604-2aba-82fe-c106-00000000000a","status":"changed"}
+{"seq":28,"run":"provider-apply","ev":"task","play":"074ce604-2aba-82fe-c106-000000000002","task":"074ce604-2aba-82fe-c106-00000000000b","name":"verify the provider module sha256 (bcprov-jdk18on)"}
+{"seq":29,"run":"provider-apply","ev":"start","host":"pay-db","task":"074ce604-2aba-82fe-c106-00000000000b"}
+{"seq":30,"run":"provider-apply","ev":"result","host":"pay-db","task":"074ce604-2aba-82fe-c106-00000000000b","status":"ok"}
+{"seq":31,"run":"provider-apply","ev":"task","play":"074ce604-2aba-82fe-c106-000000000002","task":"074ce604-2aba-82fe-c106-00000000000c","name":"stop on sha256 mismatch"}
+{"seq":32,"run":"provider-apply","ev":"start","host":"pay-db","task":"074ce604-2aba-82fe-c106-00000000000c"}
+{"seq":33,"run":"provider-apply","ev":"result","host":"pay-db","task":"074ce604-2aba-82fe-c106-00000000000c","status":"ok"}
+{"seq":34,"run":"provider-apply","ev":"task","play":"074ce604-2aba-82fe-c106-000000000002","task":"074ce604-2aba-82fe-c106-00000000000d","name":"place the config fragment (/etc/pqcota/java.security.pqcota)"}
+{"seq":35,"run":"provider-apply","ev":"start","host":"pay-db","task":"074ce604-2aba-82fe-c106-00000000000d"}
+{"seq":36,"run":"provider-apply","ev":"result","host":"pay-db","task":"074ce604-2aba-82fe-c106-00000000000d","status":"changed"}
+{"seq":37,"run":"provider-apply","ev":"end"}

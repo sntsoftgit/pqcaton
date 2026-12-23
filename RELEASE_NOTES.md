@@ -81,7 +81,9 @@ Not a direction but **a boundary**, written so nobody waits for them.
 **Goal**: Until now the asset-scope policy of the time of loading and absorbing was fixed into the records, so a change of policy did
 not reach observations already absorbed. Observations are now processed without a policy, and the report, the sessions and finalizing
 apply the organization's one **active policy** when they read
-([#15](https://github.com/sntsoftgit/pqcaton/issues/15)). Changing the policy needs no new collection and no new load.
+([#15](https://github.com/sntsoftgit/pqcaton/issues/15)). Changing the policy needs no new collection and no new load. Besides, the
+verdicts of a provisioning run now cover L3 commands, provider modules and rollback playbooks
+([#16](https://github.com/sntsoftgit/pqcaton/issues/16)).
 
 ### What changes for the receiving side
 
@@ -134,6 +136,13 @@ apply the organization's one **active policy** when they read
   - Added, of use to a screen: `merge.Active`, `ActiveFor`, `ActivatedAs`, `PreviewActivation`; `merge.PlanReprocess`, `Reprocess`;
     `merge.BuildRangeAt`, `report.BuildReplayRangeAt`; `merge.FinalizationOf`, `review.PinnedItems`; `review.Session.PolicySource`,
     `Org`, `OrgFor`; `upstream.CheckPlanEvidence`; `store.OpenPreview`.
+  - `provrun` opens the new kinds only as far as the caller declares. `Playbook.Unsupported` still returns L3 and provider
+    tasks as unsupported, so a screen that only upgrades the core does not start running them without a confirmation step. `Evaluate` is
+    stricter: a playbook with an unsupported task is not judged complete (`ready`, `no-change`, `applied`) even when the record is all
+    success. Before, it could be. Added:
+    `ParseRollback`; `Playbook.UnsupportedFor`, `Providers`; `EvaluateWith`, `EvalOptions`; `Verdict.CanApply`, `Unverified`; the outcome
+    `PreviewReadyCommands` (`ready-commands`); the node state `NodeUnverified`; `Kind`, `Command` and `Provider` of a task; the reasons
+    `WhyRewritten` and `WhyProviderVar`.
 
 ### What was built
 
@@ -151,7 +160,17 @@ apply the organization's one **active policy** when they read
 - **Rereview takes a change of policy**: `rereview` keeps the conclusions of items whose evidence and management are the same, and clears
   the signature if the policy changed. Sessions on a results folder are rereviewed too, with `-results`.
 - **The activation command is printed**: `pqcaton-scope close -o` prints the `activate-scope` command to run next, ready to paste.
-- New cases IC-MG146 to IC-MG185 and IC-S35.
+- **Verdicts for L3 commands** (`provrun`): the original text of a command is returned with its line breaks, to show before applying. A
+  preview allows only a command skipped because of `--check`, gives `ready-commands`, and returns the list of tasks it could not verify.
+  An apply allows no skip. The text of a command is not kept in the run record.
+- **Commands Ansible rewrites are refused** (`provrun`): those with a template, a piece Ansible takes away as an option such as
+  `creates=/path`, an escape such as `\N{name}`, or a `\` or a space that it drops with a change of meaning. For example, if the file of
+  `creates=` exists, the command does not run and is still recorded as successful.
+- **Verdicts for provider modules** (`provrun`): a preview allows a skipped check only for a provider whose expected hash the caller says it
+  verified before placing it. An apply also needs the hash check of the file on the node to succeed.
+- **Verdicts for rollback playbooks** (`provrun`): the preview, the grant and the result follow the same rules as an apply. When to roll back
+  is not decided here.
+- New cases IC-MG146 to IC-MG185, IC-S35, and IC-PR12 to IC-PR18.
 
 ### Worth knowing
 
@@ -169,6 +188,8 @@ apply the organization's one **active policy** when they read
   running it again, and with changing the policy and then finalizing and generating without another load.
 - **The upgrade from v0.43.0** was run on the demo's record store in the order above with the same GRANT statement. It has not been run on
   a record store in operation.
+- **The verdicts for L3, providers and rollback** were checked on real records: playbooks from the upstream generator v0.29.0, run by
+  ansible-core 2.16.3 in an isolated container. The review screen does not use these verdicts yet.
 - The whole test suite and the Postgres tests, one package at a time, passed. The case, prose and documentation gates passed.
 - The results are reported with the summary of the release gate (`make release-check`) when asking for release approval.
 

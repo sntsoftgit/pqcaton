@@ -6,6 +6,7 @@ package provrun
 import (
 	_ "embed"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 )
@@ -88,6 +89,13 @@ func readReason(s string) string {
 	return ReasonOther
 }
 
+// 건너뛴 까닭. callback이 skipped 결과에 붙인다. 이 밖의 값과 빈 값은 허용하는 건너뛰기가 아니다.
+const (
+	SkipCheckMode   = "check_mode"  // --check라서 돌리지 않았다
+	SkipConditional = "conditional" // when이 거짓이다
+	SkipOther       = "other"
+)
+
 // NodeState — 실행 기록이 말하는 노드의 상태. 재확인 결과로는 바뀌지 않는다.
 type NodeState string
 
@@ -99,6 +107,8 @@ const (
 	NodeUnreachable NodeState = "unreachable" // 변경 작업 전에 접속하지 못했다
 	NodeUnknown     NodeState = "unknown"     // 시작한 작업의 결과를 받지 못했다
 	NodeSkipped     NodeState = "skipped"     // 건너뛴 작업이 있다
+	// NodeUnverified: 미리 보기에서 허용한 건너뛰기만 있고 나머지는 모두 성공했다. 건너뛴 것은 확인하지 못했다([Verdict.Unverified]).
+	NodeUnverified NodeState = "unverified"
 )
 
 // 노드 상태에 붙는 이유. 기록에서 근거를 댈 수 있는 것만이다. 모듈의 메시지는 어디에도 없다.
@@ -116,9 +126,12 @@ type Outcome string
 
 const (
 	// 미리 보기
-	PreviewReady    Outcome = "ready"      // 기대한 작업이 모두 ok · changed이고 바뀔 것이 있다. 이때만 적용 권한이 생긴다
+	PreviewReady    Outcome = "ready"      // 기대한 작업이 모두 ok · changed이고 바뀔 것이 있다. 적용 권한을 낼 수 있다
 	PreviewNoChange Outcome = "no-change"  // 기대한 작업이 빠짐없이 ok다. 적용할 변경이 없다
 	PreviewPartial  Outcome = "incomplete" // 빠지거나 건너뛰었거나 실패했거나 기록이 온전하지 않다
+	// PreviewReadyCommands: L3 명령을 뺀 나머지는 모두 확인했다. 명령은 미리 보기가 돌리지 않아 결과를 모른다. 파일이 모두 같아도 명령은
+	// 적용할 때마다 돌므로 no-change가 아니다. 적용 권한을 낼 수 있다([Verdict.CanApply]).
+	PreviewReadyCommands Outcome = "ready-commands"
 	// 적용
 	ApplyDone    Outcome = "applied"
 	ApplyPartial Outcome = "not-applied"
@@ -130,6 +143,29 @@ type TaskVerdict struct {
 	Status string
 	// Reason — Status가 failed · unreachable일 때 callback이 붙인 까닭([Reasons]). 옛 기록이면 비고, 모르는 값은 other다.
 	Reason string
+	// Kind — 기대한 작업의 종류([Task.Kind]). Gathering Facts는 비었다. 중간에 멈춘 노드에서 어느 L3 명령까지 끝났고(ok · changed) 어느
+	// 명령이 시작되지 않았는지(not-started)를 이것과 Status로 가린다.
+	Kind string
+	// Unverified — 허용한 건너뛰기다. 성공한 것이 아니라 확인하지 못한 것이다.
+	Unverified bool
+}
+
+// Unverified — 미리 보기(와 --check로 하는 재확인)가 확인하지 못한 작업 하나. KindCommand면 그 명령이 돌지 않았다. KindProviderCheck면
+// 컨트롤러에 있는 모듈의 해시는 부르는 쪽이 검증했지만 **노드에 있는 파일의 해시는 확인하지 않았다**.
+type Unverified struct {
+	Node string
+	// Index — 그 노드의 [NodeVerdict.Tasks]에서의 자리. 같은 이름의 작업이 여럿일 수 있다.
+	Index int
+	Task  string
+	Kind  string
+}
+
+// EvalOptions — 부르는 쪽이 밝히는 것(이슈 #16). 비면 어떤 건너뛰기도 허용하지 않는다.
+type EvalOptions struct {
+	// Commands — L3 명령을 다룬다: 명령을 보이고 확인받으며, 미리 보기가 명령을 돌리지 않는다는 것을 안다.
+	Commands bool
+	// Verified — 기대 해시를 **배치 전에** 컨트롤러에서 검증한 provider들([Provider.ID]). 여기에 없는 provider의 확인 작업은 건너뛰면 안 된다.
+	Verified []string
 }
 
 type NodeVerdict struct {
@@ -151,6 +187,13 @@ type Verdict struct {
 	// Began — 기록에 실행의 시작(begin)이 있다. callback은 감독의 허용을 받은 뒤에만 이것을 쓴다. 없으면 원격 작업이 없었다.
 	Began bool
 	Nodes []NodeVerdict
+	// Unverified — 허용한 건너뛰기의 목록. 결과가 ready나 no-change여도 있을 수 있다. 비었으면 모두 확인했거나 허용한 것이 없다.
+	Unverified []Unverified
+}
+
+// CanApply — 이 미리 보기로 적용 권한을 낼 수 있는가.
+func (v Verdict) CanApply() bool {
+	return v.Check && (v.Outcome == PreviewReady || v.Outcome == PreviewReadyCommands)
 }
 
 type event struct {
@@ -164,6 +207,7 @@ type event struct {
 	Host   string   `json:"host"`
 	Status string   `json:"status"`
 	Reason string   `json:"reason"`
+	Skip   string   `json:"skip"`
 }
 
 // Header — 감독이 기록 파일을 만들며 쓰는 첫 줄. callback은 이 파일에 덧붙이기만 한다.
@@ -217,7 +261,24 @@ func Pending(record []byte) []string {
 // 않는다. 그래서 같은 계획 · 같은 노드 · 같은 작업을 앞서 미리 본 기록으로는 이 실행을 승인할 수 없다.
 //
 // res가 nil이면 감독이 결과를 남기지 못한 것이다(EndLost).
+//
+// L3 명령이나 provider 모듈이 든 플레이북은 [EvaluateWith]로 판정한다. 여기서는 기록이 모두 성공이어도 PreviewPartial · ApplyPartial이고,
+// 건너뛴 작업은 하나도 허용하지 않는다. 노드의 상태는 어느 쪽이든 기록에 적힌 대로다.
 func Evaluate(run string, check bool, plays []Play, record []byte, res *Result) Verdict {
+	return EvaluateWith(run, check, plays, record, res, EvalOptions{})
+}
+
+// EvaluateWith — [Evaluate]와 같고, 미리 보기에서 아래 두 건너뛰기를 허용한다(이슈 #16). 작업의 종류와 기록의 skip이 모두 맞아야 한다.
+//
+//	KindCommand        check_mode    opt.Commands
+//	KindProviderCheck  conditional   그 provider가 opt.Verified에 있다
+//
+// 지원하지 않는 작업([Task.Why])이 하나라도 있으면 기록이 모두 성공이어도 완료로 판정하지 않는다: L3 명령은 opt.Commands, provider 작업은 그
+// provider가 opt.Verified에 있어야 풀리고(적용에서도 같다), 다른 까닭은 풀리지 않는다. 수동 단계는 plays에 없으므로 [Playbook.UnsupportedFor]로
+// 먼저 가른다.
+//
+// 적용(check가 false)에서는 이 둘도 허용하지 않는다: 명령과 노드의 해시 확인까지 성공이 기록돼야 ApplyDone이다.
+func EvaluateWith(run string, check bool, plays []Play, record []byte, res *Result, opt EvalOptions) Verdict {
 	v := Verdict{Check: check}
 	if res == nil {
 		res = &Result{Exit: -1, Reason: EndLost}
@@ -226,9 +287,11 @@ func Evaluate(run string, check bool, plays []Play, record []byte, res *Result) 
 
 	status := make([][]string, len(plays))
 	reasons := make([][]string, len(plays))
+	skips := make([][]string, len(plays))
 	for i, p := range plays {
 		status[i] = make([]string, len(p.Tasks)+1)
 		reasons[i] = make([]string, len(p.Tasks)+1)
+		skips[i] = make([]string, len(p.Tasks)+1)
 		for j := range status[i] {
 			status[i][j] = TaskNotStarted
 		}
@@ -287,8 +350,10 @@ func Evaluate(run string, check bool, plays []Play, record []byte, res *Result) 
 			bad = pi < 0 || ti < 0 || e.Host != plays[pi].Node || status[pi][ti] != TaskNoResult
 			if !bad {
 				switch e.Status {
-				case TaskOK, TaskChanged, TaskSkipped:
+				case TaskOK, TaskChanged:
 					status[pi][ti] = e.Status
+				case TaskSkipped:
+					status[pi][ti], skips[pi][ti] = e.Status, e.Skip
 				case TaskFailed, TaskUnreachable:
 					status[pi][ti], reasons[pi][ti] = e.Status, readReason(e.Reason)
 				default:
@@ -313,13 +378,45 @@ func Evaluate(run string, check bool, plays []Play, record []byte, res *Result) 
 	// 알린 줄이 없는 작업은 보내지지 않았다. 읽을 수 없는 줄이 있으면 이 근거가 서지 않는다.
 	evidence := (!damaged && len(lines) > 0) || res.Reason == EndNotReady || res.Reason == EndNoGrant || res.Reason == EndNotAllowed || res.Reason == EndVersion
 
-	allDone, anyChanged := true, false
+	// tolerated — 이 건너뛰기를 허용하는가. j는 Gathering Facts가 0인 자리다.
+	tolerated := func(i, j int) bool {
+		if !check || j == 0 || status[i][j] != TaskSkipped {
+			return false
+		}
+		switch t := plays[i].Tasks[j-1]; t.Kind {
+		case KindCommand:
+			return opt.Commands && skips[i][j] == SkipCheckMode
+		case KindProviderCheck:
+			return skips[i][j] == SkipConditional && slices.Contains(opt.Verified, t.Provider)
+		}
+		return false
+	}
+
+	// supported — 부르는 쪽이 다루지 않는 작업이 하나도 없는가. 있으면 기록이 모두 성공이어도 완료로 판정하지 않는다.
+	supported := true
+	for _, p := range plays {
+		for _, t := range p.Tasks {
+			supported = supported && (t.Why == "" || t.Why == WhyL3 && opt.Commands || t.Why == WhyProvider && slices.Contains(opt.Verified, t.Provider))
+		}
+	}
+
+	allDone, anyChanged, commands := true, false, false
 	for i, p := range plays {
 		nv := NodeVerdict{Node: p.Node}
 		has := map[string]bool{}
-		doneChange := false
+		doneChange, unverified := false, false
 		for j, st := range status[i] {
-			nv.Tasks = append(nv.Tasks, TaskVerdict{Name: name(i, j), Status: st, Reason: reasons[i][j]})
+			tv := TaskVerdict{Name: name(i, j), Status: st, Reason: reasons[i][j], Unverified: tolerated(i, j)}
+			if j > 0 {
+				tv.Kind = p.Tasks[j-1].Kind
+			}
+			commands = commands || tv.Kind == KindCommand
+			nv.Tasks = append(nv.Tasks, tv)
+			if tv.Unverified {
+				unverified = true
+				v.Unverified = append(v.Unverified, Unverified{Node: p.Node, Index: j, Task: tv.Name, Kind: tv.Kind})
+				continue
+			}
 			if nv.Reason == "" && (st == TaskFailed || st == TaskUnreachable) {
 				nv.Reason = reasons[i][j]
 			}
@@ -331,6 +428,8 @@ func Evaluate(run string, check bool, plays []Play, record []byte, res *Result) 
 		}
 		onlyGood := !has[TaskFailed] && !has[TaskSkipped] && !has[TaskUnreachable] && !has[TaskNoResult]
 		switch {
+		case onlyGood && !has[TaskNotStarted] && unverified:
+			nv.State = NodeUnverified
 		case onlyGood && !has[TaskNotStarted]:
 			nv.State = NodeDone
 		case onlyGood && !has[TaskOK] && !has[TaskChanged] && evidence:
@@ -359,12 +458,14 @@ func Evaluate(run string, check bool, plays []Play, record []byte, res *Result) 
 			// 기록이 작업 사이에서 끊겼다. 뒤 작업이 기록 없이 돌았는지 알 수 없다.
 			nv.State, nv.Why = NodeUnknown, WhyRecordCut
 		}
-		allDone = allDone && nv.State == NodeDone
+		allDone = allDone && (nv.State == NodeDone || nv.State == NodeUnverified)
 		v.Nodes = append(v.Nodes, nv)
 	}
 
-	good := v.RecordWhole && res.Exit == 0 && res.Reason == "" && allDone && len(plays) > 0
+	good := supported && v.RecordWhole && res.Exit == 0 && res.Reason == "" && allDone && len(plays) > 0
 	switch {
+	case check && good && commands:
+		v.Outcome = PreviewReadyCommands
 	case check && good && anyChanged:
 		v.Outcome = PreviewReady
 	case check && good:

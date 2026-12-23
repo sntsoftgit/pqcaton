@@ -1,0 +1,11 @@
+{"ev":"open","run":"x-named","seq":0}
+{"seq":1,"run":"x-named","ev":"ready"}
+{"seq":2,"run":"x-named","ev":"begin","check":false}
+{"seq":3,"run":"x-named","ev":"play","play":"934ae9db-c890-4ace-6249-000000000002","hosts":["pay-db"]}
+{"seq":4,"run":"x-named","ev":"task","play":"934ae9db-c890-4ace-6249-000000000002","task":"934ae9db-c890-4ace-6249-000000000008","name":"Gathering Facts"}
+{"seq":5,"run":"x-named","ev":"start","host":"pay-db","task":"934ae9db-c890-4ace-6249-000000000008"}
+{"seq":6,"run":"x-named","ev":"result","host":"pay-db","task":"934ae9db-c890-4ace-6249-000000000008","status":"ok"}
+{"seq":7,"run":"x-named","ev":"task","play":"934ae9db-c890-4ace-6249-000000000002","task":"934ae9db-c890-4ace-6249-000000000004","name":"② activate (from the plan)"}
+{"seq":8,"run":"x-named","ev":"start","host":"pay-db","task":"934ae9db-c890-4ace-6249-000000000004"}
+{"seq":9,"run":"x-named","ev":"result","host":"pay-db","task":"934ae9db-c890-4ace-6249-000000000004","status":"changed"}
+{"seq":10,"run":"x-named","ev":"end"}
