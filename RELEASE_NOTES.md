@@ -74,6 +74,99 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
+## v0.44.0: The asset-scope policy is applied when reading (2026-12-23)
+
+**Apache-2.0 conversion: 2030-12-23** (four years from the release date)
+
+**Goal**: Until now the asset-scope policy of the time of loading and absorbing was fixed into the records, so a change of policy did
+not reach observations already absorbed. Observations are now processed without a policy, and the report, the sessions and finalizing
+apply the organization's one **active policy** when they read
+([#15](https://github.com/sntsoftgit/pqcaton/issues/15)). Changing the policy needs no new collection and no new load.
+
+### What changes for the receiving side
+
+- **pqcota stays at v0.29.0** ([version table](docs/compatibility.md)). The upstream version, ruleset and contract are the same as
+  v0.43.0.
+- **Installing the new commands is not enough: the record store is converted once.** The commands and the GRANT statement are in
+  [the journey](docs/journey.md), "When upgrading to v0.44.0".
+  1. Stop the commands, screens and scheduled jobs of **every organization** using the same record store.
+  2. Install the v0.44.0 commands and run **v0.44.0's** `pqcaton-decide prepare-store` with the connection of the owner of the merge
+     tables. Coming straight from v0.41.0 or earlier it also does the transition of v0.42.0, which needs a superuser's connection, or an
+     owner with `BYPASSRLS`. Do not give operating roles `BYPASSRLS`.
+  3. Grant roles other than the owner `SELECT, INSERT` on the new tables `pqcaton_merge_processed_observations`,
+     `pqcaton_merge_policy_originals`, `pqcaton_merge_policy_activations` and `pqcaton_merge_finalizations` (`SELECT` for read-only
+     roles).
+  4. Run `pqcaton-decide reprocess` for each organization; `-dry-run` shows it first. If it reports observations whose originals are
+     only in the pqcota history, run `absorb` for that organization.
+  5. For each organization, adopt the policy in use once with `activate-scope -adopt <file> -operator <name>`, or `-adopt-none` if there
+     is none. Until then the report and the sessions on the merge stop.
+  6. **Take `-scope-assets` out of the pqcota ingest commands and scheduled jobs.** To finalize a plan in a session opened from a
+     results folder, load the latest results once without a policy.
+  7. Upgrade the screen and scheduled jobs to a version that uses the v0.44.0 core, only then resume them, and `rereview` the open merged
+     sessions.
+- **After the conversion, v0.43.0 and earlier can neither read nor write the record store.**
+- **`-scope-assets` and `PQCATON_SCOPE_ASSETS` mean something else.** With `PQCATON_DSN` they do not choose the policy: the file given is
+  only checked against the active policy. Without `PQCATON_DSN`, the report and the sessions on a results folder use that file's policy as
+  before.
+- **`activate-scope` does something else.** The first activation can only adopt (`-adopt` or `-adopt-none`). After that it takes only a
+  policy finalized by `pqcaton-scope close`, and adds one activation record. It does not reconcile with the pqcota history or check that
+  anything was loaded, so it does not need `PQCOTA_DSN`.
+- **Finalizing under the active policy changes.** `close` needs `-o`, and the account that runs it needs the writing rights on the record
+  store. If the active policy changed after the session was opened, it does not finalize and points to `rereview`. With `PQCOTA_DSN`, it
+  finalizes only when the plan's evidence is in the pqcota history.
+- **A session belongs to one organization.** Closing or rereviewing with an `-org` other than the session's is refused. Judgments
+  finalized without `-org` up to v0.43.0 stand under `local` in the ledger. With such a ledger, give `-judgments` a new file for the next
+  finalization of another organization, and name it with `delta -legacy-local-ledger` when comparing.
+- **Merge versions and replay identities change.** The merge version rule is `pqcaton-merge/v2` and the replay rule
+  `pqcaton-merge-replay/v3`. Do not compare them as they are with those of earlier versions.
+- **Library**
+  - `merge.Store` gains six methods: `Reprocess`, `ActivatePolicy`, `PolicyActivations`, `PolicyOriginal`, `PinFinalization` and
+    `Finalizations`. Code implementing it must add them.
+  - Changed signatures: `localscan.Scan` no longer takes a policy, and `Result.All` is gone. `merge.Rows.ProcessingOf` takes
+    `merge.Keys` instead of a processing key string.
+  - Added, of use to a screen: `merge.Active`, `ActiveFor`, `ActivatedAs`, `PreviewActivation`; `merge.PlanReprocess`, `Reprocess`;
+    `merge.BuildRangeAt`, `report.BuildReplayRangeAt`; `merge.FinalizationOf`, `review.PinnedItems`; `review.Session.PolicySource`,
+    `Org`, `OrgFor`; `upstream.CheckPlanEvidence`; `store.OpenPreview`.
+
+### What was built
+
+- **Processing without a policy**: absorbing no longer asks for a policy file. Each asset keeps the values a policy is judged on, and the
+  merge, the reconciliation and the replay decide from them whether it is managed. pqcota's `AssetPolicy.Managed` still decides which
+  assets are managed.
+- **Reprocessing**: `pqcaton-decide reprocess` processes the observations absorbed by earlier versions again from the preserved originals.
+  It is one ledger line per organization and changes no earlier record.
+- **A record of the active policy**: the original policy file and each activation (number, approver, time) are kept per organization in
+  append-only tables. The report states which activation's policy it used.
+- **Finalized judgments are pinned**: finalizing records the activation number, whether each item was managed, and the evidence in the
+  record store. A later change of policy does not change this record.
+- **Replay under an earlier policy**: `pqcaton-report -merged -at <commit> -policy <digest>` reads with a policy activated before.
+  `-transition` chooses up to which reprocessing the observations of earlier versions are read.
+- **Rereview takes a change of policy**: `rereview` keeps the conclusions of items whose evidence and management are the same, and clears
+  the signature if the policy changed. Sessions on a results folder are rereviewed too, with `-results`.
+- **The activation command is printed**: `pqcaton-scope close -o` prints the `activate-scope` command to run next, ready to paste.
+- New cases IC-MG146 to IC-MG185 and IC-S35.
+
+### Worth knowing
+
+- **An asset may show its management as unknown.** This happens for observations absorbed by an earlier version whose originals are
+  nowhere. A person must judge it, and it cannot go into a plan.
+- **While an observation that can be reprocessed is not**, the report still works but a merged session cannot be finalized.
+- **Assets left out of an observation loaded through a policy** are not in the pqcota snapshot. To manage one and put it in a plan, load
+  the same results once without a policy and absorb them.
+- **What pqcota outputs itself also includes the excluded assets.** `pqcota-inventory` queries and CBOM do not look at the active policy.
+- **Nothing changes when only pqcota is used.** `pqcota-ingest -scope-assets` works as before.
+
+### Checked
+
+- **The demo was run end to end with upstream v0.29.0** (observe, reconcile, judge, approve, generate, apply, roll back), along with
+  running it again, and with changing the policy and then finalizing and generating without another load.
+- **The upgrade from v0.43.0** was run on the demo's record store in the order above with the same GRANT statement. It has not been run on
+  a record store in operation.
+- The whole test suite and the Postgres tests, one package at a time, passed. The case, prose and documentation gates passed.
+- The results are reported with the summary of the release gate (`make release-check`) when asking for release approval.
+
+---
+
 ## v0.43.0: Replaying the merge over a range of the commit ledger (2026-12-22)
 
 **Apache-2.0 conversion: 2030-12-22** (four years from the release date)

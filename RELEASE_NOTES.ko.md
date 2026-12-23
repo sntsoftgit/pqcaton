@@ -81,6 +81,92 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
 
 ---
 
+## v0.44.0: 자산 스코프 정책을 읽을 때 적용 (2026-12-23)
+
+**Apache-2.0 전환: 2030-12-23** (발행일부터 4년)
+
+**목표**: 지금까지는 적재하고 흡수할 때의 자산 스코프 정책이 기록에 굳어서, 정책을 바꾸면 이미 흡수한 관측에는 반영되지 않았습니다.
+이제 관측은 정책 없이 처리해 두고, 조직의 **활성 정책** 하나를 보고서 · 세션 · 확정이 읽을 때 적용합니다
+([#15](https://github.com/sntsoftgit/pqcaton/issues/15)). 정책을 바꿔도 다시 수집하거나 적재하지 않습니다.
+
+### 받는 쪽이 달라지는 것
+
+- **함께 쓰는 pqcota는 v0.29.0 그대로입니다** ([판별 표](docs/compatibility.ko.md)). 상류 판 · 규칙 묶음 · 계약은 v0.43.0과 같습니다.
+- **명령만 바꿔서는 쓰지 못합니다. 기록 저장소를 한 번 전환합니다.** 명령과 권한 문장은 [여정](docs/journey.ko.md)의
+  「v0.44.0으로 올릴 때」에 있습니다.
+  1. 같은 기록 저장소를 쓰는 **모든 조직**의 명령 · 화면 · 예약 작업을 멈춥니다.
+  2. v0.44.0 명령을 설치하고, **v0.44.0의** `pqcaton-decide prepare-store`를 머지 표 소유자의 연결로 돌립니다. v0.41.0 이하에서
+     바로 올리면 v0.42.0의 전환도 함께 하므로, 슈퍼유저의 연결이나 소유자이면서 `BYPASSRLS`인 롤의 연결이 필요합니다. 운영 롤에는
+     `BYPASSRLS`를 주지 않습니다.
+  3. 소유자가 아닌 롤에는 새 표 `pqcaton_merge_processed_observations` · `pqcaton_merge_policy_originals` ·
+     `pqcaton_merge_policy_activations` · `pqcaton_merge_finalizations`에 `SELECT, INSERT`를 줍니다(조회 전용 롤은 `SELECT`).
+  4. 조직마다 `pqcaton-decide reprocess`를 돌립니다. `-dry-run`으로 먼저 볼 수 있습니다. 원문이 pqcota 이력에만 있다고 알리는
+     관측이 있으면 그 조직의 `absorb`를 돌립니다.
+  5. 조직마다 지금 쓰는 정책을 `activate-scope -adopt <파일> -operator <이름>`으로 한 번 채택합니다. 정책이 없으면
+     `-adopt-none`을 줍니다. 그 전에는 머지의 보고서와 세션이 멈춥니다.
+  6. **pqcota 적재 명령과 예약 작업에서 `-scope-assets`를 뺍니다.** 결과 폴더로 여는 세션의 계획을 확정하려면 최신 결과를 정책 없이
+     한 번 적재합니다.
+  7. 화면과 예약 작업을 v0.44.0 코어를 쓰는 판으로 올린 뒤에 다시 시작하고, 열어 둔 머지 세션은 `rereview`합니다.
+- **전환한 뒤에는 v0.43.0 이하가 기록 저장소를 읽지도 쓰지도 못합니다.**
+- **`-scope-assets`와 `PQCATON_SCOPE_ASSETS`의 뜻이 바뀝니다.** `PQCATON_DSN`이 있으면 정책을 고르지 않고, 준 파일이 활성 정책과
+  같은지만 확인합니다. `PQCATON_DSN`이 없으면 결과 폴더의 보고서와 세션은 지금처럼 그 파일의 정책을 씁니다.
+- **`activate-scope`가 하는 일이 바뀝니다.** 첫 활성화는 채택(`-adopt` · `-adopt-none`)만 됩니다. 그 뒤로는 `pqcaton-scope close`가
+  확정한 정책만 받아 활성화 기록 한 줄을 더합니다. pqcota 이력과 대조하거나 적재를 확인하지 않으므로 `PQCOTA_DSN`이 필요 없습니다.
+- **활성 정책으로 하는 확정이 달라집니다.** `close`에 `-o`가 있어야 하고, `close`를 돌리는 계정에 기록 저장소의 쓰기 권한이 필요합니다.
+  세션을 연 뒤에 활성 정책이 바뀌었으면 확정하지 않고 `rereview`를 안내합니다. `PQCOTA_DSN`이 있으면 계획의 근거가 pqcota 이력에
+  있을 때만 확정합니다.
+- **세션의 조직 하나만 씁니다.** 명시한 `-org`가 세션의 조직과 다르면 확정 · 재검토를 거절합니다. v0.43.0까지 `-org` 없이 확정한
+  판정은 원장에 `local`로 남아 있습니다. 그런 원장이 있으면 다른 조직의 다음 확정에는 `-judgments`에 새 파일을 주고, 견줄 때는
+  `delta -legacy-local-ledger`로 지정합니다.
+- **머지 버전과 재현의 식별이 달라집니다.** 머지 버전 규칙은 `pqcaton-merge/v2`, 재현 규칙은 `pqcaton-merge-replay/v3`입니다. 앞 판이
+  적은 것과 그대로 견주지 않습니다.
+- **라이브러리**
+  - `merge.Store`에 메서드 여섯이 더해졌습니다: `Reprocess` · `ActivatePolicy` · `PolicyActivations` · `PolicyOriginal` ·
+    `PinFinalization` · `Finalizations`. 직접 구현한 코드는 이것을 채워야 합니다.
+  - 서명이 바뀐 것: `localscan.Scan`이 정책을 받지 않고 `Result.All`이 없어졌습니다. `merge.Rows.ProcessingOf`는 처리 키 문자열 대신
+    `merge.Keys`를 받습니다.
+  - 더한 것 가운데 화면이 쓸 것: `merge.Active` · `ActiveFor` · `ActivatedAs` · `PreviewActivation`, `merge.PlanReprocess` ·
+    `Reprocess`, `merge.BuildRangeAt` · `report.BuildReplayRangeAt`, `merge.FinalizationOf` · `review.PinnedItems`,
+    `review.Session.PolicySource` · `Org` · `OrgFor`, `upstream.CheckPlanEvidence`, `store.OpenPreview`.
+
+### 만든 것
+
+- **정책 없는 처리**: 흡수가 정책 파일을 요구하지 않습니다. 자산마다 정책을 판정하는 데 필요한 값을 함께 남기고, 머지 · 대조 · 재현이
+  그 값으로 관리 여부를 정합니다. 어느 자산이 관리 대상인지는 그대로 pqcota의 `AssetPolicy.Managed`가 정합니다.
+- **재처리**: `pqcaton-decide reprocess`가 앞 판이 흡수한 관측을 보존한 원문으로 다시 처리합니다. 조직마다 장부 한 줄이고, 옛 기록은
+  고치지 않습니다.
+- **활성 정책의 기록**: 정책 원문과 활성화(번호 · 승인자 · 시각)를 조직마다 추가만 하는 표에 남깁니다. 보고서는 어느 활성화의 정책을
+  썼는지 적습니다.
+- **확정한 판정의 고정**: 확정할 때 활성화 번호, 항목마다의 관리 여부, 근거를 기록 저장소에 남깁니다. 나중에 정책을 바꿔도 이 기록은
+  달라지지 않습니다.
+- **지난 정책으로 재현**: `pqcaton-report -merged -at <순번> -policy <지문>`은 전에 활성화한 정책으로 봅니다. 앞 판의 관측을 어느
+  재처리까지 읽을지는 `-transition`으로 고릅니다.
+- **재검토가 정책 변경을 받습니다**: `rereview`는 근거와 관리 여부가 그대로인 항목의 결론을 지키고, 정책이 바뀌었으면 서명을 지웁니다.
+  결과 폴더의 세션도 `-results`로 재검토합니다.
+- **활성화 명령 안내**: `pqcaton-scope close -o`가 다음에 실행할 `activate-scope` 명령을 그대로 붙여 넣을 수 있게 알려 줍니다.
+- 새 케이스 IC-MG146 ~ IC-MG185, IC-S35.
+
+### 알아 둘 것
+
+- **관리 여부가 「확인할 수 없음」인 자산이 나올 수 있습니다.** 앞 판이 흡수했고 원문이 어디에도 없는 관측이 그렇습니다. 사람이 반드시
+  판정해야 하고 계획에는 넣지 못합니다.
+- **재처리할 수 있는데 하지 않은 관측이 있으면** 보고서는 나오지만 머지 세션은 확정하지 못합니다.
+- **정책으로 걸러 적재한 관측에서 빠졌던 자산**은 pqcota 스냅샷에 없습니다. 관리 대상으로 바꿔 계획에 넣으려면 같은 결과를 정책 없이
+  한 번 적재하고 흡수합니다.
+- **pqcota가 직접 내는 결과에는 제외한 자산도 나옵니다.** `pqcota-inventory` 조회와 CBOM은 활성 정책을 보지 않습니다.
+- **pqcota만 쓸 때는 바뀌는 것이 없습니다.** `pqcota-ingest -scope-assets`는 그대로 씁니다.
+
+### 확인한 것
+
+- **데모를 상류 v0.29.0으로 끝까지 돌렸습니다**(관측 → 대조 → 판정 → 승인 → 생성 → 적용 → 되돌림). 다시 돌리는 경우와, 정책을 바꾼
+  뒤 다시 적재하지 않고 확정 · 생성하는 경우도 함께 봤습니다.
+- **v0.43.0에서 올리는 절차**를 위 순서와 권한 문장 그대로 데모의 기록 저장소에서 돌렸습니다. 운영 중인 기록 저장소에서는 돌려 보지
+  않았습니다.
+- 전체 시험과 Postgres 시험을 패키지마다 차례로 돌려 통과했습니다. 케이스 · 문체 · 문서 관문도 통과했습니다.
+- 결과는 발행 승인 때 발행 관문(`make release-check`) 요약과 함께 보고합니다.
+
+---
+
 ## v0.43.0: 커밋 장부의 구간만으로 머지 재현 (2026-12-22)
 
 **Apache-2.0 전환: 2030-12-22** (발행일부터 4년)
