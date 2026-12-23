@@ -36,13 +36,12 @@ type Lookup interface {
 // ErrNothingToVerify — 대조 결과에 근거가 하나도 없다. 증명할 것이 없으면 증명된 것이 아니다.
 var ErrNothingToVerify = errors.New("pqcota history: the results carry no evidence to reconcile")
 
-// ErrMissing — pqcota 이력에 없는 스냅샷이 있거나, 있어도 그 노드의 최신 스냅샷이 아니다. 확인 시점에 pqcota가 이 정책으로
+// ErrMissing — pqcota 이력에 없는 스냅샷이 있거나, 있어도 그 노드의 최신 스냅샷이 아니다. 확인 시점에 이 결과가 정책 없이
 // 적재돼 있지 않았다.
 var ErrMissing = errors.New("pqcota history: snapshots are missing, or are not the latest for their node")
 
 // Refs — 대조 결과가 기대하는 상류 스냅샷들. **결과 폴더에 있는 모든 원천 노드**의 스냅샷(report.Result.Snapshots)이고,
-// 관리 자산이 0개인 노드도 든다. 정책이 노드의 자산을 모두 빼면 그 노드의 스냅샷은 비지만(제외 건수만 남는다) 상류는 그것도
-// 적재하므로 지문을 견줄 수 있다. 상류가 그 스냅샷을 갖고 있지 않으면 확인은 실패한다. 자산 근거가 가리키는 스냅샷도
+// 관리 자산이 0개인 노드도 든다. 상류가 그 스냅샷을 갖고 있지 않으면 확인은 실패한다. 자산 근거가 가리키는 스냅샷도
 // 더한다(같은 것이라 겹치지 않는다). 겹치지 않게 정렬해 돌려준다.
 func Refs(r *report.Result) []Ref {
 	seen := map[Ref]bool{}

@@ -229,6 +229,9 @@ func (a *atStore) RecordEpoch(context.Context, Epoch) error { return ErrReplayRe
 func (a *atStore) ActivatePolicy(context.Context, ActivationInput) (PolicyActivation, bool, error) {
 	return PolicyActivation{}, false, ErrReplayReadOnly
 }
+func (a *atStore) PinFinalization(context.Context, FinalizationInput) (Finalization, error) {
+	return Finalization{}, ErrReplayReadOnly
+}
 
 // TimelineCommit — 타임라인에 싣는 장부 줄: 번호 · 종류 · 더한 행 수 · 기록 시각과 그 줄이 더한 기록의 대상([Rows.TargetsOf]).
 type TimelineCommit struct {

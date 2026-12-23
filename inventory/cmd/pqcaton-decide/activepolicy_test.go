@@ -90,7 +90,7 @@ func TestCommandsBeforeTheFirstActivation(t *testing.T) {
 		"open -merged":      func() error { return openMerged([]string{declPath}, "", "local", "", "", false) },
 		"delta -merged":     func() error { _, _, err := sessionFromMerge(declPath, "local", "", ""); return err },
 		"new-round -merged": func() error { _, err := loadMerged(declPath, "", "local", ""); return err },
-		"rereview":          func() error { return rereview(path, declPath, "", "local", "", "", "") },
+		"rereview":          func() error { return rereview(path, declPath, "", "", "local", "", "", "") },
 		"remove-item": func() error {
 			return removeItem(io.Discard, removeArgs{kind: "asset", key: []string{"web-01", "openssl", "libssl"}, declPath: declPath, orgName: "local",
 				operator: "kim", reason: "retired"})

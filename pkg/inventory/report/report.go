@@ -103,10 +103,9 @@ func Build(dir string, d decl.Declaration) (*Result, error) { return BuildWith(d
 
 // BuildWith — 자산 스코프 정책을 걸어 대조한다.
 //
-// **정책은 상류 적재와 같은 것을 건다.** 적재는 정책이 뺀 finding을 스냅샷에서 제거하므로, 여기서
-// 정책 없이 정규화하면 스냅샷 지문이 상류와 어긋나 되짚기가 실패한다. 정책 유무는 추정하지 않는다 —
-// 두 명령은 독립이라 「여기 없으면 저기도 없었을 것」이 서지 않는다. 그 정책 파일(scope-assets.csv)은
-// 이 리포의 자산 스코프 화면이 만드는 것이라 같은 것을 걸 수 있다.
+// **스냅샷은 정책 없이 정규화하고, 정책은 그것을 읽을 때 건다**(이슈 #15 결정 9). 그래서 근거가 가리키는 지문은 상류에 정책 없이
+// (pqcota-ingest에 -scope-assets 없이) 적재한 스냅샷의 것이고, 정책을 바꿔도 같다. 정책으로 걸러 적재한 이력에는 그 지문이 없다.
+// 그때는 최신 결과를 정책 없이 한 번 적재한다.
 func BuildWith(dir string, d decl.Declaration, policy *scope.AssetPolicy) (*Result, error) {
 	orgName := d.OrgOrDefault()
 	eng, err := reconcile.For(org.ID(orgName))
@@ -161,25 +160,15 @@ func BuildWith(dir string, d decl.Declaration, policy *scope.AssetPolicy) (*Resu
 			}
 		}
 		// 상류 normalize.Normalize 그대로 — 파서를 따로 적으면 그중 하나는 반드시 다르게 읽는다.
-		// 스냅샷 id는 상류 것을 흉내 내지 않는다. 되짚는 기준은 id가 아니라 v1 지문이다.
-		snap, err := normalize.Normalize(group, "snap:"+src, src, normalize.RulesetVersion, history.NewMemStore(), policy)
+		// 스냅샷 id는 상류 것을 흉내 내지 않는다. 되짚는 기준은 id가 아니라 v1 지문이다. 정책은 넘기지 않는다.
+		snap, err := normalize.Normalize(group, "snap:"+src, src, normalize.RulesetVersion, history.NewMemStore(), nil)
 		if err != nil {
 			return nil, fmt.Errorf("normalizing %s: %w", src, err)
 		}
 		out.Snapshots = append(out.Snapshots, reconcile.SnapshotLocation{SourceNodeID: src,
 			Digest: history.ContentHashV1(snap), DigestV2: history.ContentHashV2(snap), RulesetVersion: snap.RulesetVersion})
-		observedAssets = append(observedAssets, eng.AssetsFromSnapshotAs(snap, node)...)
-		// **정책이 뺀 것을 알려면 정책 없이 한 번 더 정규화해야 한다.** 정책은 Normalize 안에서
-		// 걸리고 제외분은 개수만 남기 때문이다. 관리 근거는 위의 snap(상류와 지문이 같은 것)에서
-		// 나오고, 이 스냅샷은 제외분을 찾는 데만 쓴다 - 어디에도 적재되지 않은 스냅샷의 지문은
-		// 아무것도 가리키지 않는다. 비용이 두 배인 것은 안다; 상류가 제외분을 돌려주면 없어진다.
-		if policy != nil {
-			all, err := normalize.Normalize(group, "snap:"+src, src, normalize.RulesetVersion, history.NewMemStore(), nil)
-			if err != nil {
-				return nil, fmt.Errorf("normalizing %s without the policy: %w", src, err)
-			}
-			excludedAssets = append(excludedAssets, eng.ExcludedFromSnapshotAs(all, node, policy)...)
-		}
+		observedAssets = append(observedAssets, eng.ManagedFromSnapshotAs(snap, node, policy)...)
+		excludedAssets = append(excludedAssets, eng.ExcludedFromSnapshotAs(snap, node, policy)...)
 		observedEdges = append(observedEdges, snap.Edges...)
 		gaps := reconcile.GapLayers(snap)
 		out.AssetGaps = append(out.AssetGaps, gaps...)

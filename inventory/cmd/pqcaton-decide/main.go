@@ -40,7 +40,6 @@ import (
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/reconcile"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/rulesetround"
-	invscope "github.com/sntsoftgit/pqcaton/pkg/inventory/scope"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/store"
 )
 
@@ -73,11 +72,18 @@ const usage = `usage:
         receipt are written as one transaction, through the same state directory as
         pqcaton-ui. Finalizing the same session again writes nothing.
         Without -o the plan goes to stdout and nothing else is written; -judgments then
-        is refused, as the ledger and stdout cannot be one transaction.
-        Give -scope-assets the same file the session was opened with: close reads it again and
-        refuses unless it matches the policy recorded in the session (no -scope-assets means
-        "no policy", which a session opened with a policy file does not match). A session file
-        that records no policy is refused; open a new one.
+        is refused, as the ledger and stdout cannot be one transaction, and so is any session
+        finalized under the active policy, which is kept together with its receipt.
+        The organization is the one the session was opened for: everything is read and recorded
+        under it. -org can be left out, and is refused if it names another one.
+        With PQCATON_DSN set the policy is the active one (activate-scope): the session must have
+        been judged under it (otherwise rereview), and the policy, what it managed and the evidence
+        are kept in the record store before the files are written. Without it, give -scope-assets
+        the same file the session was opened with; nothing is kept then. A session judged under
+        the active policy is refused without PQCATON_DSN, even with the same file. A session file that
+        records no policy is refused; open a new one.
+        With PQCOTA_DSN set, the evidence of the items a results-folder session puts in the plan
+        must be in the pqcota history, loaded without -scope-assets.
         For a session opened with -merged the policy is the active one (activate-scope), and -scope-assets, if
         given, is only checked against it. Such a session also needs -decl <declaration.json> (and -upstream-org if used):
         close rebuilds the merge, read-only, and refuses unless the declaration digest, the merge
@@ -108,8 +114,8 @@ const usage = `usage:
         [-org <name>] [-upstream-org <name>] [-state-dir <dir>]
         Adopt the current asset-scope policy as the **baseline** for a session made before v0.26.0 (it records
         no policy). A new round rebuilt from the results opens; earlier conclusions go only into "previous".
-        The pqcota history (PQCOTA_DSN) is always reconciled first: every node's latest snapshot must match
-        this policy, within 10 seconds in all, or nothing is written. A session can take a baseline round
+        The pqcota history (PQCOTA_DSN) is always reconciled first: every node's latest snapshot must be these
+        results loaded without -scope-assets, within 10 seconds in all, or nothing is written. A session can take a baseline round
         only once
 
   pqcaton-decide activate-scope -candidate <asset-scope.csv> -scope-session <scope-session.json>
@@ -118,7 +124,7 @@ const usage = `usage:
         pqcaton record store (PQCATON_DSN). The merge applies it from then on to every record, including
         observations absorbed earlier; nothing has to be loaded or collected again. Who approved it is the
         reviewer of that session. A candidate or session that is not exactly what was finalized is refused.
-        Sessions opened from the merge under another policy need a rereview. If the file is the active one
+        Sessions judged under another policy need a rereview. If the file is the active one
         already, nothing is written. -dry-run checks the same and writes nothing
 
   pqcaton-decide activate-scope -adopt <scope-assets.csv> -operator <name> [-org <name>] [-dry-run]
@@ -198,16 +204,18 @@ const usage = `usage:
         that v0.41.0 could not move to the current edge key holds its items and blocks finalizing until it is
         cancelled (pqcaton-report -merged lists them). Changes the merge version
 
-  pqcaton-decide rereview <session.json> -decl <declaration.json> [-o <new-session.json>] [-scope-assets <csv>]
-        [-org <name>] [-upstream-org <name>] [-state-dir <dir>]
-        Reconcile the merge again for a session opened with -merged, keeping its id. An item whose
+  pqcaton-decide rereview <session.json> -decl <declaration.json> [-results <results-dir>] [-o <new-session.json>]
+        [-scope-assets <csv>] [-org <name>] [-upstream-org <name>] [-state-dir <dir>]
+        Reconcile the merge again for a session opened with -merged, or the results folder again (-results)
+        for one opened from it, keeping its id. It takes the active policy, also when that is not the one the
+        session was judged under; the signature then always has to be given again. An item whose
         basis is unchanged keeps its conclusion and plan fields; a changed or new item does not (earlier
         values go to "previous"). A policy conclusion is kept only if the policy's items are the same and
         all unchanged. If the declaration changed, every conclusion goes to "previous". Anything changed
         removes the signature. Written as one transaction through the state directory; the replaced
         bytes are kept as .prev. Without -o the session file itself is rewritten
 
-  pqcaton-decide delta <judgments.jsonl> <declaration> [node] [-org <name>] [-results <dir>]
+  pqcaton-decide delta <judgments.jsonl> <declaration> [node] [-org <name>] [-results <dir>] [-legacy-local-ledger]
   pqcaton-decide delta <judgments.jsonl> <declaration.json> -merged [-scope-assets <csv>] [-org <name>] [-upstream-org <name>]
         Compare recorded judgments against the current observation and pick out
         **only those whose basis changed**. Give it the same input as open, or the
@@ -216,6 +224,8 @@ const usage = `usage:
         a results folder or this machine need the same without -merged. The ledger
         records which rule each judgment was counted with, and delta stops when the
         judgments it would compare were counted with another rule than the session.
+        A ledger of another organization is refused. Up to v0.43.0, closing without -org recorded
+        judgments under local; -legacy-local-ledger says that this ledger is such a one.
         After new-round -merged, delta -merged can compare once the new session is finalized
         into the ledger
 
@@ -233,7 +243,7 @@ func main() {
 	fs := flag.NewFlagSet(sub, flag.ExitOnError)
 	judgments := fs.String("judgments", "", "file to append judgments to (JSONL, append-only)")
 	results := fs.String("results", "", "directory of collected results. Given this, **this machine is not scanned** and those results are reconciled instead (declaration is JSON)")
-	scopeAssets := fs.String("scope-assets", "", "asset-scope policy (scope-assets.csv) for a results folder or this machine: give the SAME file pqcota-ingest was given, or the snapshot fingerprints will not match the central history and the plan's evidence cannot be traced back. For the merge it does not choose the policy: it is only checked against the active one (activate-scope)")
+	scopeAssets := fs.String("scope-assets", "", "asset-scope policy (scope-assets.csv). With PQCATON_DSN set it does not choose the policy: it is only checked against the active one (activate-scope). Without it, a results folder or this machine is reconciled under this file. Load pqcota without it: the policy is applied when the results are read")
 	view := fs.Bool("view", false, "also print the reconciliation as a table (the session still goes to stdout)")
 	orgName := fs.String("org", "local", "organization the reconciliation and judgments are bound to")
 	out := fs.String("o", "", "close: file to write the finalized plan to (needed with -judgments); rereview: where to write the session (default: the session file)")
@@ -245,6 +255,7 @@ func main() {
 	candidate := fs.String("candidate", "", "activate-scope: the policy finalized on the asset scope screen (asset-scope.csv)")
 	scopeSession := fs.String("scope-session", "", "activate-scope: the asset scope session that finalized -candidate")
 	_ = fs.Bool("verify-upstream", false, "baseline: accepted for compatibility; the pqcota history reconciliation always runs (PQCOTA_DSN)")
+	legacyLedger := fs.Bool("legacy-local-ledger", false, "delta: the ledger was written by v0.43.0 or earlier closing without -org, so its judgments are recorded under local although they are of the organization of this declaration")
 	confirmIngest := fs.Bool("confirm-ingest", false, "baseline: no longer supported (an operator statement does not replace the pqcota history reconciliation)")
 	upstreamOrg := fs.String("upstream-org", "", "baseline, absorb, exclude-observation, restore-history, reprocess, remove-item, open -merged, new-round -merged, rereview, close of a merged session: organization in the pqcota history; must be -org (the default), any other value is refused before the lookup")
 	merged := fs.Bool("merged", false, "open, new-round, delta: reconcile the merge (pqcaton-report -merged) instead of a results folder or this machine")
@@ -266,6 +277,14 @@ func main() {
 	if err := fs.Parse(flags); err != nil {
 		os.Exit(2)
 	}
+	// -org를 주었을 때만 그 값이다. 세션이 있는 명령은 세션의 조직을 쓰고, 명시한 조직이 다르면 거절한다([review.Session.OrgFor]). 기본값을
+	// 준 것으로 읽으면 -org 없이 확정한 다른 조직의 세션이 local로 기록된다.
+	givenOrg := ""
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "org" {
+			givenOrg = *orgName
+		}
+	})
 	need := func(n int) {
 		if len(pos) < n {
 			fmt.Fprintln(os.Stderr, usage)
@@ -292,7 +311,7 @@ func main() {
 		err = open(pos[0], node, *orgName, *results, *scopeAssets, *view)
 	case "close":
 		need(1)
-		err = closeSession(pos[0], *judgments, *orgName, *out, *stateDir, *scopeAssets, *declPath, *upstreamOrg)
+		err = closeSession(pos[0], *judgments, givenOrg, *out, *stateDir, *scopeAssets, *declPath, *upstreamOrg)
 	case "new-round":
 		need(1)
 		if *merged {
@@ -313,10 +332,10 @@ func main() {
 		if len(pos) > 0 {
 			sess = pos[0]
 		}
-		err = scopeStatus(os.Stdout, sess, *scopeAssets, *orgName)
+		err = scopeStatus(os.Stdout, sess, *scopeAssets, givenOrg)
 	case "rereview":
 		need(1)
-		err = rereview(pos[0], *declPath, *out, *orgName, *upstreamOrg, *scopeAssets, *stateDir)
+		err = rereview(pos[0], *declPath, *results, *out, givenOrg, *upstreamOrg, *scopeAssets, *stateDir)
 	case "absorb":
 		need(1)
 		err = absorbWith(os.Stdout, pos[0], pos[1:], *orgName, *upstreamOrg, *results)
@@ -343,15 +362,19 @@ func main() {
 	case "delta":
 		need(2)
 		if *merged {
-			err = deltaMerged(pos, *results, *orgName, *upstreamOrg, *scopeAssets)
+			if *legacyLedger { // 앞 판도 머지 세션은 선언과 다른 조직으로 확정하지 못했다
+				err = errors.New("-legacy-local-ledger is not for -merged: a session opened from the merge was never recorded under another organization")
+				break
+			}
+			err = deltaMerged(pos, *results, givenOrg, *upstreamOrg, *scopeAssets)
 			break
 		}
 		node := localscan.DefaultNode
 		if len(pos) > 2 {
 			node = pos[2]
 		}
-		declPath, orgName, resultsDir, scopeAssets := pos[1], *orgName, *results, *scopeAssets
-		err = delta(pos[0], orgName, func() (review.Session, error) {
+		declPath, resultsDir, scopeAssets := pos[1], *results, *scopeAssets
+		err = delta(pos[0], givenOrg, *legacyLedger, func(orgName string) (review.Session, error) {
 			sf, _, err := session(declPath, node, orgName, resultsDir, scopeAssets)
 			return sf, err
 		})
@@ -404,13 +427,13 @@ func session(declPath, node, orgName, resultsDir, scopeAssets string) (review.Se
 	// **같은 정책을 건다.** 전에는 이 갈래가 -scope-assets를 받고도 쓰지 않아, 같은 정책 파일을
 	// 주고도 결과 파일 경로와 다른 관리 상태를 냈다. 플래그가 무시되는 것보다 나쁘다 - 무시되면
 	// 아무 일도 안 일어나지만, 이쪽은 틀린 값이 나온다.
-	policy, err := review.LoadAssetPolicy(scopeAssets)
+	wp, err := loadWorkPolicy(scopeAssets, orgName)
 	if err != nil {
 		return sf, nil, err
 	}
 	// **이 기계를 스캔한다.** 노드 이름은 결과에 붙이는 이름표일 뿐이고, /proc을 못 열면
 	// 중단한다 - 그 상태로 대조하면 「못 본 것」이 「없는 것」으로 읽힌다.
-	scan, err := localscan.Scan(node, policy)
+	scan, err := localscan.Scan(node)
 	if err != nil {
 		return sf, nil, err
 	}
@@ -432,8 +455,8 @@ func session(declPath, node, orgName, resultsDir, scopeAssets string) (review.Se
 		return sf, nil, fmt.Errorf("declared assets: %w", err)
 	}
 
-	recs, err := eng.Reconcile(declared, eng.AssetsFromSnapshot(snap),
-		eng.ExcludedFromSnapshotAs(scan.All, snap.NodeID, policy), reconcile.NodeGaps{snap.NodeID: reconcile.GapLayers(snap)})
+	recs, err := eng.Reconcile(declared, eng.ManagedFromSnapshotAs(snap, snap.NodeID, wp.policy),
+		eng.ExcludedFromSnapshotAs(snap, snap.NodeID, wp.policy), reconcile.NodeGaps{snap.NodeID: reconcile.GapLayers(snap)})
 	if err != nil {
 		return sf, nil, err
 	}
@@ -442,7 +465,7 @@ func session(declPath, node, orgName, resultsDir, scopeAssets string) (review.Se
 	sf = review.Session{Note: review.Note, Scope: node, PolicyDecisions: map[string]string{},
 		RulesetVersion: review.RulesetVersion, SessionID: review.NewSessionID(),
 		// 스캔에 건 그 정책의 지문. close가 다시 읽은 정책과 견준다.
-		ScopePolicyDigestV1: invscope.PolicyDigest(policy)}
+		ScopePolicyDigestV1: wp.digest, PolicySource: wp.source(), Org: orgName}
 	for _, it := range queue {
 		item := review.ItemOf(it.Rec, it.Mandatory)
 		sf.Items = append(sf.Items, item)
@@ -471,16 +494,17 @@ func sessionFromResults(declPath, orgName, resultsDir, scopeAssets string) (revi
 	if err != nil {
 		return sf, nil, err
 	}
-	policy, err := review.LoadAssetPolicy(scopeAssets)
+	wp, err := loadWorkPolicy(scopeAssets, resultsOrg(d.Org, orgName))
 	if err != nil {
 		return sf, nil, err
 	}
 	// **세우는 일은 review 패키지가 한다.** 화면(`pqcaton-ui`)이 같은 것을 부른다 — 두
 	// 곳에서 따로 계산하면 화면에서 본 UNDECLARED와 명령이 올린 리뷰 큐가 달라진다.
-	b, err := review.FromResultsWith(resultsDir, d, orgName, policy)
+	b, err := review.FromResultsWith(resultsDir, d, orgName, wp.policy)
 	if err != nil {
 		return sf, nil, err
 	}
+	b.Session.PolicySource = wp.source()
 	for _, w := range b.Warnings {
 		fmt.Fprintln(os.Stderr, "⚠", w)
 	}
@@ -491,10 +515,8 @@ func sessionFromResults(declPath, orgName, resultsDir, scopeAssets string) (revi
 
 // ── close ──────────────────────────────────────────────────────────────────
 
-// activePolicy: close가 다시 읽은 정책의 지문. -scope-assets가 없으면 「정책 없음」의 지문이다.
-func activePolicy(scopeAssets string) (string, error) {
-	return invscope.PolicyFileDigest(scopeAssets)
-}
+// closeOptions — 확정이 여는 상태 디렉토리의 설정. 시험이 실패를 주입한다.
+var closeOptions store.Options
 
 func closeSession(path, judgmentPath, orgName, out, stateDir, scopeAssets, declPath, upstreamOrg string) error {
 	if out != "" {
@@ -509,7 +531,11 @@ func closeSession(path, judgmentPath, orgName, out, stateDir, scopeAssets, declP
 	if err != nil {
 		return err
 	}
-	if _, _, err := checkMergedClose(sf, declPath, orgName, upstreamOrg, scopeAssets); err != nil {
+	if orgName, err = sf.OrgFor(orgName); err != nil {
+		return err
+	}
+	c, err := checkMergedClose(sf, declPath, orgName, upstreamOrg, scopeAssets)
+	if err != nil {
 		return err
 	}
 	// **관문은 review.Finalize 하나다.** 화면도 같은 것을 쓴다 — 관문이 둘이면 언젠가
@@ -517,6 +543,12 @@ func closeSession(path, judgmentPath, orgName, out, stateDir, scopeAssets, declP
 	res, err := review.Finalize(sf)
 	if err != nil {
 		return err
+	}
+	// 표준출력으로 낸 확정은 영수증이 없어 고정 기록이 어느 확정의 것인지 정할 수 없다(이슈 #15 결정 8). 그래서 활성 정책으로 하는 확정은
+	// 어느 세션이든 -o가 있어야 한다. 세션에 다른 문제가 있으면 그것부터 알린다.
+	if c.active != nil {
+		return fmt.Errorf("%w: a session finalized under the active policy is kept in the pqcaton record store together with its receipt - pass -o plan.json",
+			store.ErrNeedOutput)
 	}
 	for pol, n := range res.Batched {
 		fmt.Fprintf(os.Stderr, "policy %s: %d judged in one batch\n", pol, n)
@@ -544,7 +576,15 @@ func newRound(oldPath, declPath, resultsDir, scopeAssets, orgName, out, reportPa
 	if stateDir == "" {
 		stateDir = store.DefaultDir(oldPath)
 	}
+	old, err := review.Load(oldPath)
+	if err != nil {
+		return err
+	}
+	if err := needRecordStore(old); err != nil {
+		return err
+	}
 	req := rulesetround.Request{OldPath: oldPath, OutPath: out, ReportPath: reportPath, Org: orgName, NewID: review.NewSessionID(),
+		ActivePolicy: os.Getenv(decision.DSNEnv) != "", // 그때 다시 세운 세션의 정책은 활성 정책이다(loadWorkPolicy)
 		Rebuild: func() (review.Session, error) {
 			sf, _, err := sessionFromResults(declPath, orgName, resultsDir, scopeAssets)
 			return sf, err
@@ -575,6 +615,19 @@ func newRound(oldPath, declPath, resultsDir, scopeAssets, orgName, out, reportPa
 	return nil
 }
 
+// localReceipt — 이 세션의 영수증이 조직 orgName이 아니라 기본 조직으로 남아 있는가. v0.43.0까지는 -org 없이 확정하면 세션의 조직과 관계없이
+// 기본 조직으로 적었다. 그 확정도 이미 확정한 것이므로 다시 확정하지 않는다.
+func localReceipt(st *store.State, orgName, sessionID string) (bool, error) {
+	if orgName == decl.DefaultOrg {
+		return false, nil
+	}
+	if rc, err := st.Finalized(store.Identity{Kind: "review", Org: orgName, SessionID: sessionID}); err != nil || rc != nil {
+		return false, err
+	}
+	rc, err := st.Finalized(store.Identity{Kind: "review", Org: decl.DefaultOrg, SessionID: sessionID})
+	return rc != nil, err
+}
+
 func closeToFile(path, judgmentPath, orgName, out, stateDir, scopeAssets, declPath, upstreamOrg string) error {
 	if stateDir == "" {
 		stateDir = store.DefaultDir(path)
@@ -584,7 +637,7 @@ func closeToFile(path, judgmentPath, orgName, out, stateDir, scopeAssets, declPa
 	if withJudg {
 		targets = append(targets, judgmentPath)
 	}
-	st, err := store.OpenCommand(stateDir, targets, store.Options{})
+	st, err := store.OpenCommand(stateDir, targets, closeOptions)
 	if err != nil {
 		return err
 	}
@@ -592,6 +645,16 @@ func closeToFile(path, judgmentPath, orgName, out, stateDir, scopeAssets, declPa
 	sf, err := review.Load(path)
 	if err != nil {
 		return err
+	}
+	if orgName, err = sf.OrgFor(orgName); err != nil {
+		return err
+	}
+	old, err := localReceipt(st, orgName, sf.SessionID)
+	if err != nil {
+		return err
+	}
+	if old {
+		orgName = decl.DefaultOrg // 이미 확정한 것이라 아래는 그 영수증과 견주기만 한다
 	}
 	payload, err := review.PayloadSHA256(sf, orgName, withJudg)
 	if err != nil {
@@ -605,11 +668,27 @@ func closeToFile(path, judgmentPath, orgName, out, stateDir, scopeAssets, declPa
 		if err != nil {
 			return store.Parts{}, err
 		}
+		if _, err := sf.OrgFor(orgName); err != nil {
+			return store.Parts{}, err
+		}
+		// 앞 판이 멈춘 확정을 방금 복구했을 수 있다.
+		if old, err := localReceipt(st, orgName, sf.SessionID); err != nil {
+			return store.Parts{}, err
+		} else if old {
+			return store.Parts{}, fmt.Errorf("%w: an interrupted finalization of this session was completed just now; run close again", store.ErrSessionFinalized)
+		}
 		// 정책을 견주고, 머지 기반 세션이면 지금의 머지와도 견준다. 잠금 안에서 해야 견준 세션과 쓰는 세션이 같다. 이미 확정한 세션이면
 		// 여기까지 오지 않는다: 영수증이 먼저이므로, 확정한 뒤 정책이 바뀌었어도 「이미 확정함」이다(이슈 #15 결정 8).
-		active, merged, err := checkMergedClose(sf, declPath, orgName, upstreamOrg, scopeAssets)
+		c, err := checkMergedClose(sf, declPath, orgName, upstreamOrg, scopeAssets)
 		if err != nil {
 			return store.Parts{}, err
+		}
+		// 원장 파일 하나는 한 조직의 것이다. 다른 조직의 줄 뒤에 덧붙이면 그 뒤로 읽지 못한다. 원장의 다른 문제는 여기서 보지 않는다.
+		if withJudg {
+			if _, err := judgmentsIn(judgmentPath, orgName); errors.Is(err, decision.ErrOrgMismatch) {
+				return store.Parts{}, fmt.Errorf("%w; nothing was finalized. Give -judgments another file: one ledger holds one organization "+
+					"(up to v0.43.0, closing without -org recorded judgments under %q)", err, decl.DefaultOrg)
+			}
 		}
 		o, err := review.Outputs(sf, orgName, withJudg, time.Now().Unix())
 		if err != nil {
@@ -621,12 +700,17 @@ func closeToFile(path, judgmentPath, orgName, out, stateDir, scopeAssets, declPa
 		}
 		written = o
 		// 대조가 통과한 지문만 계획과 형식 2 영수증의 근거로 쓴다.
-		parts := store.Parts{PayloadSHA256: p, ScopePolicy: active, Merge: merged, Replace: []store.Change{
+		parts := store.Parts{PayloadSHA256: p, ScopePolicy: c.digest, Merge: c.merge, Replace: []store.Change{
 			{Path: path, Content: o.Session}, {Path: out, Content: o.Plan, Backup: true}}}
 		if withJudg && len(o.Judgments) > 0 {
 			parts.Append = []store.Addition{{Path: judgmentPath, Data: o.Judgments}}
 		}
-		return parts, nil
+		if p != payload {
+			return parts, nil // 확정하려던 내용이 아니다. FinalizeChecked가 거절하므로 고정하지 않는다
+		}
+		// 마지막에 고정한다. 여기까지 실패하면 DB에 아무것도 남지 않고, 이 뒤로는 파일만 쓴다.
+		parts.Activation, err = pinFinalization(sf, payload, orgName, c)
+		return parts, err
 	})
 	if err != nil {
 		return err
@@ -640,6 +724,9 @@ func closeToFile(path, judgmentPath, orgName, out, stateDir, scopeAssets, declPa
 	}
 	if withJudg {
 		fmt.Fprintf(os.Stderr, "%d judgments appended to %s (append-only)\n", written.Judged, judgmentPath)
+	}
+	if a := res.Receipt.Activation; a != nil {
+		fmt.Fprintf(os.Stderr, "the policy (activation %d), what it managed and the evidence are kept in the pqcaton record store\n", a.Seq)
 	}
 	fmt.Fprintf(os.Stderr, "finalized: %s · %d actions written to %s — this is the input to `pqcota-provision`\n",
 		written.Result.Scope, len(written.Result.Plan.GetActions()), out)
@@ -657,12 +744,33 @@ func closeToFile(path, judgmentPath, orgName, out, stateDir, scopeAssets, declPa
 // 머지는 [sessionFromMerge]다. 근거 계산식이 세션에 따라 다르므로([review.Session.Basis]), 머지 판정 원장을 결과 폴더
 // 세션과 견주면 바뀌지 않은 근거도 모두 바뀐 것으로 잡힌다. 그래서 견줄 판정 행의 계산식 판이 세션과 다르면 멈춘다
 // ([decision.CheckDeltaRule]).
-func delta(judgmentPath, orgName string, now func() (review.Session, error)) error {
-	store, err := decision.NewFileJudgmentStore(org.ID(orgName), judgmentPath)
+//
+// given은 명시한 조직이고, 비면 지금 관측의 세션이 적은 조직이다. 확정이 원장에 적는 조직과 같다.
+//
+// legacy는 운영자가 이 원장을 「v0.43.0까지 -org 없이 확정해 기본 조직으로 적힌 것」이라고 지정했다는 뜻이다. 실제 기본 조직의 원장과 가를
+// 근거가 파일에 없고 판정 대상의 ID에도 조직이 없으므로, 스스로 짐작해 견주지 않는다.
+func delta(judgmentPath, given string, legacy bool, now func(orgName string) (review.Session, error)) error {
+	asked := given
+	if asked == "" {
+		asked = decl.DefaultOrg
+	}
+	sf, err := now(asked)
 	if err != nil {
 		return err
 	}
-	saved, err := store.All()
+	orgName, err := sf.OrgFor(given)
+	if err != nil {
+		return err
+	}
+	ledgerOrg := orgName
+	if legacy {
+		ledgerOrg = decl.DefaultOrg
+	}
+	saved, err := judgmentsIn(judgmentPath, ledgerOrg)
+	if errors.Is(err, decision.ErrOrgMismatch) && !legacy && orgName != decl.DefaultOrg {
+		return fmt.Errorf("%w. Up to v0.43.0, closing without -org recorded judgments under %q whatever the organization was. Only if this ledger is "+
+			"such a one and its judgments are of %q, add -legacy-local-ledger", err, decl.DefaultOrg, orgName)
+	}
 	if err != nil {
 		return err
 	}
@@ -675,10 +783,6 @@ func delta(judgmentPath, orgName string, now func() (review.Session, error)) err
 	}
 	prior = decision.LatestPerSubject(prior) // append-only 로그에서 대상별 최신만
 
-	sf, err := now()
-	if err != nil {
-		return err
-	}
 	basis := make(map[string]string, len(sf.Items))
 	for _, it := range sf.Items {
 		basis[it.ID] = sf.Basis(it)
@@ -707,6 +811,14 @@ func delta(judgmentPath, orgName string, now func() (review.Session, error)) err
 		fmt.Fprintln(os.Stderr, "nothing to look at again - the observation has not changed")
 	}
 	return write(need)
+}
+
+func judgmentsIn(path, orgName string) ([]*decision.Judgment, error) {
+	st, err := decision.NewFileJudgmentStore(org.ID(orgName), path)
+	if err != nil {
+		return nil, err
+	}
+	return st.All()
 }
 
 // ── 공통 ───────────────────────────────────────────────────────────────────

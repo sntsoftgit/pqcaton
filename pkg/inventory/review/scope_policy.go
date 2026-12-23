@@ -29,7 +29,7 @@ func CheckScopePolicy(sf Session, active string) error {
 	}
 	if sf.ScopePolicyDigestV1 != active {
 		return fmt.Errorf("%w: the session was opened under %s, the policy given now is %s — give the same "+
-			"-scope-assets the session was opened with, or open a new session", ErrScopePolicy, sf.ScopePolicyDigestV1, active)
+			"-scope-assets the session was opened with, or rereview the session under the policy given now (rereview -results)", ErrScopePolicy, sf.ScopePolicyDigestV1, active)
 	}
 	return nil
 }

@@ -69,6 +69,7 @@ func absorbWorld(t *testing.T) (*history.MemStore, *merge.MemStore) {
 	}
 	// 머지 세션(열기 · 재검토 · 확정)은 같은 저장소를 조회 전용으로 연다. 메모리 구현에서는 같은 것을 준다.
 	openMergedHistory, openMergedStore = openAbsorbHistory, openAbsorbStore
+	useUpstream(t, led) // 결과 폴더 세션의 확정이 계획의 근거를 찾는 이력(이슈 #15)
 	t.Setenv(upstream.DSNEnv, "test")
 	t.Setenv(decision.DSNEnv, "test")
 	usePolicy(t, st, "") // 활성화 기록이 있어야 머지를 읽는다(이슈 #15). 처음에는 정책 없음이다

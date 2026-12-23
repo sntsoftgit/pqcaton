@@ -52,13 +52,31 @@ func (e *Engine) AssetsFromSnapshotAs(snap *history.Snapshot, node string) []Obs
 	return stampObserved(e.org, observedFromSnapshotAs(snap, node))
 }
 
+// ManagedFromSnapshotAs — **정책 없이** 정규화한 스냅샷(snapAll)에서 정책이 관리하는 finding만 관측으로 낸다(이슈 #15 결정 9).
+// 스냅샷 위치는 snapAll의 것 그대로다: 정책 없이 적재한 이력에서 찾히는 지문이다. 나머지는 [ExcludedFromSnapshotAs]가 낸다.
+func (e *Engine) ManagedFromSnapshotAs(snapAll *history.Snapshot, node string, policy *scope.AssetPolicy) []Observed {
+	if snapAll == nil || policy == nil {
+		return e.AssetsFromSnapshotAs(snapAll, node)
+	}
+	loc := locationOf(snapAll)
+	var kept []*discoveryv1.Finding
+	for _, f := range snapAll.Findings {
+		if policy.Managed(snapAll.NodeID, f) {
+			kept = append(kept, f)
+		}
+	}
+	out := observedFrom(node, kept)
+	for i := range out {
+		out[i].Snapshot = loc
+	}
+	return stampObserved(e.org, out)
+}
+
 // ExcludedFromSnapshotAs — **정책 없이** 정규화한 스냅샷(snapAll)에서, 정책이 관리 대상에서
 // 뺄 finding을 제외 근거로 낸다. 선언 노드 이름(node)으로 식별자를 만들고 조직을 찍는다.
 //
-// 관리 근거는 정책을 건 스냅샷에서 나와야 한다([AssetsFromSnapshotAs]) - 그것이 상류 이력과
-// 같은 지문을 내는 스냅샷이다. 여기 오는 스냅샷은 어디에도 적재되지 않은 것이라 지문을
-// 쓰지 않는다. 정책 판정은 상류 코드([scope.AssetPolicy.Managed])를 그대로 부른다 - 이
-// 리포가 정책을 다시 해석하지 않는다. policy가 nil이면 제외되는 것이 없다.
+// 정책 판정은 상류 코드([scope.AssetPolicy.Managed])를 그대로 부른다 - 이 리포가 정책을 다시
+// 해석하지 않는다. policy가 nil이면 제외되는 것이 없다.
 func (e *Engine) ExcludedFromSnapshotAs(snapAll *history.Snapshot, node string, policy *scope.AssetPolicy) []Excluded {
 	if snapAll == nil || policy == nil {
 		return nil

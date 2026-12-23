@@ -65,7 +65,7 @@ func TestExclusionCommands(t *testing.T) {
 	seq := fmt.Sprint(obs[1].Seq)
 	closeIt := func() (string, error) {
 		return stderrOf(t, func() error {
-			_, err := stdout(t, func() error { return closeSession(path, "", "local", "", "", "", declPath, "") })
+			_, err := closeMerged(t, path, declPath)
 			return err
 		})
 	}
@@ -120,7 +120,7 @@ func TestExclusionCommands(t *testing.T) {
 	if _, err := closeIt(); !errors.Is(err, review.ErrMergeStale) || !strings.Contains(err.Error(), "rereview") {
 		t.Fatalf("the exclusion should ask for a rereview: %v", err)
 	}
-	if err := rereview(path, declPath, "", "local", "", "", ""); err != nil {
+	if err := rereview(path, declPath, "", "", "local", "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	resign(t, path)

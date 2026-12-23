@@ -188,7 +188,14 @@ func deltaMerged(pos []string, resultsDir, orgName, upstreamOrg, scopeAssets str
 	if len(pos) != 2 || resultsDir != "" {
 		return errMergedWith
 	}
-	return delta(pos[0], orgName, func() (review.Session, error) {
+	if orgName == "" {
+		d, err := decl.Load(pos[1])
+		if err != nil {
+			return err
+		}
+		orgName = d.OrgOrDefault()
+	}
+	return delta(pos[0], orgName, false, func(orgName string) (review.Session, error) {
 		b, in, err := sessionFromMerge(pos[1], orgName, upstreamOrg, scopeAssets)
 		if err != nil {
 			return review.Session{}, err
@@ -198,11 +205,12 @@ func deltaMerged(pos []string, resultsDir, orgName, upstreamOrg, scopeAssets str
 	})
 }
 
-// rereview — `rereview <session.json> -decl <declaration.json> [-o 새 파일]`. 머지를 다시 세어 같은 세션 id로 넘긴다
+// rereview — `rereview <session.json> -decl <declaration.json> [-results <폴더>] [-o 새 파일]`. 머지를 다시 세어(결과 폴더 세션이면 그 폴더를
+// 다시 대조해) 같은 세션 id로 넘긴다. 정책이 바뀐 세션도 넘기고, 새 정책은 활성 정책이다
 // ([review.Rereview]). 쓰기는 상태 디렉토리를 거쳐 한 트랜잭션이고, 덮어쓰는 파일의 옛 바이트는 옆에 .prev로 남는다.
-func rereview(path, declPath, out, orgName, upstreamOrg, scopeAssets, stateDir string) error {
+func rereview(path, declPath, resultsDir, out, orgName, upstreamOrg, scopeAssets, stateDir string) error {
 	if declPath == "" {
-		return errors.New("rereview needs -decl: the merge is reconciled again against the declaration")
+		return errors.New("rereview needs -decl: the observations are reconciled again against the declaration")
 	}
 	if out == "" {
 		out = path
@@ -214,9 +222,18 @@ func rereview(path, declPath, out, orgName, upstreamOrg, scopeAssets, stateDir s
 	if err != nil {
 		return err
 	}
-	if prev.Merge == nil {
-		return fmt.Errorf("%w: %s was not opened from the merge (open -merged); to change its input to the merge, open a new round "+
-			"(new-round -merged)", review.ErrRereview, path)
+	if orgName, err = prev.OrgFor(orgName); err != nil {
+		return err
+	}
+	if err := needRecordStore(prev); err != nil {
+		return err
+	}
+	switch {
+	case prev.Merge == nil && resultsDir == "":
+		return fmt.Errorf("%w: %s was not opened from the merge (open -merged): give -results <results-dir> to reconcile the results folder again, "+
+			"or open a new round (new-round -merged) to change its input to the merge", review.ErrRereview, path)
+	case prev.Merge != nil && resultsDir != "":
+		return fmt.Errorf("%w: %s was opened from the merge, which is reconciled again without -results", review.ErrRereview, path)
 	}
 	_, statErr := os.Stat(out)
 	existed := statErr == nil
@@ -227,24 +244,43 @@ func rereview(path, declPath, out, orgName, upstreamOrg, scopeAssets, stateDir s
 	}
 	defer st.Close()
 	// 다시 세는 사이에 세션 · 선언 · 정책 파일이 바뀌면 아무것도 쓰지 않는다.
-	chk, err := rulesetround.Snapshot(rulesetround.Inputs(path, declPath, "", scopeAssets))
+	chk, err := rulesetround.Snapshot(rulesetround.Inputs(path, declPath, resultsDir, scopeAssets))
 	if err != nil {
 		return err
 	}
 	var rep review.RereviewReport
 	var in mergedInputs
+	from := "the results in " + resultsDir
 	id := store.Identity{Kind: "review", Org: orgName, SessionID: prev.SessionID}
 	err = st.SaveChecked(id, targets, chk, store.CommandWait, func() ([]store.Change, error) {
+		// 이 조직의 영수증은 SaveChecked가 보았다. 앞 판이 기본 조직으로 남긴 영수증도 확정이므로 close와 같이 본다.
+		if old, err := localReceipt(st, orgName, prev.SessionID); err != nil {
+			return nil, err
+		} else if old {
+			return nil, fmt.Errorf("%w (its receipt is recorded under %q, by v0.43.0 or earlier closing without -org); open a new session to make changes",
+				store.ErrSessionFinalized, decl.DefaultOrg)
+		}
 		prev, err := review.Load(path) // 잠금 안에서 다시 읽는다
 		if err != nil {
 			return nil, err
 		}
-		b, got, err := sessionFromMerge(declPath, orgName, upstreamOrg, scopeAssets)
-		if err != nil {
+		if err := needRecordStore(prev); err != nil {
 			return nil, err
 		}
-		in = got
-		next, r, err := review.Rereview(prev, b.Session)
+		var now review.Session
+		if resultsDir != "" {
+			if now, _, err = sessionFromResults(declPath, orgName, resultsDir, scopeAssets); err != nil {
+				return nil, err
+			}
+		} else {
+			b, got, err := sessionFromMerge(declPath, orgName, upstreamOrg, scopeAssets)
+			if err != nil {
+				return nil, err
+			}
+			in, now = got, b.Session
+			from = "merge " + now.Merge.Version
+		}
+		next, r, err := review.Rereview(prev, now)
 		if err != nil {
 			return nil, err
 		}
@@ -258,11 +294,16 @@ func rereview(path, declPath, out, orgName, upstreamOrg, scopeAssets, stateDir s
 	if err != nil {
 		return err
 	}
-	warnMerged(in.report)
-	fmt.Fprintf(os.Stderr, "rereviewed %s (merge %s): %d kept · %d moved to previous · %d new · %d gone · policies %d kept, %d moved\n",
-		prev.SessionID, in.report.Merge.Version, rep.Kept, rep.Moved, rep.New, rep.Gone, rep.PoliciesKept, rep.PoliciesMoved)
+	if in.report != nil {
+		warnMerged(in.report)
+	}
+	fmt.Fprintf(os.Stderr, "rereviewed %s (%s): %d kept · %d moved to previous · %d new · %d gone · policies %d kept, %d moved\n",
+		prev.SessionID, from, rep.Kept, rep.Moved, rep.New, rep.Gone, rep.PoliciesKept, rep.PoliciesMoved)
 	if rep.DeclarationChanged {
 		fmt.Fprintln(os.Stderr, "   the declaration changed: every conclusion went to \"previous\" (reference values); judge each item again")
+	}
+	if rep.PolicyChanged {
+		fmt.Fprintln(os.Stderr, "   the asset-scope policy changed: items whose management or evidence is the same kept their conclusion, but the approval has to be given again")
 	}
 	if rep.SignatureDropped {
 		fmt.Fprintln(os.Stderr, "   the signature was removed; sign again after judging")
@@ -351,41 +392,35 @@ func upstreamNote(c merge.UpstreamCheck) string {
 	return c.Err.Error()
 }
 
-// checkMergedClose — 머지 기반 세션의 확정 검사. 머지를 조회 전용으로 다시 만들어 세션의 기록과 견준다([review.CheckMerge]).
-// 결과 폴더 세션은 그냥 지나간다(nil). 기록 저장소를 읽지 못하면 확정하지 않는다: 지금의 머지를 모르면 세션이 맞는지도 모른다.
-// pqcota 이력은 미반영 확인에만 쓰고, 확인하지 못해도 확정한다(이슈 #9). 돌려주는 값은 확정에 쓴 정책의 적용 지문과 영수증에 적을
-// 머지다. 정책은 활성 정책이고(이슈 #15), 결과 폴더 세션의 정책은 scopeAssets 파일이다.
-func checkMergedClose(sf review.Session, declPath, orgName, upstreamOrg, scopeAssets string) (string, *store.ReceiptMerge, error) {
+// checkMergedClose — 확정 검사. 머지 기반 세션이면 머지를 조회 전용으로 다시 만들어 세션의 기록과 견주고([review.CheckMerge]), 아니면
+// [checkResultsClose]다. 기록 저장소를 읽지 못하면 확정하지 않는다: 지금의 머지를 모르면 세션이 맞는지도 모른다. pqcota 이력은 머지 세션의
+// 미반영 확인에만 쓰고, 확인하지 못해도 확정한다(이슈 #9). 정책은 활성 정책이다(이슈 #15).
+func checkMergedClose(sf review.Session, declPath, orgName, upstreamOrg, scopeAssets string) (closeCheck, error) {
 	if sf.Merge == nil {
-		digest, err := activePolicy(scopeAssets)
-		if err != nil {
-			return "", nil, err
-		}
-		return digest, nil, review.CheckScopePolicy(sf, digest)
+		return checkResultsClose(sf, orgName, upstreamOrg, scopeAssets)
 	}
 	if declPath == "" {
-		return "", nil, fmt.Errorf("%w: a session opened from the merge needs -decl <declaration.json> to be finalized", review.ErrMergeStale)
+		return closeCheck{}, fmt.Errorf("%w: a session opened from the merge needs -decl <declaration.json> to be finalized", review.ErrMergeStale)
 	}
 	in, err := loadMerged(declPath, scopeAssets, orgName, upstreamOrg)
 	if err != nil {
-		return "", nil, fmt.Errorf("%w: rebuilding the merge failed, so the session cannot be checked: %w", review.ErrMergeStale, err)
+		return closeCheck{}, fmt.Errorf("%w: rebuilding the merge failed, so the session cannot be checked: %w", review.ErrMergeStale, err)
 	}
-	digest := in.active.Digest
-	if sf.ScopePolicyDigestV1 != digest {
-		return "", nil, fmt.Errorf("%w: the session was judged under %s, but activation %d made %s the active policy. Nothing was finalized; "+
-			"rereview the session under the active policy", review.ErrScopePolicy, orNone(sf.ScopePolicyDigestV1), in.active.Seq, digest)
+	if sf.ScopePolicyDigestV1 != in.active.Digest {
+		return closeCheck{}, staleUnderActive(sf, in.active)
 	}
 	now, err := review.MergeRefOf(in.report, in.decl)
 	if err != nil {
-		return "", nil, err
+		return closeCheck{}, err
 	}
 	if err := review.CheckMerge(sf, now, in.report.UnabsorbedCount(), len(in.report.UnmigratedRemovals())); err != nil {
-		return "", nil, err
+		return closeCheck{}, err
 	}
 	warnUnchecked(in.report)
 	warnExclusions(in.report)
 	c := in.report.UpstreamCheck()
-	return digest, &store.ReceiptMerge{Version: now.Version, UpstreamChecked: c.Checked, UpstreamNotChecked: c.Class()}, nil
+	return closeCheck{digest: in.active.Digest, active: in.active,
+		merge: &store.ReceiptMerge{Version: now.Version, UpstreamChecked: c.Checked, UpstreamNotChecked: c.Class()}}, nil
 }
 
 func orNone(digest string) string {

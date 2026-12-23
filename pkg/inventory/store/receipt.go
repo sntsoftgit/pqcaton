@@ -100,6 +100,15 @@ type Receipt struct {
 	Round *ReceiptRound `json:"round,omitempty"`
 	// Merge: 머지 기반 세션의 확정이면 그때 견준 머지(이슈 #9). 결과 폴더 세션 · v0.39.0까지의 영수증에는 없다.
 	Merge *ReceiptMerge `json:"merge,omitempty"`
+	// Activation: 기록 저장소의 활성 정책으로 확정했으면 그 활성화(이슈 #15). 파일의 정책으로 한 확정과 v0.43.0까지의 영수증에는 없다.
+	Activation *ReceiptActivation `json:"activation,omitempty"`
+}
+
+// ReceiptActivation: 확정이 쓴 정책의 활성화 기록. 같은 번호의 확정 고정 기록(merge.Finalization)이 기록 저장소에 있다.
+type ReceiptActivation struct {
+	Seq int64 `json:"seq"`
+	// FileSHA256: 정책 원문의 SHA-256. 빈 값은 「정책 없음」이다.
+	FileSHA256 string `json:"file_sha256,omitempty"`
 }
 
 // ReceiptMerge — 머지 기반 세션을 확정할 때 견준 머지와 미반영 관측 확인의 결과. 확정은 기록 저장소만으로 하므로(이슈 #9)
@@ -190,6 +199,8 @@ type Parts struct {
 	ScopePolicy string
 	// Merge: 머지 기반 세션의 확정이면 영수증에 적을 머지. 형식은 바꾸지 않는다(없는 칸은 옛 판이 무시한다).
 	Merge *ReceiptMerge
+	// Activation: 활성 정책으로 확정하면 영수증에 적을 활성화 기록. 형식은 바꾸지 않는다.
+	Activation *ReceiptActivation
 }
 
 // ErrPolicyDigest: 영수증에 적으려는 정책 지문이 지문의 모양이 아니다. 아무것도 쓰지 않았다.
@@ -240,7 +251,7 @@ func (s *State) FinalizeChecked(id Identity, targets []string, chk Check, payloa
 		if err := within(tx, targets); err != nil {
 			return err
 		}
-		out, err = s.finalizeLocked(id, tx, chk, parts.ScopePolicy, parts.Merge)
+		out, err = s.finalizeLocked(id, tx, chk, parts)
 		return err
 	})
 	return out, err
@@ -261,12 +272,12 @@ func (s *State) Finalize(id Identity, payloadSHA256 string, replace []Change, ad
 }
 
 // finalizeLocked: 영수증을 마지막 항목으로 붙여 트랜잭션을 한다. 잠금 안에서 부른다.
-func (s *State) finalizeLocked(id Identity, tx Tx, chk Check, scopePolicy string, m *ReceiptMerge) (Outcome, error) {
-	rc, err := s.newReceipt(tx, scopePolicy)
+func (s *State) finalizeLocked(id Identity, tx Tx, chk Check, parts Parts) (Outcome, error) {
+	rc, err := s.newReceipt(tx, parts.ScopePolicy)
 	if err != nil {
 		return Outcome{}, err
 	}
-	rc.Merge = m
+	rc.Merge, rc.Activation = parts.Merge, parts.Activation
 	p := s.receiptPath(id)
 	if err := mkdirPrivate(filepath.Dir(p)); err != nil {
 		return Outcome{}, err

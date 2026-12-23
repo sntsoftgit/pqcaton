@@ -113,13 +113,13 @@ func (failLookup) SnapshotsByContentHashV1(string, string, string) ([]*history.S
 	return nil, errWithDSN
 }
 
-// IC-S22 — **pqcota 이력 대조(Reconcile)는 화면과 명령이 함께 쓰는 판정이다.** 정책 B로 적재한 이력에서 B로 대조하면 통과하고
-// 기록(확인 시각 · 조직 · 노드별 지문)을 돌려준다. 정책 없이만 적재돼 있으면 ErrMissing(지문 불일치)이다. B로 적재한 뒤 정책
-// 없이 다시 적재하면 B의 스냅샷은 있어도 최신이 아니므로 ErrMissing이고 ErrRevert도 감싼다(이전 정책 복귀가 이렇게 보인다).
+// IC-S22 — **pqcota 이력 대조(Reconcile)는 화면과 명령이 함께 쓰는 판정이다.** 정책 없이 적재한 이력이면 어느 정책의 대조든 통과하고
+// 기록(확인 시각 · 조직 · 노드별 지문)을 돌려준다(이슈 #15 결정 9). 정책 B로 걸러 적재한 것만 있으면 B의 대조여도 ErrMissing이다. 정책 없이
+// 적재한 뒤 B로 다시 적재하면 정책 없는 스냅샷은 있어도 최신이 아니므로 ErrMissing이고 ErrRevert도 감싼다.
 // 결과에 근거가 없으면 ErrNothingToVerify다.
 func TestReconcileJudgesAgainstTheLatest(t *testing.T) {
 	now := time.Date(2026, 11, 12, 1, 2, 3, 0, time.UTC)
-	dir, d, policyPath, mem := reconcileWorld(t, true)
+	dir, d, policyPath, mem := reconcileWorld(t, false)
 	results := filepath.Join(dir, "results")
 	res, err := upstream.Reconcile(mem, "default", d, results, policyPath, now)
 	if err != nil {
@@ -131,15 +131,20 @@ func TestReconcileJudgesAgainstTheLatest(t *testing.T) {
 		t.Errorf("record %+v (refs %d)", rec, len(res.Refs))
 	}
 
-	_, _, _, unpoliced := reconcileWorld(t, false)
-	if _, err := upstream.Reconcile(unpoliced, "default", d, results, policyPath, now); !errors.Is(err, upstream.ErrMissing) || errors.Is(err, upstream.ErrRevert) {
-		t.Errorf("ingested without the policy: err = %v, want ErrMissing only", err)
+	if none, err := upstream.Reconcile(mem, "default", d, results, "", now); err != nil || none.Record().Snapshots[0] != rec.Snapshots[0] {
+		t.Errorf("without a policy the same snapshots are looked for: %v", err)
+	}
+
+	_, _, _, filtered := reconcileWorld(t, true)
+	if _, err := upstream.Reconcile(filtered, "default", d, results, policyPath, now); !errors.Is(err, upstream.ErrMissing) || errors.Is(err, upstream.ErrRevert) ||
+		!strings.Contains(err.Error(), "loaded with -scope-assets") {
+		t.Errorf("ingested with the policy: err = %v, want ErrMissing only, naming -scope-assets", err)
 	}
 
 	time.Sleep(1100 * time.Millisecond)
-	ingestInto(t, mem, results, policyPath, false, "t2")
+	ingestInto(t, mem, results, policyPath, true, "t2")
 	if _, err := upstream.Reconcile(mem, "default", d, results, policyPath, now); !errors.Is(err, upstream.ErrMissing) || !errors.Is(err, upstream.ErrRevert) {
-		t.Errorf("B's snapshots no longer the latest: err = %v, want ErrMissing and ErrRevert", err)
+		t.Errorf("the unfiltered snapshots are no longer the latest: err = %v, want ErrMissing and ErrRevert", err)
 	}
 
 	empty := filepath.Join(t.TempDir(), "results")
@@ -156,7 +161,7 @@ func TestReconcileJudgesAgainstTheLatest(t *testing.T) {
 func TestReconcileHasOneDeadline(t *testing.T) {
 	prev := upstream.Timeout
 	t.Cleanup(func() { upstream.Timeout = prev })
-	dir, d, policyPath, mem := reconcileWorld(t, true)
+	dir, d, policyPath, mem := reconcileWorld(t, false)
 	results := filepath.Join(dir, "results")
 	upstream.Timeout = 150 * time.Millisecond
 	slow := &slowLookup{Lookup: mem, delay: 60 * time.Millisecond} // 조회 넷(두 노드 × 둘) = 240ms
@@ -178,7 +183,7 @@ func TestReconcileHasOneDeadline(t *testing.T) {
 // Probe의 오류는 ErrUnreachable이고 그 값들을 싣지 않는다. 이력이 읽히면 Probe는 통과한다. PQCOTA_DSN이 비면 OpenPg는
 // ErrNoDSN이다. 닿지 않는 주소면 ErrUnreachable이고, 오류에 DSN의 사용자 · 비밀번호 · 호스트가 없다.
 func TestUnreachableHidesTheDSN(t *testing.T) {
-	dir, d, policyPath, mem := reconcileWorld(t, true)
+	dir, d, policyPath, mem := reconcileWorld(t, false)
 	secret := func(what string, err error) {
 		t.Helper()
 		if !errors.Is(err, upstream.ErrUnreachable) {

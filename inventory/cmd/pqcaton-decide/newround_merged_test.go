@@ -37,6 +37,7 @@ func TestNewRoundMergedCommand(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(results, "web-01.json"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	ingestHost(t, led, "a0", "web-01", "web-01.corp.example", 1700000100) // 계획의 근거가 이력에 있어야 확정한다(이슈 #15)
 	declPath := writeFile(t, "declaration.json", `{"scope":["web-01"],"nodes":[{"name":"web-01","ips":[]}]}`)
 	sf, _, err := session(declPath, "", "local", results, "")
 	if err != nil || len(sf.Items) == 0 {
@@ -53,7 +54,6 @@ func TestNewRoundMergedCommand(t *testing.T) {
 	}
 	oldBytes, rows := read(t, old), read(t, ledger)
 
-	ingestHost(t, led, "a0", "web-01", "web-01.corp.example", 1700000100)
 	out := filepath.Join(dir, "merged.json")
 	run := func() error { return newRoundMerged(old, declPath, "", "", "local", "", out, "", state) }
 	count := func() int { e, _ := os.ReadDir(dir); return len(e) }
@@ -96,7 +96,7 @@ func TestNewRoundMergedCommand(t *testing.T) {
 	if _, err := stdout(t, merged); !errors.Is(err, decision.ErrBasisRuleMismatch) || !strings.Contains(err.Error(), "finalize the new session") {
 		t.Errorf("delta before the new session is finalized: %v", err)
 	}
-	if err := rereview(out, declPath, "", "local", "", "", state); err != nil {
+	if err := rereview(out, declPath, "", "", "local", "", "", state); err != nil {
 		t.Fatal(err)
 	}
 	again, err := review.Load(out)

@@ -417,7 +417,7 @@ func TestTransitionOnPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !rep.Converted || len(rep.Tables) != len(merge.TableNames())-4 || len(rep.Orgs) != 2 {
+		if !rep.Converted || len(rep.Tables) != len(merge.TableNames())-5 || len(rep.Orgs) != 2 {
 			t.Fatalf("transition %+v", rep)
 		}
 		if again, err := merge.Transition(ctx, withPath(convert, schema)); err != nil || again.Converted {

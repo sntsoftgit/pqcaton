@@ -72,7 +72,7 @@ func (w Warning) English() string {
 }
 
 // LoadAssetPolicy — 자산 스코프 정책 파일(scope-assets.csv)을 읽는다. 빈 경로면 정책 없음(nil).
-// 상류 `pqcota-ingest -scope-assets`가 읽는 것과 같은 파서다 — 다르게 읽으면 스냅샷 지문이 어긋난다.
+// 상류와 같은 파서다 — 다르게 읽으면 같은 파일이 두 가지로 판정된다.
 func LoadAssetPolicy(path string) (*scope.AssetPolicy, error) {
 	if path == "" {
 		return nil, nil
@@ -92,8 +92,8 @@ func FromResults(resultsDir string, d decl.Declaration, orgName string) (*Built,
 	return FromResultsWith(resultsDir, d, orgName, nil)
 }
 
-// FromResultsWith — 자산 스코프 정책을 걸어 세운다. 상류 적재와 같은 정책을 걸어야 스냅샷 지문이
-// 상류와 같아 되짚기가 된다(`report.BuildWith`).
+// FromResultsWith — 자산 스코프 정책을 걸어 세운다. 정책은 관리 · 제외만 정하고, 근거가 가리키는 스냅샷은 정책 없이 적재한 것이다
+// (`report.BuildWith`).
 func FromResultsWith(resultsDir string, d decl.Declaration, orgName string, policy *scope.AssetPolicy) (*Built, error) {
 	if _, err := orgFor(d, orgName); err != nil {
 		return nil, err
@@ -198,6 +198,13 @@ func Carry(prev, next Session) Session {
 	// 확정 검사를 건너뛰고, 머지가 바뀐 뒤에 얹으면 근거가 바뀐 항목의 결론이 그대로 남는다. 넘어가는 길은 재검토([Rereview])다.
 	if !sameMergeRef(prev.Merge, next.Merge) {
 		return prev
+	}
+	// 정책의 출처와 조직은 지우지 않는다. 다시 세운 쪽이 적지 않았다고 지우면, 활성 정책으로 판정한 세션이 파일의 정책으로 한 것이 된다.
+	if next.PolicySource == "" {
+		next.PolicySource = prev.PolicySource
+	}
+	if next.Org == "" {
+		next.Org = prev.Org
 	}
 	was := map[string]Item{}
 	for _, it := range All(prev) {

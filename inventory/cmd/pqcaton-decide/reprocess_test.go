@@ -120,7 +120,7 @@ func TestReprocessCommand(t *testing.T) {
 				t.Fatalf("a second run: %v\n%s", err, out.String())
 			}
 			fresh := openMergedFile(t, declPath, planned)
-			if _, err := stdout(t, func() error { return closeSession(fresh, "", "local", "", "", "", declPath, "") }); err != nil {
+			if _, err := closeMerged(t, fresh, declPath); err != nil {
 				t.Fatalf("finalizing after reprocessing: %v", err)
 			}
 
@@ -204,7 +204,7 @@ func TestEvidenceLeftOutOfTheLoadedSnapshotCannotBePlanned(t *testing.T) {
 	if got := missing(path); len(got) != 0 {
 		t.Fatalf("after loading without a policy, missing %v", got)
 	}
-	if _, err := stdout(t, func() error { return closeSession(path, "", "local", "", "", "", declPath, "") }); err != nil {
+	if _, err := closeMerged(t, path, declPath); err != nil {
 		t.Fatalf("after loading without a policy: %v", err)
 	}
 	sf, err := review.Load(path)

@@ -257,7 +257,7 @@ CREATE TABLE IF NOT EXISTS pqcaton_merge_commits (
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (org, seq)
 );
-` + policySchemaSQL
+` + policySchemaSQL + finalizationSchemaSQL
 
 // commitKindList — 장부 kind 칸이 받는 값(CommitKinds와 같다. 시험이 견준다).
 const commitKindList = `'absorb', 'preserve', 'removal', 'removal-cancel', 'exclusion', 'exclusion-cancel', 'run-source', 'epoch', ` +
@@ -296,6 +296,8 @@ var mergeTables = map[string][]string{
 	// v0.44.0(이슈 #15): 활성 정책의 원문과 활성화 기록. 머지의 입력이 아니라 merge_seq가 없다.
 	policyTable:     {"org", "file_sha256", "digest", "content", "created_at"},
 	activationTable: {"org", "seq", "file_sha256", "digest", "approver", "source", "scope_session", "created_at"},
+	// v0.44.0(이슈 #15): 확정 고정. 활성 정책의 표처럼 merge_seq가 없다.
+	FinalizationTable: {"org", "session_id", "payload_sha256", "activation", "policy_digest", "file_sha256", "merge_version", "items", "created_at"},
 }
 
 // TableNames — 표의 이름(정해진 순서). 권한 안내와 시험이 쓴다.
@@ -311,10 +313,12 @@ func TableNames() []string {
 // ledgerTable — 커밋 장부 표(이슈 #13).
 const ledgerTable = "pqcaton_merge_commits"
 
-// seqTables — merge_seq를 가진 표(정해진 순서). 장부와 활성 정책의 표에는 없다.
+// seqTables — merge_seq를 가진 표(정해진 순서). 장부 · 활성 정책 · 확정 고정의 표에는 없다.
 func seqTables() []string { return slices.DeleteFunc(TableNames(), noSeqTable) }
 
-func noSeqTable(t string) bool { return t == ledgerTable || t == policyTable || t == activationTable }
+func noSeqTable(t string) bool {
+	return t == ledgerTable || t == policyTable || t == activationTable || t == FinalizationTable
+}
 
 // seqConstraint — 전환한 표에서 새 행의 merge_seq를 강제하는 검사의 이름. 전환 전의 행은 검사하지 않는다(NOT VALID).
 const seqConstraint = "pqcaton_merge_seq_set"

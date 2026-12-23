@@ -11,6 +11,8 @@ import (
 
 	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
+	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
@@ -49,14 +51,14 @@ func TestWorkFolderSetIsLoadedOnlyWhenOneObservationProcessedItAll(t *testing.T)
 			t.Fatalf("result %s reported stored", w.Source)
 		}
 	}
-	if n.Pending[0].ProcessingKey != pkOf(pol) {
+	if n.Pending[0].ProcessingKey != merge.UnfilteredKey(normalize.RulesetVersion) {
 		t.Fatal("pending evidence does not carry the current processing condition")
 	}
 
 	sources := func(n merge.WorkNode) map[merge.SourceID]bool {
 		got := map[merge.SourceID]bool{}
 		for _, d := range n.Pending {
-			if d.ProcessingKey != pkOf(pol) {
+			if d.ProcessingKey != merge.UnfilteredKey(normalize.RulesetVersion) {
 				t.Fatalf("pending evidence under %s", d.ProcessingKey)
 			}
 			got[d.Source] = true
@@ -87,10 +89,11 @@ func TestWorkFolderSetIsLoadedOnlyWhenOneObservationProcessedItAll(t *testing.T)
 		}
 	}
 
-	// 정책의 규칙 순서만 바꿔도 처리 조건이 달라 적재된 것이 아니다(상류 동작 그대로). 다른 정책으로만 저장된 결과의 항목도
-	// 미적재 근거로 나온다.
-	if n = workNode(t, led, policyFile(t, ruleGnu, ruleSSL), a, b); n.Status != merge.LoadSourcesOnly || len(n.Pending) == 0 {
-		t.Fatalf("rule order changed: %+v", n)
+	// 적재한 정책과 지금 정책이 달라도, 정책이 없어도 적재된 것이다(이슈 #15): 머지는 적재 때의 정책을 쓰지 않는다.
+	for _, other := range []merge.Policy{policyFile(t, ruleGnu, ruleSSL), policyFile(t, ruleGnu), {}} {
+		if n = workNode(t, led, other, a, b); n.Status != merge.LoadLoaded || n.ObservationSeq != want {
+			t.Fatalf("another policy: %+v", n)
+		}
 	}
 
 	// 저장 안 된 결과 하나가 섞이면 그 결과만 미저장이다. {A, B, C}를 처리한 관측이 없으므로 세 결과의 항목이 모두 미적재 근거다.
@@ -234,5 +237,36 @@ func TestWorkFolderFindsReturnObservation(t *testing.T) {
 	}
 	if n := workNode(t, led, x, a); n.Status != merge.LoadLoaded || n.ObservationSeq != back {
 		t.Fatalf("want loaded in the return observation %d (first X was %d): %+v", back, first, n)
+	}
+}
+
+// prunedSources — 관측 목록을 읽은 뒤 상류가 원천을 정리해, 원천 조회가 앞의 keep개만 내는 원장.
+type prunedSources struct {
+	merge.WorkLedger
+	keep int
+}
+
+func (p prunedSources) ObservationSources(seq int64) ([]history.SourceResult, error) {
+	l, err := p.WorkLedger.ObservationSources(seq)
+	return l[:min(p.keep, len(l))], err
+}
+
+// IC-MG185 — **작업 폴더의 묶음은 조회한 원천 집합과 정확히 같을 때만 적재됨이다(이슈 #15 3단계 검토).** 관측에는 원천이 둘이라고 적혀 있어도 조회가
+// 비었거나 하나만 내면 적재됨이 아니고, 항목이 미적재 근거로 나온다. 둘 다 내면 적재됨이다.
+func TestWorkFolderComparesTheWholeSourceSet(t *testing.T) {
+	led := ledgerIn(t, "wf-pruned")
+	pol := policyFile(t)
+	a := opensslResult("web-01", 1700000100, "libcrypto")
+	b := netResult("web-01", 1700000200, "10.0.0.2", 5432)
+	ingestUnder(t, led, "ab", pol, a, b)
+	seq := lastSeq(t, led, "web-01")
+	for keep := range 3 {
+		n := workNode(t, prunedSources{led, keep}, pol, a, b)
+		if loaded := n.Status == merge.LoadLoaded && n.ObservationSeq == seq && len(n.Pending) == 0; loaded != (keep == 2) {
+			t.Errorf("%d of 2 sources read: %+v", keep, n)
+		}
+		if keep < 2 && (n.Status != merge.LoadSourcesOnly || n.ObservationSeq != 0 || len(n.Pending) == 0) {
+			t.Errorf("%d of 2 sources read: %+v", keep, n)
+		}
 	}
 }

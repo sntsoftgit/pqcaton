@@ -60,6 +60,11 @@ type Store interface {
 	PolicyActivations(ctx context.Context) ([]PolicyActivation, error)
 	// PolicyOriginal — 원문의 SHA-256으로 정책 파일의 바이트를 읽는다. 없으면 ErrPreservedCorrupt다.
 	PolicyOriginal(ctx context.Context, sha string) ([]byte, error)
+	// PinFinalization — 확정한 판정의 정책 · 관리 여부 · 근거를 고정한다(이슈 #15 결정 8). 활성 정책이 in의 것과 다르면 ErrActivePolicyChanged이고
+	// 아무것도 쓰지 않는다. 같은 고정 기록이 이미 있으면 그것을 돌려준다. **고정만으로 확정된 것이 아니다**: 확정은 파일의 영수증이 정한다.
+	PinFinalization(ctx context.Context, in FinalizationInput) (Finalization, error)
+	// Finalizations — 세션 하나의 고정 기록 전부, 쓴 차례대로. 영수증이 없는 것도 든다. 확정의 것만 읽으려면 [FinalizationOf]를 쓴다.
+	Finalizations(ctx context.Context, sessionID string) ([]Finalization, error)
 }
 
 // stamped — 메모리 저장소가 매기는 반영 시각(Postgres의 created_at에 해당). 흡수하는 쪽이 넣은 값은 덮는다.
@@ -84,6 +89,8 @@ type MemStore struct {
 	// policies · activations — 활성 정책의 원문과 기록(이슈 #15).
 	policies    map[string][]byte
 	activations []PolicyActivation
+	// finalizations — 확정 고정(이슈 #15).
+	finalizations []memFinalization
 }
 
 // snapKey — 보존할 스냅샷 원문의 자리: v1 지문 칸이거나 v2 지문 칸.

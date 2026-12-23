@@ -21,7 +21,7 @@ import (
 func asV043SQL(schema string) []string {
 	det, com := schema+".pqcaton_merge_detections", schema+".pqcaton_merge_commits"
 	return []string{
-		`DROP TABLE ` + schema + `.pqcaton_merge_processed_observations, ` + schema + `.pqcaton_merge_policy_activations, ` + schema +
+		`DROP TABLE ` + schema + `.pqcaton_merge_finalizations, ` + schema + `.pqcaton_merge_processed_observations, ` + schema + `.pqcaton_merge_policy_activations, ` + schema +
 			`.pqcaton_merge_policy_originals`,
 		`ALTER TABLE ` + det + ` DROP COLUMN policy_input`,
 		`ALTER TABLE ` + det + ` RENAME COLUMN managed_at_absorb TO managed`,
@@ -35,7 +35,7 @@ func asV043SQL(schema string) []string {
 
 // madeByV044 — v0.43.0에는 없던 표.
 func madeByV044(table string) bool {
-	return table == "pqcaton_merge_processed_observations" || strings.HasPrefix(table, "pqcaton_merge_policy_")
+	return table == "pqcaton_merge_processed_observations" || table == merge.FinalizationTable || strings.HasPrefix(table, "pqcaton_merge_policy_")
 }
 
 // IC-MG154 — **v0.42.0 · v0.43.0의 표는 표 소유자가 이름만 바꾸어 전환하고, 그 뒤 옛 판의 조회와 쓰기는 모두 막힌다(이슈 #15 결정 3).**

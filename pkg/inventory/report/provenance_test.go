@@ -222,9 +222,9 @@ func twoLibs(src string, at int64) *discoveryv1.CollectionResult {
 	return r
 }
 
-// IC-S20 — 정책을 건 상류 적재와 이 리포의 대조가 같은 결과 폴더에서 **바이트까지 같은** v1 지문을 낸다. IC-R18은
-// 정책 없이만 잰다. 활성화가 상류 재적재와 짝을 이루려면 정책을 건 경우도 같아야 한다. 정책이 실제로 무언가를
-// 뺐는지도 함께 본다(정책 없는 지문과 달라야 한다). 빼지 못했다면 이 시험은 정책 없는 경우를 두 번 잰 셈이다.
+// IC-S20 — **정책을 걸고 대조해도 근거의 v1 지문은 정책 없이 적재한 상류의 것과 바이트까지 같다(이슈 #15 결정 9).** 관리 여부는 읽을 때
+// 정하고 스냅샷은 정책 없이 정규화한다. 그래서 정책을 바꿔도 다시 적재하지 않는다. 정책으로 걸러 적재한 상류의 지문과는 다르다. 정책이 실제로
+// 무언가를 뺐는지도 함께 본다.
 func TestSnapshotDigestMatchesUpstreamIngestUnderPolicy(t *testing.T) {
 	dir := t.TempDir()
 	writeResults(t, dir, twoLibs("web-01.corp", 100))
@@ -247,8 +247,8 @@ func TestSnapshotDigestMatchesUpstreamIngestUnderPolicy(t *testing.T) {
 		}
 		return history.ContentHashV1(snap)
 	}
-	want, unscoped := upstream(policy), upstream(nil)
-	if want == unscoped {
+	filtered, want := upstream(policy), upstream(nil)
+	if want == filtered {
 		t.Fatal("precondition: the policy excluded nothing, so this would only repeat IC-R18")
 	}
 
@@ -264,7 +264,7 @@ func TestSnapshotDigestMatchesUpstreamIngestUnderPolicy(t *testing.T) {
 		for _, s := range a.Sources {
 			found = true
 			if s.Snapshot.Digest != want {
-				t.Errorf("digest under the policy differs from upstream's\n got  %s\n want %s", s.Snapshot.Digest, want)
+				t.Errorf("the digest under a policy differs from upstream's without one\n got  %s\n want %s", s.Snapshot.Digest, want)
 			}
 		}
 	}

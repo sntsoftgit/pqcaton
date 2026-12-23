@@ -323,3 +323,48 @@ func TestMergedReportOnAReplacedHistory(t *testing.T) {
 		t.Fatalf("a replaced history:\n%s", got)
 	}
 }
+
+// IC-MG182 — **결과 폴더 보고서는 정책이 어디에서 왔는지 적는다(이슈 #15 결정 9).** PQCATON_DSN이 없으면 파일의 정책이고 활성화한 정책이 아니라고
+// 밝힌다. 있으면 활성 정책과 그 활성화 번호이고, 다른 파일을 주면 멈춘다. 활성화 기록이 없으면 파일로 물러서지 않고 멈춘다. 저장소의 연결
+// 오류는 연결 정보를 싣지 않는다.
+func TestResultsReportNamesThePolicySource(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "scope-assets.csv")
+	if err := os.WriteFile(file, []byte("action,runtime,lib,app_key,note\nexclude,openssl,libssl*,*,\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(decision.DSNEnv, "")
+	p, from, err := resultsPolicy(file, "local")
+	if err != nil || len(p.Rules) != 1 || !strings.Contains(from, "file "+file) || !strings.Contains(from, "not an activated policy") {
+		t.Fatalf("from the file: %+v %q %v", p, from, err)
+	}
+	if p, from, err = resultsPolicy("", "local"); err != nil || p != nil || !strings.Contains(from, "no file given") {
+		t.Fatalf("no file: %+v %q %v", p, from, err)
+	}
+
+	st, err := merge.NewMemStore(org.ID("local"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := openMergedStore
+	t.Cleanup(func() { openMergedStore = was })
+	openMergedStore = func(context.Context, string, org.ID) (mergedStore, error) { return memMerge{st}, nil }
+	t.Setenv(decision.DSNEnv, "test")
+	if _, _, err := resultsPolicy(file, "local"); !errors.Is(err, merge.ErrNoActivePolicy) {
+		t.Fatalf("nothing activated: %v", err)
+	}
+	if _, _, err := st.ActivatePolicy(context.Background(), merge.ActivationInput{Approver: "kim", Source: merge.ActivatedAdopt}); err != nil {
+		t.Fatal(err)
+	}
+	if p, from, err = resultsPolicy("", "local"); err != nil || p != nil || !strings.Contains(from, "activation 1 (approved by kim)") {
+		t.Fatalf("active: %+v %q %v", p, from, err)
+	}
+	if _, _, err := resultsPolicy(file, "local"); !errors.Is(err, merge.ErrPolicyFileDiffers) {
+		t.Fatalf("another file: %v", err)
+	}
+	openMergedStore = func(context.Context, string, org.ID) (mergedStore, error) {
+		return nil, errors.New("failed to connect to `host=10.9.9.9 user=secretuser`")
+	}
+	if _, _, err := resultsPolicy("", "local"); err == nil || strings.Contains(err.Error(), "secretuser") {
+		t.Fatalf("unreachable: %v", err)
+	}
+}

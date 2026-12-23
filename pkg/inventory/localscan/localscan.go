@@ -21,7 +21,6 @@ import (
 
 	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/registry"
-	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/scope"
 	"github.com/randyinthedev-hash/pqcota-discovery/collectors/openssl"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
@@ -72,23 +71,18 @@ func LabelWarning(node string) string {
 
 // Result — 이 기계를 관측한 결과.
 type Result struct {
-	// Snapshot — 정책을 건 스냅샷. 관리 근거는 여기서 나온다.
+	// Snapshot — 정책 없이 정규화한 스냅샷. 관리 · 제외는 읽는 쪽이 정한다(결과 폴더의 report.BuildWith와 같다).
 	Snapshot *history.Snapshot
-	// All — 정책 없이 정규화한 스냅샷. **제외분을 찾는 데만 쓴다** - 정책이 없었으면 Snapshot과
-	// 같은 것이다. 결과 파일 경로(report.BuildWith)와 같은 모양이다: 같은 정책 파일을 주고도
-	// 한쪽만 제외를 모르면 같은 명령이 입력 경로에 따라 다른 관리 상태를 낸다.
-	All *history.Snapshot
 	// Warnings — 결과는 냈지만 사람이 알아야 하는 것.
 	Warnings []string
 	// Accessible · Denied — 스캔이 무엇을 볼 수 있었나.
 	Accessible, Denied int
 }
 
-// Scan — 이 기계를 관측해 스냅샷으로 만든다. `node`는 결과에 붙일 이름이다. policy는 자산
-// 스코프 정책이고 nil이면 전부 관리 대상이다.
+// Scan — 이 기계를 관측해 스냅샷으로 만든다. `node`는 결과에 붙일 이름이다.
 //
 // 스캔하는 자리는 여기 하나다 — 두 곳에 두면 한쪽만 고쳐지는 날이 온다.
-func Scan(node string, policy *scope.AssetPolicy) (*Result, error) {
+func Scan(node string) (*Result, error) {
 	if node == "" {
 		node = DefaultNode
 	}
@@ -99,18 +93,11 @@ func Scan(node string, policy *scope.AssetPolicy) (*Result, error) {
 	}
 	res := openssl.BuildResult(node, dets)
 	snap, err := normalize.Normalize([]*discoveryv1.CollectionResult{res},
-		"snap-1", node, normalize.RulesetVersion, nil, policy)
+		"snap-1", node, normalize.RulesetVersion, nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("normalize: %w", err)
 	}
-	all := snap
-	if policy != nil {
-		if all, err = normalize.Normalize([]*discoveryv1.CollectionResult{res},
-			"snap-1", node, normalize.RulesetVersion, nil, nil); err != nil {
-			return nil, fmt.Errorf("normalize without the policy: %w", err)
-		}
-	}
-	out := &Result{Snapshot: snap, All: all, Accessible: st.Accessible, Denied: st.Denied}
+	out := &Result{Snapshot: snap, Accessible: st.Accessible, Denied: st.Denied}
 	if warn != "" {
 		out.Warnings = append(out.Warnings, warn)
 	}

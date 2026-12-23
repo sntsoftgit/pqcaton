@@ -51,6 +51,13 @@ type Session struct {
 	// 쓴다(CheckScopePolicy). 세션 값만 믿으면 손으로 고친 지문을, 확정 때 준 정책만 믿으면 세션을 세울 때와 다른 파일을
 	// 받아들인다. 비어 있으면 이 칸이 생기기 전의 파일이다. **빈 정책으로 읽지 않는다.**
 	ScopePolicyDigestV1 string `json:"scope_policy_digest_v1,omitempty"`
+	// PolicySource — 그 정책을 기록 저장소의 활성 정책에서 읽었으면 [PolicySourceActive](이슈 #15 결정 9). 파일의 정책이면 비어 있다. 활성
+	// 정책으로 판정한 세션을 기록 저장소 없이 확정하면 고정 기록이 남지 않으므로, 확정이 이 값을 보고 거절한다. 머지 세션은 언제나 활성
+	// 정책이라 적지 않는다.
+	PolicySource string `json:"policy_source,omitempty"`
+	// Org — 이 기계를 스캔한 세션의 조직. 그 세션의 Scope는 이름표라 조직을 담지 못한다. 다른 세션은 Scope(`org://…`)가 조직이고 이 칸은
+	// 비어 있다. 읽을 때는 [Session.OrgName]을 쓴다.
+	Org string `json:"org,omitempty"`
 	// SessionID — 이 세션의 동일성. **열 때 만들고, 다시 열어도 그대로다.** 계약으로 나가는 계획의
 	// id가 이 값을 담고 판정 원장 행도 이 값을 들고 가서, 계획에서 원장으로 되짚는 식별자가 된다.
 	// 「어느 계획 사건인가」를 답하는 값이라 내용 해시가 아니다 — 같은 내용이 두 번 승인·실행될
@@ -406,8 +413,8 @@ const (
 	// ScopeLockBaseline — 세션에 정책 지문이 없다(이 판보다 먼저 만든 세션). 운영자가 지금 정책을 기준선으로 채택하는
 	// 기준선 회차로 넘어간다.
 	ScopeLockBaseline = "baseline"
-	// ScopeLockUnactivated — 세션의 지문과 지금 정책이 다르고, 그 변경을 잇는 활성화 영수증이 없다. 회차를 열지 않고
-	// 이전 정책 복원이나 정식 활성화만 안내한다.
+	// ScopeLockUnactivated — 세션의 지문과 지금 정책이 다르다. 확정하지 않은 세션은 재검토로 잇고, 확정한 세션의 계획은 옛 정책의
+	// 것이라 서명 · 생성하지 않는다.
 	ScopeLockUnactivated = "unactivated"
 )
 
@@ -417,16 +424,16 @@ type ScopeChanged struct{ Lock, Session, Active string }
 func (e *ScopeChanged) Error() string {
 	if e.Lock == ScopeLockBaseline {
 		return "this session records no asset-scope policy (it was made before v0.26.0). Nothing was saved or finalized. " +
-			"Adopt the current scope-assets.csv as the baseline in a new round, after re-ingesting pqcota with it (the round reconciles the pqcota history first)"
+			"Adopt the current policy as the baseline in a new round, after loading the results into pqcota without -scope-assets (the round reconciles the pqcota history first)"
 	}
-	return fmt.Sprintf("this session was judged under %s, but the active asset-scope policy is %s and no activation records that change. "+
-		"Nothing was saved or finalized. Restore the previous policy file, or re-ingest pqcota with the new policy and activate it", e.Session, e.Active)
+	return fmt.Sprintf("this session was judged under %s, but the asset-scope policy is now %s. "+
+		"Nothing was saved or finalized. Rereview the session under it (pqcaton-decide rereview), or give the previous policy file if it was changed by mistake", e.Session, e.Active)
 }
 
 func (e *ScopeChanged) Unwrap() error { return ErrScopeChanged }
 
-// ScopeLock — 저장된 세션 sf를 지금 정책(지문 active)으로 이어 쓸 수 있는가. 되면 빈 값이다. 3단계 전환 회차 전에는
-// 지문이 다르면 언제나 ScopeLockUnactivated다.
+// ScopeLock — 저장된 세션 sf를 지금 정책(지문 active)으로 이어 쓸 수 있는가. 되면 빈 값이다. 지문이
+// 다르면 언제나 ScopeLockUnactivated다.
 func ScopeLock(sf Session, active string) string {
 	switch {
 	case sf.ScopePolicyDigestV1 == "":

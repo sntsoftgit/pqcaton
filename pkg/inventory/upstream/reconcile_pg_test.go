@@ -27,9 +27,6 @@ import (
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/upstream"
 )
 
-// policyNone — 규칙이 없는 정책(A). 정책 B(reconcilePolicyB)와 지문이 다르다.
-const policyNone = "action,runtime,lib,app_key,note\n"
-
 // ingestPg — 결과 폴더를 정책 파일로 Postgres 이력에 적재한다.
 func ingestPg(t *testing.T, st *history.PgStore, results, policyPath, prefix string) {
 	t.Helper()
@@ -76,10 +73,10 @@ func recollect(t *testing.T, results, node string, unix int64) {
 	t.Fatalf("no result for %s in %s", node, results)
 }
 
-// IC-S26 — **노드의 최신은 현재 스냅샷을 옮긴 마지막 관측이다(Postgres).** 실제 pqcota Postgres 이력에 정책 A로 적재하면 최신이
-// A이고 A의 대조가 통과한다. 정책 B로 적재하면 최신이 B이고, A는 이력에 있어도 최신이 아니므로 ErrMissing · ErrRevert이며 두
+// IC-S26 — **노드의 최신은 현재 스냅샷을 옮긴 마지막 관측이다(Postgres).** 실제 pqcota Postgres 이력에 정책 없이(A) 적재하면 최신이
+// A이고 대조가 통과한다. 정책 B로 적재하면 최신이 B이고, A는 이력에 있어도 최신이 아니므로 ErrMissing · ErrRevert이며 두
 // 노드가 「같은 결과의 되돌림」(Reload)으로 적힌다. **같은 결과를 A로 다시 적재하면** pqcota v0.27.0부터 새 관측이 생겨(X → Y → X)
-// 스냅샷 본체는 새로 만들지 않고(노드의 스냅샷 수 그대로) 최신이 처음의 A로 돌아온다. A가 통과하고 이제 B가 ErrRevert다. web-01을
+// 스냅샷 본체는 새로 만들지 않고(노드의 스냅샷 수 그대로) 최신이 처음의 A로 돌아온다. 대조는 어느 정책으로든 다시 통과한다. web-01을
 // 새로 수집해 두 노드를 B로 적재하면 web-01의 최신은 새 결과의 B이고 db-01은 같은 결과로 B가 된다. 옛 결과를 든 폴더의 A 대조는
 // web-01을 「다시 보내도 풀리지 않음」(Newer), db-01을 「다시 적재하면 풀림」(Reload)으로, 새 결과를 든 폴더는 둘 다 Reload로 적은
 // ErrRevert다. **옛 결과를 A로 다시 보내도** 최신은 옮겨지지 않고,
@@ -101,10 +98,7 @@ func TestLatestIsTheLastLoadedStateOnPostgres(t *testing.T) {
 
 	dir, d, policyB, _ := reconcileWorld(t, true)
 	results := filepath.Join(dir, "results")
-	policyA := filepath.Join(dir, "policy-a.csv")
-	if err := os.WriteFile(policyA, []byte(policyNone), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	policyA := "" // A: 정책 없이 적재한다. 대조가 찾는 것은 이것뿐이다(이슈 #15)
 	now := time.Date(2026, 11, 13, 1, 2, 3, 0, time.UTC)
 	folder := results // 대조할 결과 폴더
 	reconcile := func(l upstream.Lookup, policy string) error {
@@ -149,7 +143,6 @@ func TestLatestIsTheLastLoadedStateOnPostgres(t *testing.T) {
 			t.Fatalf("after B: the latest of %s is still A", n)
 		}
 	}
-	passes("after B", "B", policyB)
 	before := map[string]int{}
 	latestB := map[string]string{}
 	for _, n := range nodes {
@@ -175,7 +168,10 @@ func TestLatestIsTheLastLoadedStateOnPostgres(t *testing.T) {
 			t.Errorf("%s: %v, want it to name %s", when, err, got)
 		}
 	}
-	revertsOnly("after A → B", policyA, []string{"db-01", "web-01"}, nil)
+	// B로 걸러 적재한 것은 B의 대조여도 찾지 않는다. 대조는 정책에 따라 달라지지 않는다.
+	for _, p := range []string{policyA, policyB} {
+		revertsOnly("after A → B", p, []string{"db-01", "web-01"}, nil)
+	}
 
 	// 같은 결과를 A로 다시: 새 관측이 생기고 최신이 처음의 A로 돌아온다(스냅샷 본체는 그대로).
 	time.Sleep(1100 * time.Millisecond)
@@ -189,7 +185,7 @@ func TestLatestIsTheLastLoadedStateOnPostgres(t *testing.T) {
 		}
 	}
 	passes("after A → B → (same results) A", "A", policyA)
-	revertsOnly("after A → B → (same results) A", policyB, []string{"db-01", "web-01"}, nil)
+	passes("after A → B → (same results) A", "B", policyB)
 
 	// web-01을 새로 수집해 B로: web-01의 최신은 더 새 결과의 B다.
 	old := filepath.Join(dir, "old-results")

@@ -119,6 +119,21 @@ func openMergedFile(t *testing.T, declPath string, edit func(*review.Session)) s
 	return p
 }
 
+// closeMerged — 머지 세션의 사본을 새 폴더에서 확정하고 계획을 돌려준다. 확정한 세션은 다시 견주지 않으므로, 같은 세션을 여러 번 닫아 보는
+// 시험은 원본을 확정하지 않는다. 머지 세션의 확정은 -o가 있어야 한다.
+func closeMerged(t *testing.T, path, declPath string) (string, error) {
+	t.Helper()
+	path = writeFile(t, "session.json", read(t, path))
+	plan := filepath.Join(filepath.Dir(path), "plan.json")
+	out, err := stdout(t, func() error { return closeSession(path, "", "local", plan, "", "", declPath, "") })
+	if got := read(t, plan); (err == nil) != (got != "<absent>") {
+		t.Fatalf("the plan and the outcome disagree: %v\n%s", err, got)
+	} else if err == nil {
+		out = got
+	}
+	return out, err
+}
+
 // IC-MG50 — **재검토 명령.** 같은 내용의 결과를 더 흡수해 머지 버전만 바뀌면, 근거가 같은 libssl의 결론과 정책 결론은 남고
 // 서명은 지워진다. 세션 id는 그대로이고, 덮어쓴 옛 바이트는 .prev로 남는다. 선언을 바꾸면(libssl을 선언) 결론이 참고값으로
 // 간다. 결과 폴더로 연 세션과 -decl 없는 호출은 거절한다.
@@ -145,7 +160,7 @@ func TestRereviewCommand(t *testing.T) {
 	if err := absorb(&bytes.Buffer{}, declPath, nil, "local", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := rereview(path, declPath, "", "local", "", "", ""); err != nil {
+	if err := rereview(path, declPath, "", "", "local", "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	got, err := review.Load(path)
@@ -165,7 +180,7 @@ func TestRereviewCommand(t *testing.T) {
 	declared := writeFile(t, "declared.json", `{"scope":["web-01"],"nodes":[{"name":"web-01","ips":[]}],`+
 		`"assets":[{"node":"web-01","runtime":"openssl","component":"libssl"}]}`)
 	out := filepath.Join(t.TempDir(), "next.json")
-	if err := rereview(path, declared, out, "local", "", "", ""); err != nil {
+	if err := rereview(path, declared, "", out, "local", "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	moved, err := review.Load(out)
@@ -183,10 +198,10 @@ func TestRereviewCommand(t *testing.T) {
 
 	plain := writeFile(t, "plain.json", `{"note":"","scope":"org://local","policy_decisions":{},"ruleset_version":"`+review.RulesetVersion+
 		`","session_id":"s-plain","items":[],"autopass_candidates":[]}`)
-	if err := rereview(plain, declPath, "", "local", "", "", ""); !errors.Is(err, review.ErrRereview) {
+	if err := rereview(plain, declPath, "", "", "local", "", "", ""); !errors.Is(err, review.ErrRereview) {
 		t.Errorf("a results-folder session was rereviewed: %v", err)
 	}
-	if err := rereview(path, "", "", "local", "", "", ""); err == nil {
+	if err := rereview(path, "", "", "", "local", "", "", ""); err == nil {
 		t.Error("rereview without -decl ran")
 	}
 }
@@ -229,7 +244,7 @@ func TestCloseMergedSessionChecksTheMerge(t *testing.T) {
 	}
 	path := openMergedFile(t, declPath, planned)
 	closeOut := func(decl string) (string, error) {
-		return stdout(t, func() error { return closeSession(path, "", "local", "", "", "", decl, "") })
+		return closeMerged(t, path, decl)
 	}
 	stale := func(what, decl, want string) {
 		t.Helper()
@@ -240,8 +255,11 @@ func TestCloseMergedSessionChecksTheMerge(t *testing.T) {
 	}
 
 	stale("-decl 없음", "", "-decl")
-	if out, err := closeOut(declPath); err != nil || !strings.Contains(out, "IN_REVIEW") {
+	if out, err := closeMerged(t, path, declPath); err != nil || !strings.Contains(out, "IN_REVIEW") {
 		t.Fatalf("a matching merge should finalize: %v\n%s", err, out)
+	}
+	if out, err := stdout(t, func() error { return closeSession(path, "", "local", "", "", "", declPath, "") }); !errors.Is(err, store.ErrNeedOutput) || out != "" {
+		t.Fatalf("a merged session finalized to stdout: %v %q", err, out)
 	}
 
 	ingestHost(t, led, "a1", "node:ab12", "web-01.corp.example", 1700000200)
@@ -258,7 +276,7 @@ func TestCloseMergedSessionChecksTheMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale("머지 버전", declPath, "rereview")
-	if err := rereview(path, declPath, "", "local", "", "", ""); err != nil {
+	if err := rereview(path, declPath, "", "", "local", "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	resign(t, path)
@@ -366,7 +384,7 @@ func TestMergedEvidencePointsToUpstreamSnapshots(t *testing.T) {
 		t.Fatalf("evidence location %+v, want digest %s / %s ruleset %s", s, history.ContentHashV1(snap), v2, obs[0].RulesetVersion)
 	}
 	path := openMergedFile(t, declPath, planned)
-	out, err := stdout(t, func() error { return closeSession(path, "", "local", "", "", "", declPath, "") })
+	out, err := closeMerged(t, path, declPath)
 	if err != nil || !strings.Contains(out, v2) || !strings.Contains(out, history.SnapshotContentFormatV2) {
 		t.Fatalf("the plan does not point to the upstream snapshot by its v2 fingerprint: %v\n%s", err, out)
 	}
@@ -411,7 +429,7 @@ func TestMergedEvidencePointsToUpstreamSnapshots(t *testing.T) {
 			sf.Items[i].Plan = false
 		}
 	})
-	if _, err := stdout(t, func() error { return closeSession(unplanned, "", "local", "", "", "", declPath, "") }); err != nil {
+	if _, err := closeMerged(t, unplanned, declPath); err != nil {
 		t.Fatalf("an item left out of the plan should not need a snapshot: %v", err)
 	}
 }
@@ -499,7 +517,7 @@ func TestMergedEvidenceSnapshotMustHoldTheSameFinding(t *testing.T) {
 		t.Fatalf("evidence locations %v, want 3.0.2 → %s and 3.0.13 → %s", got, history.ContentHashV1(alone), history.ContentHashV1(bundle))
 	}
 	ok := openMergedFile(t, declPath, planned)
-	if _, err := stdout(t, func() error { return closeSession(ok, "", "local", "", "", "", declPath, "") }); err != nil {
+	if _, err := closeMerged(t, ok, declPath); err != nil {
 		t.Fatalf("evidence that points to matching snapshots was refused: %v", err)
 	}
 }
@@ -562,7 +580,7 @@ func TestDeltaAgainstTheMerge(t *testing.T) {
 		t.Fatalf("the same merge should leave nothing to look at again: %v", got)
 	}
 	asResultsFolder := func() error {
-		return delta(ledger, "local", func() (review.Session, error) {
+		return delta(ledger, "local", false, func(string) (review.Session, error) {
 			b, _, err := sessionFromMerge(declPath, "local", "", "")
 			if err != nil {
 				return review.Session{}, err
@@ -638,7 +656,7 @@ func TestFinalizedMergedEvidenceStaysPinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := openMergedFile(t, declPath, planned)
-	if out, err := stdout(t, func() error { return closeSession(path, "", "local", "", "", "", declPath, "") }); err != nil ||
+	if out, err := closeMerged(t, path, declPath); err != nil ||
 		!strings.Contains(out, "IN_REVIEW") {
 		t.Fatalf("the merged session did not finalize: %v\n%s", err, out)
 	}

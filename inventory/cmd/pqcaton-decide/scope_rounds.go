@@ -25,7 +25,6 @@ import (
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/rulesetround"
-	invscope "github.com/sntsoftgit/pqcaton/pkg/inventory/scope"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/store"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/upstream"
 )
@@ -37,7 +36,7 @@ var openUpstream = upstream.OpenPg
 var errConfirmIngest = errors.New("-confirm-ingest is no longer supported: an operator statement does not replace the pqcota history " +
 	"reconciliation, which always runs (set " + upstream.DSNEnv + "); nothing was written")
 
-// reconcileUpstream — 결과 폴더를 policyPath로 대조한 노드별 지문이 pqcota 이력(PQCOTA_DSN, 조직 upstreamOrg)의 노드별 최신
+// reconcileUpstream — 결과 폴더의 노드별 지문이 pqcota 이력(PQCOTA_DSN, 조직 upstreamOrg)의 노드별 최신
 // 스냅샷과 모두 같은가. 화면과 같은 upstream.Reconcile이다. 오류에는 연결 정보를 싣지 않는다.
 func reconcileUpstream(sessPath, declPath, resultsDir, policyPath, upstreamOrg, org string) (*review.UpstreamCheck, error) {
 	// 조회하기 전에 조직을 맞춘다: -upstream-org는 판정 조직과 같아야 하고, 판정 세션도 그 조직이어야 한다.
@@ -70,11 +69,11 @@ func reconcileUpstream(sessPath, declPath, resultsDir, policyPath, upstreamOrg, 
 			return nil, fmt.Errorf("%w; before going on, %s; nothing was written", err, me.Remedy())
 		}
 		if errors.Is(err, upstream.ErrMissing) {
-			return nil, fmt.Errorf("%w; ingest these results with this policy (pqcota-ingest -scope-assets) before going on; nothing was written", err)
+			return nil, fmt.Errorf("%w; ingest these results without -scope-assets (pqcota-ingest) before going on; nothing was written", err)
 		}
 		return nil, fmt.Errorf("%w; nothing was written", err)
 	}
-	fmt.Fprintf(os.Stderr, "pqcota history: all %d snapshots under this policy matched the latest for their node at %s\n",
+	fmt.Fprintf(os.Stderr, "pqcota history: all %d snapshots matched the latest for their node at %s\n",
 		len(res.Refs), res.At.UTC().Format(time.RFC3339))
 	return res.Record(), nil
 }
@@ -111,10 +110,15 @@ func baselineRound(oldPath, declPath, resultsDir, scopeAssets, orgName, stateDir
 	if declPath == "" || resultsDir == "" {
 		return errors.New("baseline needs -decl and -results: the new session is rebuilt from the results under the current policy")
 	}
-	digest, err := invscope.PolicyFileDigest(scopeAssets)
+	d, err := decl.Load(declPath)
 	if err != nil {
 		return err
 	}
+	wp, err := loadWorkPolicy(scopeAssets, resultsOrg(d.Org, orgName))
+	if err != nil {
+		return err
+	}
+	digest := wp.digest
 	req := rulesetround.Request{OldPath: oldPath, OutPath: oldPath, Org: orgName, NewID: review.NewSessionID(), Baseline: digest,
 		Rebuild: func() (review.Session, error) {
 			sf, _, err := sessionFromResults(declPath, orgName, resultsDir, scopeAssets)

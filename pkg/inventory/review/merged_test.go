@@ -111,7 +111,8 @@ func TestDecodeRefusesUnknownBasisRule(t *testing.T) {
 }
 
 func mergedSession(items ...review.Item) review.Session {
-	sf := review.Session{RulesetVersion: rules, SessionID: "s-1", Merge: mergeRef(), PolicyDecisions: map[string]string{}, Items: items}
+	sf := review.Session{RulesetVersion: rules, SessionID: "s-1", ScopePolicyDigestV1: "policy-1", Merge: mergeRef(),
+		PolicyDecisions: map[string]string{}, Items: items}
 	for _, it := range items {
 		sf.PolicyDecisions[it.Policy] = ""
 	}
@@ -126,7 +127,8 @@ func item(id, pol string) review.Item {
 // 함 이유가 생겨 결론이 참고값으로 간다. 새 항목 c는 비고, 빠진 d는 센다. 정책 결론은 소속 항목이 모두 같은 p만 남고, 근거가
 // 바뀐 항목이 속한 q는 참고값으로 간다. 소속 집합이 같아도 한 항목의 근거가 바뀐 s도 그렇다. 무엇이든 바뀌었으니 서명은
 // 지워지고 세션 id와 검토자는 남는다. 선언 지문이 바뀌면 근거가 같아도 결론 전체가 참고값으로 간다. 아무것도 바뀌지 않으면
-// 서명까지 남는다. 규칙 판 · 정책이 다르거나 머지 기록이 없으면 넘기지 않는다.
+// 서명까지 남는다. 규칙 판이 다르거나, 한쪽만 머지 기반이거나, 조직이 다르거나, 옛 세션에 정책 기록이 없으면 넘기지 않는다. 정책이 다른
+// 세션은 IC-MG174가 잰다.
 func TestRereviewKeepsOnlyUnchangedJudgments(t *testing.T) {
 	a, b, d := item("a", "p"), item("b", "q"), item("d", "r")
 	a.Conclusion, b.Conclusion, d.Conclusion = "keep", "replace", "keep"
@@ -203,13 +205,65 @@ func TestRereviewKeepsOnlyUnchangedJudgments(t *testing.T) {
 		edit func(*review.Session)
 	}{
 		{"규칙 판", func(s *review.Session) { s.RulesetVersion = "pqcota-enrich/v2+pqcaton-plan/v1" }},
-		{"정책 지문", func(s *review.Session) { s.ScopePolicyDigestV1 = "other" }},
+		{"조직", func(s *review.Session) { s.Scope = "org://other" }},
 		{"머지 기록", func(s *review.Session) { s.Merge = nil }},
 	} {
 		n := mergedSession(item("a", "p"))
 		tc.edit(&n)
 		if _, _, err := review.Rereview(prev, n); !errors.Is(err, review.ErrRereview) {
 			t.Errorf("%s가 다른데 넘겼다: %v", tc.what, err)
+		}
+	}
+	old := prev
+	old.ScopePolicyDigestV1 = ""
+	if _, _, err := review.Rereview(old, mergedSession(item("a", "p"))); !errors.Is(err, review.ErrRereview) || !errors.Is(err, review.ErrScopeChanged) {
+		t.Errorf("정책 기록이 없는 세션을 넘겼다: %v", err)
+	}
+}
+
+// IC-MG174 — **정책이 바뀐 세션도 재검토로 넘기고, 서명은 언제나 지운다(이슈 #15 결정 7).** 관리 여부가 바뀐 항목만 결론을 잃고 나머지는 결론과
+// 계획 칸을 지킨다. 항목이 모두 그대로여도 서명은 남지 않아 다시 서명하기 전에는 확정할 수 없다. 넘긴 세션의 정책은 새 정책이다. 머지 세션과
+// 결과 폴더 세션이 같다.
+func TestRereviewUnderAnotherPolicy(t *testing.T) {
+	for _, merged := range []bool{true, false} {
+		sess := func(policy string, items ...review.Item) review.Session {
+			sf := mergedSession(items...)
+			sf.RulesetVersion, sf.ScopePolicyDigestV1 = review.RulesetVersion, policy // 관리 축은 계획 규칙 v3부터 근거다
+			if !merged {
+				sf.Merge = nil
+			}
+			return sf
+		}
+		managed := func(id, m string) review.Item {
+			it := item(id, id)
+			it.Managed = m
+			return it
+		}
+		a, b := managed("a", string(reconcile.Managed)), managed("b", string(reconcile.Managed))
+		a.Conclusion, a.Plan, b.Conclusion = "replace", true, "keep"
+		prev := sess("policy-1", a, b)
+		prev.PolicyDecisions["a"], prev.PolicyDecisions["b"] = "replace", "keep"
+		prev.Reviewer, prev.Signature = "kim", "sig"
+
+		got, rep, err := review.Rereview(prev, sess("policy-2", managed("a", string(reconcile.Managed)), managed("b", string(reconcile.ExcludedByPolicy))))
+		if err != nil || !rep.PolicyChanged || rep.Kept != 1 || rep.Moved != 1 || got.ScopePolicyDigestV1 != "policy-2" || got.Signature != "" {
+			t.Fatalf("merged %v: %+v signature %q policy %s: %v", merged, rep, got.Signature, got.ScopePolicyDigestV1, err)
+		}
+		if x, y := got.Items[0], got.Items[1]; x.Conclusion != "replace" || !x.Plan || y.Conclusion != "" || y.Previous == nil || y.Previous.Conclusion != "keep" ||
+			got.PolicyDecisions["a"] != "replace" || got.PolicyDecisions["b"] != "" {
+			t.Fatalf("merged %v: only b changed its management: %+v %v", merged, got.Items, got.PolicyDecisions)
+		}
+
+		got, rep, err = review.Rereview(prev, sess("policy-2", managed("a", string(reconcile.Managed)), managed("b", string(reconcile.Managed))))
+		if err != nil || rep.Kept != 2 || rep.Moved != 0 || !rep.Changed() || !rep.SignatureDropped || got.Signature != "" || got.Reviewer != "kim" {
+			t.Fatalf("merged %v: every item is the same, yet the approval is of the old policy: %+v %q %v", merged, rep, got.Signature, err)
+		}
+		if _, err := review.Finalize(got); err == nil {
+			t.Fatalf("merged %v: finalized without signing again", merged)
+		}
+		if got, rep, err = review.Rereview(prev, sess("policy-1", managed("a", string(reconcile.Managed)), managed("b", string(reconcile.Managed)))); err != nil ||
+			rep.Changed() || got.Signature != "sig" {
+			t.Fatalf("merged %v: nothing changed: %+v %q %v", merged, rep, got.Signature, err)
 		}
 	}
 }

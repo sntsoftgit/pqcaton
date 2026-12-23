@@ -31,13 +31,17 @@ func observedFromSnapshotAs(snap *history.Snapshot, node string) []Observed {
 	if snap == nil {
 		return nil
 	}
-	loc := SnapshotLocation{SourceNodeID: snap.NodeID, Digest: history.ContentHashV1(snap), DigestV2: history.ContentHashV2(snap),
-		RulesetVersion: snap.RulesetVersion}
+	loc := locationOf(snap)
 	out := observedFrom(node, snap.Findings)
 	for i := range out {
 		out[i].Snapshot = loc
 	}
 	return out
+}
+
+func locationOf(snap *history.Snapshot) SnapshotLocation {
+	return SnapshotLocation{SourceNodeID: snap.NodeID, Digest: history.ContentHashV1(snap), DigestV2: history.ContentHashV2(snap),
+		RulesetVersion: snap.RulesetVersion}
 }
 
 // GapLayers — 스냅샷 완전성 맵의 미커버 계층(문자열)을 뽑는다. UNOBSERVED 재수집 판정 입력(IC-R4).

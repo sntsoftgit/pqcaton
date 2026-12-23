@@ -50,10 +50,7 @@ func checkMixedRevert(t *testing.T, st revertStore, org string, pause time.Durat
 	t.Helper()
 	dir, d, policyB, _ := reconcileWorld(t, false)
 	results := filepath.Join(dir, "results")
-	policyA := filepath.Join(dir, "policy-a.csv")
-	if err := os.WriteFile(policyA, []byte(policyNone), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	policyA := "" // A: 정책 없이 적재한다. 대조가 찾는 것은 이것뿐이다(이슈 #15)
 	webOnly := filepath.Join(dir, "web-only")
 	if err := os.Mkdir(webOnly, 0o755); err != nil {
 		t.Fatal(err)
@@ -105,7 +102,7 @@ func checkMixedRevert(t *testing.T, st revertStore, org string, pause time.Durat
 			t.Errorf("remedy %q does not say %q", rem, want)
 		}
 	}
-	if !strings.Contains(me.Error(), "not the latest (nodes: web-01)") || !strings.Contains(me.Error(), "not loaded under this policy (nodes: db-01)") {
+	if !strings.Contains(me.Error(), "not the latest (nodes: web-01)") || !strings.Contains(me.Error(), "without the assets it left out (nodes: db-01)") {
 		t.Errorf("error %q does not name both groups", me.Error())
 	}
 
@@ -140,7 +137,7 @@ func checkMixedRevert(t *testing.T, st revertStore, org string, pause time.Durat
 	}
 }
 
-// IC-S31 — **되돌림과 미적재가 섞이면 노드를 갈라 두 안내를 함께 낸다.** web-01은 정책 A로 적재한 뒤 B가 최신이 되었고
+// IC-S31 — **되돌림과 미적재가 섞이면 노드를 갈라 두 안내를 함께 낸다.** web-01은 정책 없이(A) 적재한 뒤 정책 B로 적재한 것이 최신이 되었고
 // db-01은 A로 적재한 적이 없다. A로 대조하면 *MissingError가 web-01을 「적재했지만 최신 아님」 가운데 같은 결과의 되돌림으로,
 // db-01을 「적재 안 됨」으로 나눠 싣고(ErrMissing · ErrRevert), Remedy가 「web-01의 이 결과를 다시 적재」와 「db-01의 결과를
 // 적재」를 함께 말한다. 지금 결과를 A로 적재하면 통과한다(pqcota v0.27.0의 X → Y → X). 그 뒤 web-01을 새로 관측해 B로 적재하면
@@ -170,10 +167,7 @@ func checkSameContentOlderResult(t *testing.T, st revertStore, org string, pause
 	t.Helper()
 	dir, d, policyB, _ := reconcileWorld(t, false)
 	results := filepath.Join(dir, "results")
-	policyA := filepath.Join(dir, "policy-a.csv")
-	if err := os.WriteFile(policyA, []byte(policyNone), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	policyA := "" // A: 정책 없이 적재한다. 대조가 찾는 것은 이것뿐이다(이슈 #15)
 	r1 := filepath.Join(dir, "r1")
 	if err := os.CopyFS(r1, os.DirFS(results)); err != nil {
 		t.Fatal(err)
@@ -220,7 +214,7 @@ func checkSameContentOlderResult(t *testing.T, st revertStore, org string, pause
 	}
 }
 
-// IC-S34 — **되돌림은 대조한 결과 폴더의 원천 결과로 가른다.** 내용이 같고 수집 시각만 다른 r1 · r2를 정책 A로 적재한 뒤 r2를 B로
+// IC-S34 — **되돌림은 대조한 결과 폴더의 원천 결과로 가른다.** 내용이 같고 수집 시각만 다른 r1 · r2를 정책 없이(A) 적재한 뒤 r2를 B로
 // 적재하면 두 결과의 A 관측이 같은 스냅샷을 쓴다. 결과 폴더에 r1을 두고 A로 대조하면 web-01은 「다시 보내도 풀리지 않음」(Newer)이다.
 // 실제로 r1을 A로 다시 보내도 최신은 B 그대로이고 여전히 되돌림이다. 가장 최근 관측의 결과 r2를 A로 적재하면 통과한다.
 func TestRevertJudgedByTheFolderResults(t *testing.T) {

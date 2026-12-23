@@ -23,7 +23,6 @@ import (
 	"time"
 
 	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
-	kscope "github.com/randyinthedev-hash/pqcota-common/pkg/kernel/scope"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/resultio"
 
@@ -48,13 +47,13 @@ var Timeout = 10 * time.Second
 // 있어 싣지 않고 분류만 싣는다.
 var ErrUnreachable = errors.New("pqcota history: unreachable")
 
-// ErrRevert — 빠진 스냅샷 가운데 pqcota 이력에 **있지만 최신이 아닌** 것이 있다. 과거에 그 정책으로 적재한 적은 있지만 지금 노드의
+// ErrRevert — 빠진 스냅샷 가운데 pqcota 이력에 **있지만 최신이 아닌** 것이 있다. 과거에 정책 없이 적재한 적은 있지만 지금 노드의
 // 최신은 다른 관측이라는 뜻이다. 대조가 통과하지 않으므로 활성화하지 않는다. 푸는 길은 경우마다 다르다(pqcota v0.27.0 기준).
 //
 //   - 다시 적재하면 풀린다(Reload): 대조한 결과 폴더의 결과가 노드의 가장 최근 관측의 원천 결과이거나(X → Y → X), 그 결과를
-//     이 정책으로 적재한 관측이 아직 없다. 그 결과를 이 정책으로 **다시 적재하면** pqcota가 새 관측을 만들어 최신을 옮긴다.
-//   - 다시 보내도 풀리지 않는다(Newer): 그 결과를 이 정책으로 적재한 관측이 이미 있고 가장 최근 관측은 다른 결과에서 왔다. pqcota는
-//     그 관측을 재사용하고 최신을 옮기지 않는다. 가장 최근 관측의 결과를 이 정책으로 적재하거나, 새로 관측해 적재한다.
+//     정책 없이 적재한 관측이 아직 없다. 그 결과를 정책 없이 **다시 적재하면** pqcota가 새 관측을 만들어 최신을 옮긴다.
+//   - 다시 보내도 풀리지 않는다(Newer): 그 결과를 정책 없이 적재한 관측이 이미 있고 가장 최근 관측은 다른 결과에서 왔다. pqcota는
+//     그 관측을 재사용하고 최신을 옮기지 않는다. 가장 최근 관측의 결과를 정책 없이 적재하거나, 새로 관측해 적재한다.
 //   - 판별할 수 없다: 결과 폴더를 읽지 못했거나, 저장된 결과와 내용이 다르거나, 관측 목록을 주지 않는 저장소다. 새로 관측해 적재한다.
 //
 // 이력에 없는 노드와 섞일 수 있으므로 노드와 안내는 *MissingError에서 읽는다(IC-S31). ErrMissing을 함께 감싼다.
@@ -100,8 +99,9 @@ func (c Result) Record() *review.UpstreamCheck {
 	return out
 }
 
-// Reconcile — 결과 폴더를 정책으로 대조해 얻은 노드별 지문이 pqcota 이력의 노드별 **최신** 스냅샷과 모두 같은가. 조회 전체가
-// Timeout 하나 안에 끝나야 한다. 실패는 ErrNothingToVerify · ErrMissing(· ErrRevert) · ErrUnreachable 가운데 하나다.
+// Reconcile — 결과 폴더를 정책 없이 정규화한 노드별 지문이 pqcota 이력의 노드별 **최신** 스냅샷과 모두 같은가. 조회 전체가
+// Timeout 하나 안에 끝나야 한다. 실패는 ErrNothingToVerify · ErrMissing(· ErrRevert) · ErrUnreachable 가운데 하나다. policyPath의
+// 정책은 지문을 바꾸지 않고(이슈 #15 결정 9), 읽히는지만 본다.
 func Reconcile(l Lookup, org string, d decl.Declaration, resultsDir string, policyPath string, now time.Time) (Result, error) {
 	policy, err := review.LoadAssetPolicy(policyPath)
 	if err != nil {
@@ -117,7 +117,7 @@ func Reconcile(l Lookup, org string, d decl.Declaration, resultsDir string, poli
 	}
 	// 되돌림을 가르는 기준은 이 결과 폴더의 원천 결과다. 상류가 다시 적재할 때 보는 것이 이 묶음이기 때문이다. 결과를 읽지
 	// 못하면 판별하지 않는다(판별 불가로 안내한다).
-	work := &revertBasis{policy: policy, byNode: map[string][]*discoveryv1.CollectionResult{}}
+	work := &revertBasis{byNode: map[string][]*discoveryv1.CollectionResult{}}
 	if loaded, flaws := resultio.LoadDir(resultsDir); len(flaws) == 0 {
 		for _, res := range loaded {
 			n := res.GetEnvelope().GetTargetNodeId()
@@ -147,10 +147,10 @@ func Reconcile(l Lookup, org string, d decl.Declaration, resultsDir string, poli
 
 // MissingError — 대조에서 빠진 스냅샷을 노드로 가른 것. 복구하는 길이 다르므로 노드를 나눠 싣는다.
 //
-//   - Stale: 이 정책의 같은 내용이 이력에 있지만 노드의 최신이 아니다(되돌림). [ErrRevert]의 세 경우를 모두 담는다. 그 가운데
-//     Reload는 대조한 결과 폴더의 결과를 이 정책으로 다시 적재하면 최신이 되는 경우이고, Newer는 그 결과가 이 정책으로 이미
+//   - Stale: 정책 없이 적재한 같은 내용이 이력에 있지만 노드의 최신이 아니다(되돌림). [ErrRevert]의 세 경우를 모두 담는다. 그 가운데
+//     Reload는 대조한 결과 폴더의 결과를 정책 없이 다시 적재하면 최신이 되는 경우이고, Newer는 그 결과가 정책 없이 이미
 //     적재돼 있어 다시 보내도 최신이 옮겨지지 않는 경우다. 둘 다 아닌 Stale은 판별할 수 없는 경우다.
-//   - Absent: 이 정책의 그 내용이 이력에 없다. 지금 결과를 이 정책으로 적재하면 풀린다.
+//   - Absent: 그 내용이 이력에 없다. 정책으로 걸러 적재한 결과도 여기 든다. 지금 결과를 정책 없이 적재하면 풀린다.
 //
 // 한 노드가 둘에 다 걸리면 Stale에만 둔다. 섞여도 각각 싣는다. ErrMissing을 감싸고, Stale이 있으면 ErrRevert도 감싼다.
 type MissingError struct {
@@ -174,10 +174,10 @@ func (e *MissingError) Unknown() []string {
 func (e *MissingError) Error() string {
 	msg := fmt.Sprintf("%s: %d of %d (first: node %s, %s)", ErrMissing.Error(), e.Missing, e.Total, e.First.Node, e.First.Digest)
 	if len(e.Stale) > 0 {
-		msg += "; loaded before under this policy but not the latest (nodes: " + strings.Join(e.Stale, ", ") + ")"
+		msg += "; loaded before without a policy but not the latest (nodes: " + strings.Join(e.Stale, ", ") + ")"
 	}
 	if len(e.Absent) > 0 {
-		msg += "; not loaded under this policy (nodes: " + strings.Join(e.Absent, ", ") + ")"
+		msg += "; not loaded, or loaded with -scope-assets and so without the assets it left out (nodes: " + strings.Join(e.Absent, ", ") + ")"
 	}
 	return msg
 }
@@ -193,19 +193,19 @@ func (e *MissingError) Unwrap() []error {
 func (e *MissingError) Remedy() string {
 	var todo []string
 	if len(e.Reload) > 0 {
-		todo = append(todo, "ingest these results of "+strings.Join(e.Reload, ", ")+" again with this policy (pqcota-ingest -scope-assets): "+
+		todo = append(todo, "ingest these results of "+strings.Join(e.Reload, ", ")+" again without -scope-assets (pqcota-ingest): "+
 			"pqcota v0.27.0 or later then makes a new observation from them and it becomes the latest")
 	}
 	if len(e.Newer) > 0 {
-		todo = append(todo, "ingest the results of the latest observation of "+strings.Join(e.Newer, ", ")+" with this policy, or collect them again and ingest the new results (pqcota-ingest -scope-assets): "+
-			"these results were already loaded under this policy and the latest observation came from other results, so sending these again keeps the earlier observation and does not make it the latest")
+		todo = append(todo, "ingest the results of the latest observation of "+strings.Join(e.Newer, ", ")+" without -scope-assets, or collect them again and ingest the new results (pqcota-ingest): "+
+			"these results were already loaded that way and the latest observation came from other results, so sending these again keeps the earlier observation and does not make it the latest")
 	}
 	if u := e.Unknown(); len(u) > 0 {
-		todo = append(todo, "collect "+strings.Join(u, ", ")+" again and ingest the new results with this policy (pqcota-ingest -scope-assets): "+
+		todo = append(todo, "collect "+strings.Join(u, ", ")+" again and ingest the new results without -scope-assets (pqcota-ingest): "+
 			"whether loading these results again makes them the latest cannot be told (results that could not be read or match no stored copy, an observation ingested without its sources, or a history that does not list its observations)")
 	}
 	if len(e.Absent) > 0 {
-		todo = append(todo, "ingest the results of "+strings.Join(e.Absent, ", ")+" with this policy (pqcota-ingest -scope-assets)")
+		todo = append(todo, "ingest the results of "+strings.Join(e.Absent, ", ")+" once without -scope-assets (pqcota-ingest)")
 	}
 	return strings.Join(todo, "; and ")
 }
@@ -284,9 +284,8 @@ const (
 	revertNewer              // 이미 적재된 같은 결과라 다시 보내도 최신이 옮겨지지 않는다
 )
 
-// revertBasis — 되돌림을 가르는 기준. 대조한 결과 폴더의 결과(노드별)와 대조한 정책.
+// revertBasis — 되돌림을 가르는 기준. 대조한 결과 폴더의 결과(노드별).
 type revertBasis struct {
-	policy *kscope.AssetPolicy
 	byNode map[string][]*discoveryv1.CollectionResult
 }
 
@@ -302,7 +301,7 @@ type obsLedger interface {
 // 결과 폴더의 원천 결과 묶음 D에 그대로 건다.
 //
 //   - 노드의 가장 최근 관측(seq 최대)이 D에서 왔다: 다시 적재하면 처리 전환으로 새 관측이 생기고 최신이 된다(Reload).
-//   - 아니고, D를 이 정책의 처리 조건으로 적재한 관측이 이미 있다: 다시 보내면 그 관측을 재사용하고 최신은 그대로다(Newer).
+//   - 아니고, D를 정책 없이 적재한 관측이 이미 있다: 다시 보내면 그 관측을 재사용하고 최신은 그대로다(Newer).
 //   - 아니고, 그런 관측이 없다: 다시 적재하면 새 관측이 생기고 최신이 된다(Reload).
 //
 // 결과 폴더에 그 노드의 결과가 없거나, 원장에 저장된 같은 해시의 결과와 내용이 다르거나(상류가 그 적재를 거절한다), 원장 조회를
@@ -353,7 +352,7 @@ func revertOf(l Lookup, ref Ref, work *revertBasis) (revertKind, error) {
 			return revertReload, nil
 		}
 	}
-	pk := normalize.ProcessingKey(ref.Ruleset, ref.Node, work.policy)
+	pk := normalize.ProcessingKey(ref.Ruleset, ref.Node, nil)
 	for _, o := range obs {
 		if o.ProcessingKey != pk {
 			continue

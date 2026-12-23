@@ -93,13 +93,28 @@ not replace an earlier JVM observation. Put the two connections in `PQCOTA_DSN` 
   refused together with `-results` or a label for this machine.
 - A policy file given to these commands (`-scope-assets`, or `PQCATON_SCOPE_ASSETS` for the report) does not choose the policy. It is only
   checked against the active one, and a different policy stops the command.
-- **`rereview`:** reconciles the same session again after the merge changed. Only items whose basis is the same keep their
-  conclusion, and any change removes the signature.
-- **`close`:** a merged session needs `-decl`, and is finalized only when the merge, rebuilt, matches the session. Otherwise it says
+- **`rereview`:** reconciles the same session again after the merge or the active policy changed. Only items whose basis is the same
+  keep their conclusion, and any change removes the signature. When the policy changed, the signature is removed even if every item
+  stayed the same. For a session opened from a results folder add `-results <results-dir>` (from v0.44.0).
+- **`close`:** a merged session needs `-decl` and `-o`, and is finalized only when the merge, rebuilt, matches the session. Otherwise it says
   whether to `rereview` or `absorb` first. A plan item with no evidence, or whose evidence no pqcota snapshot holds with the same
   content, is refused as `no-snapshot`.
 - **`delta -merged`:** judgments finalized from a merged session are compared with `-merged`. The judgment ledger records the rule each
   judgment's basis was counted with, so a mismatched input stops with the right one named.
+
+#### Sessions from a results folder and the policy (from v0.44.0)
+
+- With `PQCATON_DSN` set, sessions and reports from a results folder, and a scan of this machine, take the active policy too. Without
+  it they take the `-scope-assets` file, and the report says so.
+- A session finalized under the active policy needs `-o`: its record in the store belongs to a receipt. A session judged under the active
+  policy is not finalized, reviewed again or moved to a new round without `PQCATON_DSN`, even if you give the same policy file.
+- `close`, `rereview`, `scope-status` and `delta` use the organization the session was opened for, so `-org` can be left out. Naming
+  another one is refused. Up to v0.43.0, closing without `-org` recorded the judgments under `local`; give `-judgments` a new file for
+  later finalizations of another organization. To compare such an old ledger with `delta`, add `-legacy-local-ledger`. It cannot be told
+  from a ledger that really is of `local`, so use it only when you are sure the ledger was written that way.
+- Load the results into pqcota **without** `-scope-assets`. The plan points to the snapshot loaded that way, and with `PQCOTA_DSN` set
+  `close` refuses a plan whose evidence is not in the history. If you used to load with `-scope-assets`, load the latest results once
+  without it.
 
 #### Changing the asset-scope policy
 
@@ -118,8 +133,11 @@ Finalize the change in an asset scope session (`pqcaton-scope`), then activate t
   finished, it does not recover it and stops.
 - The first policy is recorded with `-adopt` or `-adopt-none`. Before that a finalized policy is not activated either.
 - A file or session changed by hand after finalizing is refused.
-- The merge applies the new policy to every record from then on. A merged session opened under another policy is not finalized. One
-  already finalized stays finalized.
+- The merge applies the new policy to every record from then on. A session judged under another policy is not finalized until it is
+  reviewed again (`rereview`). One already finalized stays finalized.
+- Finalizing keeps the policy, whether each judged item was managed, and its evidence in the record store, and the receipt records the
+  activation number. Changing the policy later does not change them. Finalizations made with v0.43.0 or earlier, or without
+  `PQCATON_DSN`, have no such record.
 - A file that differs only in notes or layout is recorded as a new activation, but the merge and the sessions stay as they were.
 - A past merge can be replayed under an earlier policy with its digest, printed by the report:
   `pqcaton-report -merged -at <commit> -policy <digest>`.
@@ -299,7 +317,7 @@ absorbed are reprocessed once. Go in this order:
 6. Record the asset-scope policy in use as the active policy, once for each organization. If none is used, give `-adopt-none` in place of
    `-adopt <file>`. Until then the report and the sessions on the merge stop.
 7. Upgrade the screen and scheduled jobs to a version that uses the v0.44.0 core, and only then resume them. Open merged sessions need
-   a `rereview`.
+   a `rereview`. The account that runs `close` needs the writing rights below: finalizing writes to the record store.
 
 ```bash
 ./bin/pqcaton-decide prepare-store -org acme
@@ -307,7 +325,7 @@ absorbed are reprocessed once. Go in this order:
 
 ```sql
 GRANT SELECT, INSERT ON pqcaton_merge_processed_observations, pqcaton_merge_policy_originals,
-  pqcaton_merge_policy_activations TO pqcaton_app;
+  pqcaton_merge_policy_activations, pqcaton_merge_finalizations TO pqcaton_app;
 -- a read-only role needs SELECT only
 ```
 

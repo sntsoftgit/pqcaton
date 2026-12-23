@@ -115,6 +115,9 @@ type Request struct {
 	// Merge: 있으면 **입력 전환 회차**다. 결과 폴더로 연 세션을 같은 규칙 · 정책에서 머지 기반 새 세션에 넘긴다. Rebuild 대신
 	// Merge.Rebuild를 쓰고, Baseline · Activation과 함께 쓰지 않는다. 열기 전에 [PreviewMerge]로 머지 버전을 확인한다.
 	Merge *MergeInput
+	// ActivePolicy: Rebuild가 기록 저장소의 활성 정책으로 세운다(이슈 #15). 그러면 규칙 회차가 옛 세션과 정책이 달라도 연다: 승인된 정책이고,
+	// 결론은 모두 참고값으로 옮겨 다시 판정한다. 거짓이면 정책이 다를 때 거절한다. 다른 파일을 준 실수일 수 있다.
+	ActivePolicy bool
 }
 
 // Result — 연 회차.
@@ -343,11 +346,14 @@ func Open(st *store.State, req Request, chk store.Check, wait time.Duration) (Re
 			next, rep = review.PolicyRound(cur, rebuilt, req.NewID, filepath.Base(report), archiveName, review.ScopeRoundBaseline, req.basis())
 			rep.UpstreamCheck = req.Upstream
 		} else {
-			if rebuilt.ScopePolicyDigestV1 != cur.ScopePolicyDigestV1 {
+			if rebuilt.ScopePolicyDigestV1 != cur.ScopePolicyDigestV1 && !req.ActivePolicy {
 				return store.RulesetRound{}, &review.ScopeChanged{Lock: review.ScopeLockUnactivated,
 					Session: cur.ScopePolicyDigestV1, Active: rebuilt.ScopePolicyDigestV1}
 			}
 			next, rep = review.RulesetRound(cur, rebuilt, req.NewID, filepath.Base(report), archiveName)
+			if rebuilt.ScopePolicyDigestV1 != cur.ScopePolicyDigestV1 {
+				rep.FromPolicy, rep.ToPolicy = cur.ScopePolicyDigestV1, rebuilt.ScopePolicyDigestV1
+			}
 		}
 		sb, err := review.Encode(next)
 		if err != nil {

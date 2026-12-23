@@ -31,7 +31,6 @@ import (
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/reconcile"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
-	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
 )
 
 func main() {
@@ -48,7 +47,7 @@ func main() {
 	before := fs.Int64("before", 0, "-timeline: list the slots that start before commit N (the next page)")
 	limit := fs.Int("limit", 20, "-timeline: slots per page")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: pqcaton-report <results-dir> <declaration.json> [topology-out.dot]   (env PQCATON_SCOPE_ASSETS = the scope-assets.csv given to pqcota-ingest)")
+		fmt.Fprintln(os.Stderr, "usage: pqcaton-report <results-dir> <declaration.json> [topology-out.dot]   (env PQCATON_SCOPE_ASSETS = the asset-scope policy file; with PQCATON_DSN set the policy is the active one and the file is only checked against it)")
 		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged [-org <name>] [-upstream-org <name>] [-dot <file>] <declaration.json>   (env PQCOTA_DSN, PQCATON_DSN)")
 		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged [-from <commit>] -at <commit> [-transition <commit>] [-policy <digest>] [-org <name>] [-upstream-org <name>] [-dot <file>] <declaration.json>   (env PQCATON_DSN; PQCOTA_DSN only to compare the latest commit)")
 		fmt.Fprintln(os.Stderr, "       pqcaton-report -merged -timeline [-org <name>] [-before <commit>] [-limit <n>] <declaration.json>   (env PQCATON_DSN)")
@@ -104,9 +103,8 @@ func main() {
 		*from = 1
 	}
 
-	// 자산 스코프 정책 — 상류 pqcota-ingest에 준 것과 **같은 파일**을 PQCATON_SCOPE_ASSETS로 준다.
-	// 다르면 스냅샷 지문이 중앙 이력과 어긋나 계획의 근거를 되짚지 못한다. 위치 인자를 늘리지 않으려고
-	// 환경변수로 받는다. 머지 보고서의 정책은 활성화 기록이 정하고, 이 파일은 그것과 같은지만 본다(이슈 #15).
+	// 자산 스코프 정책 파일(PQCATON_SCOPE_ASSETS). 위치 인자를 늘리지 않으려고 환경변수로 받는다. 기록 저장소(PQCATON_DSN)가 있으면
+	// 정책은 활성화 기록이 정하고, 이 파일은 그것과 같은지만 본다(이슈 #15). 없는 결과 폴더 보고서만 이 파일의 정책을 쓴다.
 	scopeAssets := os.Getenv("PQCATON_SCOPE_ASSETS")
 	pol := policyArgs{file: scopeAssets, digest: *policyDigest}
 
@@ -115,6 +113,7 @@ func main() {
 		dotOut string
 		rep    replayed
 		active *merge.ActivePolicy
+		source string // 결과 폴더 보고서의 정책 출처
 		err    error
 	)
 	if *merged {
@@ -155,12 +154,13 @@ func main() {
 		if len(args) > 2 {
 			dotOut = args[2]
 		}
-		policy, err := review.LoadAssetPolicy(scopeAssets)
+		d := loadDeclaration(declPath)
+		policy, from, err := resultsPolicy(scopeAssets, d.OrgOrDefault())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "❌", err)
 			os.Exit(2)
 		}
-		d := loadDeclaration(declPath)
+		source = from
 		// **계산은 공용 패키지가 한다.** 화면(`pqcaton-ui`)이 같은 것을 그리므로, 계산이 두
 		// 곳에 있으면 화면과 글이 다른 답을 내는 날이 온다.
 		if r, err = report.BuildWith(dir, d, policy); err != nil {
@@ -172,6 +172,9 @@ func main() {
 		}
 	}
 	printReport(r, dotOut)
+	if source != "" {
+		fmt.Println("\n" + source)
+	}
 	if *merged {
 		printMerged(os.Stdout, r, active, *orgName, args[0])
 		if r.Replay != nil {

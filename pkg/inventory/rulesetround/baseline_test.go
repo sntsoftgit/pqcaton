@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -180,6 +181,47 @@ func TestRulesetRoundRefusesPolicyChanges(t *testing.T) {
 	req.Rebuild = rebuiltUnder(policyDigest)
 	if _, err := rulesetround.Open(st, req, store.Check{}, time.Second); !errors.As(err, &sc) || sc.Lock != review.ScopeLockUnactivated {
 		t.Errorf("rebuilt under another policy: err = %v, want the unactivated lock", err)
+	}
+}
+
+// IC-MG181 — **활성 정책으로 다시 세우는 규칙 회차는 정책이 달라도 연다(이슈 #15).** 규칙 판과 정책이 함께 바뀐 결과 폴더 세션은 재검토도(규칙
+// 판이 다르다) 규칙 회차도(정책이 다르다) 되지 않아 갈 길이 없었다. 결론은 모두 참고값으로 가고, 전환 보고서가 두 정책을 적는다. 정책 기록이
+// 없는 세션은 여전히 기준선 회차로 보낸다.
+func TestRulesetRoundUnderTheActivePolicy(t *testing.T) {
+	path, st := world(t, nil)
+	defer st.Close()
+	was := oldSession()
+	req := request(path)
+	req.Rebuild, req.ActivePolicy = rebuiltUnder(policyDigest), true
+
+	legacy := was
+	legacy.ScopePolicyDigestV1 = ""
+	if err := review.Save(path, legacy); err != nil {
+		t.Fatal(err)
+	}
+	var sc *review.ScopeChanged
+	if _, err := rulesetround.Open(st, req, store.Check{}, time.Second); !errors.As(err, &sc) || sc.Lock != review.ScopeLockBaseline {
+		t.Fatalf("no digest: err = %v, want the baseline lock", err)
+	}
+	if err := review.Save(path, was); err != nil {
+		t.Fatal(err)
+	}
+	res, err := rulesetround.Open(st, req, store.Check{}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now, err := review.Load(path)
+	if err != nil || now.SessionID != res.NewSessionID || now.ScopePolicyDigestV1 != policyDigest || now.Signature != "" {
+		t.Fatalf("the new session: %+v %v", now, err)
+	}
+	for _, it := range now.Items {
+		if it.Conclusion != "" {
+			t.Errorf("%s carried its conclusion over", it.ID)
+		}
+	}
+	rep, err := os.ReadFile(res.Report)
+	if err != nil || !strings.Contains(string(rep), was.ScopePolicyDigestV1) || !strings.Contains(string(rep), policyDigest) {
+		t.Fatalf("the report does not name both policies: %v\n%s", err, rep)
 	}
 }
 

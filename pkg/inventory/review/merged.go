@@ -223,3 +223,27 @@ func JudgedRefs(it Item) []merge.JudgedRef {
 	}
 	return out
 }
+
+// PinnedItems — 세션의 항목 전부를 확정 고정의 꼴로(이슈 #15 결정 8). 정책이 뺀 근거와 관리 여부를 확인하지 못한 근거를 갈라 적는다.
+// 자동통과도 넣는다: 계획에 들 수 있고, 무엇을 관리 대상으로 보고 확정했는지에 든다.
+func PinnedItems(sf Session) []merge.PinnedItem {
+	out := []merge.PinnedItem{}
+	for _, it := range All(sf) {
+		p := merge.PinnedItem{ID: it.ID, State: it.State, Managed: string(ManagedOf(it)), Basis: sf.Basis(it)}
+		for _, s := range it.Sources {
+			m := merge.PinManaged
+			if s.ManagementUnknown {
+				m = merge.PinUnknown
+			}
+			p.Evidence = append(p.Evidence, merge.PinnedEvidence{Management: m, SourceNodeID: s.SourceNodeID, FindingID: s.FindingID,
+				Fingerprint: s.Fingerprint, SnapshotDigest: s.SnapshotDigest, SnapshotV2: s.SnapshotDigestV2, Result: s.Result, ProcessingKey: s.ProcessingKey,
+				Observations: slices.Clone(s.Observations)})
+		}
+		for _, s := range it.ExcludedSources {
+			p.Evidence = append(p.Evidence, merge.PinnedEvidence{Management: merge.PinExcluded, SourceNodeID: s.SourceNodeID, FindingID: s.FindingID,
+				Fingerprint: s.Fingerprint, Result: s.Result, ProcessingKey: s.ProcessingKey, Observations: slices.Clone(s.Observations)})
+		}
+		out = append(out, p)
+	}
+	return out
+}

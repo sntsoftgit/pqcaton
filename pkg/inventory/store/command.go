@@ -14,8 +14,8 @@ import (
 // CommandWait: 명령이 남은 기록을 복구할 때 대상 잠금을 기다리는 시간.
 const CommandWait = 5 * time.Second
 
-// ErrNeedOutput: 원장에 쓰는 확정을 표준출력으로 내려 했다.
-var ErrNeedOutput = errors.New("-judgments needs -o <file>")
+// ErrNeedOutput: 영수증이 있어야 하는 확정(원장에 쓰거나 머지 세션을 확정한다)을 표준출력으로 내려 했다.
+var ErrNeedOutput = errors.New("this finalization needs -o <file>")
 
 // OpenCommand: 파일을 바꾸는 명령이 일하기 전에 부른다. 상태 디렉토리를 열고 실행 잠금을 **기다리지
 // 않고** 잡는다(서버가 쥐고 있으면 곧바로 ErrBusy). 그다음 쓸 파일의 디렉토리에서 기록 없는 준비

@@ -13,12 +13,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/scope"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decl"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/merge"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/report"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/review"
+	invscope "github.com/sntsoftgit/pqcaton/pkg/inventory/scope"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/upstream"
 )
 
@@ -83,6 +86,35 @@ func (a policyArgs) policy(ctx context.Context, st merge.Store) (use, active *me
 	}
 	use, err = merge.ActivatedAs(ctx, st, a.digest)
 	return use, active, err
+}
+
+// resultsPolicy — 결과 폴더 보고서의 정책과 그 출처를 적은 줄(이슈 #15 결정 9). PQCATON_DSN이 있으면 활성 정책이고, 없으면 file이다.
+func resultsPolicy(file, orgName string) (*scope.AssetPolicy, string, error) {
+	dsn := os.Getenv(decision.DSNEnv)
+	if dsn == "" {
+		p, err := review.LoadAssetPolicy(file)
+		if err != nil {
+			return nil, "", err
+		}
+		from := "no file given"
+		if file != "" {
+			from = "file " + file
+		}
+		return p, fmt.Sprintf("asset-scope policy: %s (%s), not an activated policy: %s is not set, so what is managed here is not what the merge or the "+
+			"finalizations on record say", invscope.PolicyDigest(p), from, decision.DSNEnv), nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), upstream.Timeout)
+	defer cancel()
+	st, err := openMergedStore(ctx, dsn, org.ID(orgName))
+	if err != nil {
+		return nil, "", fmt.Errorf("opening the pqcaton record store for the active policy: %w", storeError(err))
+	}
+	defer st.Close()
+	a, err := merge.ActiveFor(ctx, st, file)
+	if err != nil {
+		return nil, "", storeError(err)
+	}
+	return a.Policy, fmt.Sprintf("asset-scope policy: %s, activation %d (approved by %s)", a.Digest, a.Seq, a.Approver), nil
 }
 
 // buildMerged — 두 저장소를 열고 활성 정책으로 머지 기반 보고서를 만든다. 오류에는 연결 정보를 싣지 않는다.

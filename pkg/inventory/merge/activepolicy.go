@@ -289,12 +289,22 @@ CREATE TABLE IF NOT EXISTS pqcaton_merge_policy_activations (
 );
 `
 
-// lockPolicy — 조직의 활성 정책 잠금. 활성화는 이 잠금 안에서 마지막 기록을 읽고 다음 것을 넣는다. 커밋까지 놓지 않는다.
+// lockPolicy — 조직의 활성 정책 잠금. 활성화는 이 잠금 안에서 마지막 기록을 읽고 다음 것을 넣는다. 확정 고정([PgStore.PinFinalization])도 쓴다. 커밋까지
+// 놓지 않는다.
 func (p *PgStore) lockPolicy(ctx context.Context, tx pgx.Tx) error {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "pqcaton-merge-policy\x1f"+string(p.org)); err != nil {
 		return fmt.Errorf("locking the active policy: %w", err)
 	}
 	return nil
+}
+
+// lastActivation — 마지막 활성화. 없으면 nil이다. [PgStore.lockPolicy] 뒤에 부른다.
+func (p *PgStore) lastActivation(ctx context.Context, tx pgx.Tx) (*PolicyActivation, error) {
+	list, err := activationsIn(ctx, tx, `SELECT `+activationColumns+` FROM pqcaton_merge_policy_activations WHERE org=$1 ORDER BY seq DESC LIMIT 1`, p.org)
+	if err != nil || len(list) == 0 {
+		return nil, err
+	}
+	return &list[0], nil
 }
 
 // ActivatePolicy — Store.
@@ -312,13 +322,9 @@ func (p *PgStore) ActivatePolicy(ctx context.Context, in ActivationInput) (Polic
 	if err := p.lockPolicy(ctx, tx); err != nil {
 		return PolicyActivation{}, false, err
 	}
-	list, err := activationsIn(ctx, tx, `SELECT `+activationColumns+` FROM pqcaton_merge_policy_activations WHERE org=$1 ORDER BY seq DESC LIMIT 1`, p.org)
+	last, err := p.lastActivation(ctx, tx)
 	if err != nil {
 		return PolicyActivation{}, false, err
-	}
-	var last *PolicyActivation
-	if len(list) > 0 {
-		last = &list[0]
 	}
 	a, add, err := nextActivation(last, a)
 	if err != nil || !add {

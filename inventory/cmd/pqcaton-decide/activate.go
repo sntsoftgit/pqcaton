@@ -43,7 +43,7 @@ var errActivateUsage = errors.New("activate-scope needs one of: -candidate with 
 
 var errActivateOld = errors.New("activate-scope no longer takes a review session, -decl, -results or -scope-assets: the active policy is " +
 	"recorded in the pqcaton record store and applied when the merge is read, so no results are reconciled and no new round is opened. " +
-	"Give -candidate and -scope-session, then rereview the sessions opened from the merge; nothing was written")
+	"Give -candidate and -scope-session, then rereview the open sessions; nothing was written")
 
 // activateScope — 정책을 활성화한다.
 func activateScope(w io.Writer, a activateArgs) error {
@@ -92,12 +92,12 @@ func activateScope(w io.Writer, a activateArgs) error {
 	fmt.Fprintf(w, "activation %d recorded: %s is the active asset-scope policy of organization %s, approved by %s\n", got.Seq, got.Digest, a.orgName, got.Approver)
 	switch {
 	case was == nil:
-		fmt.Fprintln(w, "  the merge is read under it from now on; sessions already opened from the merge need a rereview")
+		fmt.Fprintln(w, "  the merge is read under it from now on; sessions judged under another policy need a rereview")
 	case was.Digest == got.Digest:
 		fmt.Fprintf(w, "  it decides the same as activation %d (only notes or layout differ), so the merge version is unchanged and no session needs a rereview\n", was.Seq)
 	default:
 		fmt.Fprintf(w, "  was %s (activation %d). The merge applies the new policy to every record from now on; nothing has to be loaded or collected again.\n", was.Digest, was.Seq)
-		fmt.Fprintln(w, "  rereview the sessions opened from the merge that are not finalized; plans made under the old policy are not signed or generated")
+		fmt.Fprintln(w, "  rereview the sessions that are not finalized; plans made under the old policy are not signed or generated")
 	}
 	return nil
 }
@@ -227,7 +227,18 @@ func activationError(err error) error {
 
 // scopeStatus — 활성 정책과, 세션을 주면 그 세션의 정책 잠금을 적는다. 종단 검증이 읽는다(한 줄에 이름과 값). PQCATON_DSN이 없으면
 // 활성 정책은 scopeAssets 파일이다.
-func scopeStatus(w io.Writer, sessPath, scopeAssets, orgName string) error {
+func scopeStatus(w io.Writer, sessPath, scopeAssets, given string) error {
+	var sf review.Session
+	if sessPath != "" {
+		var err error
+		if sf, err = review.Load(sessPath); err != nil {
+			return err
+		}
+	}
+	orgName, err := sf.OrgFor(given) // 세션이 없으면 준 조직이다
+	if err != nil {
+		return err
+	}
 	var active string
 	recorded := os.Getenv(decision.DSNEnv) != ""
 	if recorded {
@@ -264,10 +275,6 @@ func scopeStatus(w io.Writer, sessPath, scopeAssets, orgName string) error {
 	}
 	if sessPath == "" {
 		return nil
-	}
-	sf, err := review.Load(sessPath)
-	if err != nil {
-		return err
 	}
 	lock := review.ScopeLock(sf, active)
 	if lock == "" {
