@@ -113,7 +113,7 @@ not replace an earlier JVM observation. Put the two connections in `PQCOTA_DSN` 
   later finalizations of another organization. To compare such an old ledger with `delta`, add `-legacy-local-ledger`. It cannot be told
   from a ledger that really is of `local`, so use it only when you are sure the ledger was written that way.
 - Load the results into pqcota **without** `-scope-assets`. The plan points to the snapshot loaded that way, and with `PQCOTA_DSN` set
-  `close` refuses a plan whose evidence is not in the history. If you used to load with `-scope-assets`, load the latest results once
+  `close` of a session opened from a results folder refuses a plan whose evidence is not in the history. If you used to load with `-scope-assets`, load the latest results once
   without it.
 
 #### Changing the asset-scope policy

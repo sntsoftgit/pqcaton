@@ -294,7 +294,7 @@ source node may differ from the declared name. With `--dsn`, upstream really loo
 found the exit status is 3. **For that, this repository must build the same snapshots as the upstream ingest.** It gathers the results per
 source node and normalizes them with the same function as upstream, **without a policy** (from v0.44.0). So `pqcota-ingest` is not given
 `-scope-assets` either: a history loaded through a policy does not hold those fingerprints and the trace fails. With `PQCOTA_DSN` set,
-`pqcaton-decide close` first looks up the evidence of the items chosen for the plan and does not finalize if it is not there.
+`pqcaton-decide close` of a session opened from a results folder first looks up the evidence of the items chosen for the plan and does not finalize if it is not there.
 
 **Judging and approving execution are different steps.** What this repository issues is **a plan whose judging is done**, and in the
 contract's status it is `IN_REVIEW`. The approval field (`approvalSignatures`) and the finalize time go out empty. Both belong to

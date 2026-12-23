@@ -159,7 +159,7 @@ rather than `rm`. That removes the cache for all projects, and the next build do
 ## Matching versions
 
 This repository is built with pqcota **v0.29.0** (`pqcota-common`, `pqcota-inventory` and `pqcota-discovery` at the
-same tag, pinned in `go.mod`). This version was not checked end to end (running the demo through) with upstream v0.29.0. pqcaton normalizes observations with
+same tag, pinned in `go.mod`). This version was checked end to end (running the demo through) with upstream v0.29.0. pqcaton normalizes observations with
 the ruleset built into it (`pqcota-enrich/v5`) and carries those snapshot fingerprints as the evidence of plans, so upstream's
 `pqcota-ingest` and `pqcota-provision` must use the same ruleset. The same ruleset alone does not make other versions work
 together. To use another upstream version, pick the pqcaton version from the [version table](docs/compatibility.md), which gives for

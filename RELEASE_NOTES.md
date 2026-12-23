@@ -112,8 +112,15 @@ apply the organization's one **active policy** when they read
   policy finalized by `pqcaton-scope close`, and adds one activation record. It does not reconcile with the pqcota history or check that
   anything was loaded, so it does not need `PQCOTA_DSN`.
 - **Finalizing under the active policy changes.** `close` needs `-o`, and the account that runs it needs the writing rights on the record
-  store. If the active policy changed after the session was opened, it does not finalize and points to `rereview`. With `PQCOTA_DSN`, it
-  finalizes only when the plan's evidence is in the pqcota history.
+  store. If the active policy changed after the session was opened, it does not finalize and points to `rereview`.
+  - **A session opened under the active policy cannot be finalized without `PQCATON_DSN`.** Giving the same file as the active policy with
+    `-scope-assets` is refused too: finalizing that way would leave no record of the finalization in the record store. The same goes for
+    rereviewing it and for opening a new round from it.
+- **Finalizing a session opened from a results folder checks the plan's evidence in the pqcota history.** It checks only when `PQCOTA_DSN`
+  is set, and does not finalize if the evidence of an item chosen for the plan is not in the history or the history cannot be read. Where
+  the policy came from makes no difference. The history checks of the other two kinds of session stay as they were: a merged session is
+  compared with the merge rebuilt now, and a session scanned from this machine was never loaded into pqcota, so the history is not looked
+  at.
 - **A session belongs to one organization.** Closing or rereviewing with an `-org` other than the session's is refused. Judgments
   finalized without `-org` up to v0.43.0 stand under `local` in the ledger. With such a ledger, give `-judgments` a new file for the next
   finalization of another organization, and name it with `delta -legacy-local-ledger` when comparing.
