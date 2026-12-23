@@ -45,7 +45,8 @@ const usage = `usage:
         When several rules match one asset, the later layer wins
 
   pqcaton-scope close  <session.json> -o <asset-scope.csv> [-judgments <file>] [-org <name>] [-state-dir <dir>]
-        Check the approval and write **the CSV pqcota's enforcer reads** to -o.
+        Check the approval and write **the policy CSV (pqcota's format)** to -o.
+        It takes effect when pqcaton-decide activate-scope records it as the active policy.
         An added exclude is not finalized without a conclusion - dropping an asset is auditable.
         The session, the policy (the previous one kept as .prev), the judgments and a receipt
         are written as one transaction, through the same state directory as pqcaton-ui.
@@ -172,7 +173,7 @@ func closeSession(path, judgmentPath, orgName, out, stateDir string) error {
 	for layer, n := range res.Batched {
 		fmt.Fprintf(os.Stderr, "layer %s: %d judged in one batch\n", layer, n)
 	}
-	fmt.Fprintf(os.Stderr, "finalized (stdout only, no ledger, no receipt): %d rules — this is the input to `pqcota-ingest -scope-assets`\n",
+	fmt.Fprintf(os.Stderr, "finalized (stdout only, no ledger, no receipt): %d rules — `pqcaton-decide activate-scope -candidate` takes only a policy written with -o\n",
 		len(res.Policy.Rules))
 	return scope.WriteCSV(os.Stdout, res.Policy)
 }
@@ -242,9 +243,30 @@ func closeToFile(path, judgmentPath, orgName, out, stateDir string) error {
 	if withJudg {
 		fmt.Fprintf(os.Stderr, "%d judgments appended to %s (append-only)\n", written.Judged, judgmentPath)
 	}
-	fmt.Fprintf(os.Stderr, "finalized: %d rules written to %s — this is the input to `pqcota-ingest -scope-assets`\n",
-		len(written.Result.Policy.Rules), out)
+	fmt.Fprintf(os.Stderr, "finalized: %d rules written to %s — not in force yet. Activate it with:\n  %s\n",
+		len(written.Result.Policy.Rules), out, activateCommand(out, path, orgName, stateDir))
 	return nil
+}
+
+// activateCommand — 확정한 정책을 활성화하는 명령. 그대로 붙여 넣어 실행할 수 있게 값을 셸에 맞게 인용한다. 활성화는 확정과 같은 상태
+// 디렉토리의 영수증을 찾으므로, 기본 자리가 아니면 그것도 적는다.
+func activateCommand(out, session, orgName, stateDir string) string {
+	c := "pqcaton-decide activate-scope -candidate " + shellQuote(out) + " -scope-session " + shellQuote(session) + " -org " + shellQuote(orgName)
+	if stateDir != store.DefaultDir(session) {
+		c += " -state-dir " + shellQuote(stateDir)
+	}
+	return c
+}
+
+// shellQuote — POSIX 셸이 한 단어로 읽는 꼴. 뜻이 있는 글자가 없으면 그대로 두고, 있으면 작은따옴표로 감싼다.
+func shellQuote(s string) string {
+	plain := func(r rune) bool {
+		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_-./:@%+=,", r)
+	}
+	if s != "" && strings.IndexFunc(s, func(r rune) bool { return !plain(r) }) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // ── review ─────────────────────────────────────────────────────────────────

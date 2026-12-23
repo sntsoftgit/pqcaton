@@ -49,20 +49,29 @@ docker exec pqcota-ctl bash -lc 'ls /work/results/*.json >/dev/null 2>&1' || { e
 SCHEMA_DSN="postgres://pqcota_schema@pqcota-demo-pg:5432/pqcota"
 INGEST_DSN="postgres://pqcota_ingest@pqcota-demo-pg:5432/pqcota"
 UI_DSN="postgres://pqcaton_ui@pqcota-demo-pg:5432/pqcota"
+# pqcaton 기록 저장소(PQCATON_DSN)는 pqcota 이력과 다른 데이터베이스다. 활성 정책과 확정 기록이 여기 있다. 표는 소유자가
+# pqcaton-decide prepare-store로 만들고, 명령은 읽기와 추가만 되는 역할로 돈다.
+RECORD_OWNER_DSN="postgres://pqcaton_owner@pqcota-demo-pg:5432/pqcaton"
+RECORD_DSN="postgres://pqcaton_app@pqcota-demo-pg:5432/pqcaton"
 pgadmin() { docker exec -i pqcota-demo-pg psql -q -X -v ON_ERROR_STOP=1 -U postgres -d "$1" "${@:2}"; }
 echo "▶ 0/8 pqcota history: three roles (schema owner · ingest · screen), moving the demo's history as an existing install…"
 docker exec pqcota-ctl bash -c 'umask 077; for r in pqcota_schema pqcota_ingest pqcaton_ui; do
-  echo "pqcota-demo-pg:5432:pqcota:$r:$(python3 -c "import secrets; print(secrets.token_hex(24))")"; done > ~/.pgpass'
+  echo "pqcota-demo-pg:5432:pqcota:$r:$(python3 -c "import secrets; print(secrets.token_hex(24))")"; done > ~/.pgpass
+  for r in pqcaton_owner pqcaton_app; do
+  echo "pqcota-demo-pg:5432:pqcaton:$r:$(python3 -c "import secrets; print(secrets.token_hex(24))")"; done >> ~/.pgpass'
 pgadmin postgres <<'SQL'
-SELECT format('CREATE ROLE %I LOGIN', r) FROM unnest(ARRAY['pqcota_schema', 'pqcota_ingest', 'pqcaton_ui']) r
+SELECT format('CREATE ROLE %I LOGIN', r) FROM unnest(ARRAY['pqcota_schema', 'pqcota_ingest', 'pqcaton_ui', 'pqcaton_owner', 'pqcaton_app']) r
   WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) \gexec
 REVOKE ALL ON DATABASE pqcota FROM PUBLIC;
 GRANT CONNECT ON DATABASE pqcota TO pqcota_schema, pqcota_ingest, pqcaton_ui;
+SELECT 'CREATE DATABASE pqcaton OWNER pqcaton_owner' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'pqcaton') \gexec
+REVOKE ALL ON DATABASE pqcaton FROM PUBLIC;
+GRANT CONNECT ON DATABASE pqcaton TO pqcaton_app;
 SQL
 docker exec -i pqcota-ctl sh -c 'awk -F: -f /dev/stdin ~/.pgpass' <<'AWK' | pgadmin postgres
 { printf "ALTER ROLE %s PASSWORD '%s';\n", $4, $5 }
 AWK
-echo "   roles: pqcota_schema · pqcota_ingest · pqcaton_ui (passwords only in pqcota-ctl:~/.pgpass, 0600)"
+echo "   roles: pqcota_schema · pqcota_ingest · pqcaton_ui, and pqcaton_owner · pqcaton_app for the pqcaton record store (passwords only in pqcota-ctl:~/.pgpass, 0600)"
 # 소유자를 옮기고 권한을 준다(안내서 9절 2 · 3과 같은 문장).
 pgadmin pqcota <<'SQL'
 GRANT USAGE, CREATE ON SCHEMA public TO pqcota_schema;
@@ -203,30 +212,55 @@ echo "▶ 3/8 inventory reconciliation + governance topology (pqcaton-report)…
 # **콘솔 출력을 기대 파일로 그대로 갖고 온다.** 손으로 한 번 만들어 두면 그 순간부터
 # 어긋난다 - 실제로 그렇게 낡아 있었고, 명령의 출력이 영어가 된 날에도 한국어인 채
 # 남아 있었다. 스크립트가 뜨면 어긋날 수가 없다.
-# **상류 적재와 같은 자산 스코프 정책을 건다.** pqcota 데모는 /work/scope-assets.csv로 적재했다.
-# 다른 정책(또는 정책 없음)으로 정규화하면 스냅샷 지문이 중앙 이력과 어긋나, 아래 7/8에서 생성기가
-# 계획의 근거를 되짚지 못한다. 정책 유무를 추정하지 않는다 — 같은 파일을 준다.
+# **자산 스코프 정책은 읽을 때 적용한다(v0.44.0).** 적재에는 정책을 주지 않고, 정책은 pqcaton 기록 저장소의 활성 정책 하나다. 보고서 ·
+# 세션 · 확정이 모두 그것을 읽으므로 아래 명령 어디에도 정책 파일을 주지 않는다. pqcota 데모가 쓴 정책 파일을 처음 한 번 채택한다.
+JUDGE_ORG=demo-corp
 SCOPE=/work/scope-assets.csv
 docker exec pqcota-ctl bash -lc "test -f $SCOPE" || { echo "❌ $SCOPE not in pqcota-ctl — pqcota/demo/scripts/demo.sh writes it"; exit 1; }
-docker exec -e PQCATON_SCOPE_ASSETS=$SCOPE pqcota-ctl bash -lc 'pqcaton-report /work/results /work/declaration.json /work/topology-governance.dot' \
+docker exec -e PQCATON_DSN="$RECORD_OWNER_DSN" pqcota-ctl bash -lc "pqcaton-decide prepare-store -org $JUDGE_ORG" 2>&1 | sed 's/^/   prepare-store (pqcaton_owner): /'
+# 권한은 표 이름을 밝혀 준다. 머지 표에는 읽기와 추가만 필요하다.
+pgadmin pqcaton <<'SQL'
+GRANT USAGE ON SCHEMA public TO pqcaton_app;
+SELECT format('GRANT SELECT, INSERT ON %I TO pqcaton_app', tablename) FROM pg_tables
+  WHERE schemaname = 'public' AND tablename LIKE 'pqcaton\_merge\_%' \gexec
+SELECT format('GRANT USAGE ON SEQUENCE %I TO pqcaton_app', sequencename) FROM pg_sequences
+  WHERE schemaname = 'public' AND sequencename LIKE 'pqcaton\_merge\_%' \gexec
+SQL
+# 채택은 처음 한 번이다. 데모를 띄워 둔 채 다른 정책을 활성화했으면 그 정책으로 다시 돈다.
+ACTIVE="$(docker exec -e PQCATON_DSN="$RECORD_DSN" pqcota-ctl bash -lc "pqcaton-decide scope-status -org $JUDGE_ORG")"
+if grep -qx 'activation none' <<<"$ACTIVE"; then
+  docker exec -e PQCATON_DSN="$RECORD_DSN" pqcota-ctl bash -lc "pqcaton-decide activate-scope -adopt $SCOPE -operator demo-operator -org $JUDGE_ORG" 2>&1 | sed 's/^/   activate-scope (pqcaton_app): /'
+else
+  echo "   the active policy recorded before stays: $(sed -n 's/^activation /activation /p; s/^active //p' <<<"$ACTIVE" | paste -sd' ' -)"
+fi
+# **기대 산출물은 기본 정책으로 돈 결과만 받는다.** 픽스처와 같은 까닭이다: 다른 정책의 결과를 여기에 쓰면 읽는 사람이 기본 실행의 결과로
+# 읽는다. 기본은 데모가 채택한 첫 활성화 그대로다. 같은 정책으로 되돌려 활성화한 것도 보고서의 활성화 번호와 승인자가 달라 여기 들지 않는다.
+ACTIVE="$(docker exec -e PQCATON_DSN="$RECORD_DSN" pqcota-ctl bash -lc "pqcaton-decide scope-status -org $JUDGE_ORG")"
+SCOPE_SHA="$(docker exec pqcota-ctl sha256sum "$SCOPE" | cut -d' ' -f1)"
+if [ "$(grep -E '^(activation|file|approver) ' <<<"$ACTIVE")" != "$(printf 'activation 1\nfile %s\napprover demo-operator' "$SCOPE_SHA")" ]; then
+  if [ "$SAMPLE_DIR" = "$DEMO_DIR/expected-output" ]; then
+    SAMPLE_DIR="$(mktemp -d)/expected-output"
+    mkdir -p "$SAMPLE_DIR"
+  fi
+  echo "   not the policy the demo adopts: the results go to $SAMPLE_DIR, and demo/expected-output is left alone"
+fi
+docker exec -e PQCATON_DSN="$RECORD_DSN" pqcota-ctl bash -lc 'pqcaton-report /work/results /work/declaration.json /work/topology-governance.dot' \
   | tee "$TMP/report.txt"
 # 끝까지 돈 출력만 기대 파일로 옮긴다. tee로 바로 쓰면 명령이 실패해도 기대 파일이 먼저 비워진다.
 cp "$TMP/report.txt" "$SAMPLE_DIR/report.txt"
-# **판정 조직(demo-corp)의 pqcota 이력에도 같은 결과 · 같은 정책으로 적재한다.** 상류 데모(demo.sh)의 적재는 기본 조직에
-# 들어가고, 아래 7/8의 생성(pqcota-provision)이 그것을 쓰므로 그대로 둔다. pqcaton의 화면과 명령은 판정 조직의 pqcota
-# 이력만 대조하므로(v0.28.0), 운영자 안내의 계약(「pqcota 적재도 판정 조직으로 한다」)대로 처음 정책을 판정 조직에도 적재해
-# 둔다. 그래야 데모의 판정 조직 이력이 처음부터 지금 정책의 상태를 담는다(정책을 바꿀 때는 ui.sh apply-scope가 같은 조직에 다시 적재한다).
-JUDGE_ORG=demo-corp
-docker exec -e PQCOTA_DSN="$INGEST_DSN" -e PQCOTA_AUTO_DDL=0 -e PQCOTA_ORG="$JUDGE_ORG" pqcota-ctl bash -lc "pqcota-ingest -scope-assets $SCOPE /work/results" >/dev/null \
+# **판정 조직(demo-corp)의 pqcota 이력에 같은 결과를 정책 없이 적재한다.** 상류 데모(demo.sh)는 기본 조직에, 정책으로 걸러 적재했다.
+# 계획의 근거는 정책 없이 적재한 스냅샷을 가리키므로 그 이력에는 없다. 아래 확정의 근거 확인과 7/8의 생성은 모두 판정 조직의 이력을
+# 본다. 정책을 바꿔도 다시 적재하지 않는다.
+docker exec -e PQCOTA_DSN="$INGEST_DSN" -e PQCOTA_AUTO_DDL=0 -e PQCOTA_ORG="$JUDGE_ORG" pqcota-ctl bash -lc "pqcota-ingest /work/results" >/dev/null \
   || { echo "❌ could not load the results into the pqcota history of $JUDGE_ORG"; exit 1; }
-echo "   loaded the same results under the same policy into the pqcota history of the judgment organization ($JUDGE_ORG) as pqcota_ingest"
+echo "   loaded the same results without a policy into the pqcota history of the judgment organization ($JUDGE_ORG) as pqcota_ingest"
 
 echo "▶ 4/8 judgment → judged plan, IN_REVIEW (pqcaton-decide)…"
 # **대조에서 멈추지 않는다.** 여기까지만 돌리면 「관측을 판정으로 잇는다」가 데모에서
 # 증명되지 않는다 - 실제로 그 구간이 v0.9.0 전까지 끊겨 있었고, 데모가 대조에서 멈춰서
 # 아무도 몰랐다.
-docker exec pqcota-ctl bash -lc \
-  "pqcaton-decide open /work/declaration.json -results /work/results -scope-assets $SCOPE -org demo-corp > /work/session.json"
+docker exec -e PQCATON_DSN="$RECORD_DSN" pqcota-ctl bash -lc \
+  "pqcaton-decide open /work/declaration.json -results /work/results -org $JUDGE_ORG > /work/session.json"
 # 사람이 하는 자리를 데모에서는 정책 단위 일괄 판정으로 대신한다. **확정은 사람이 한다**는
 # 원칙은 그대로다 - 여기서는 그 사람 역할을 스크립트가 맡는다.
 # 화면에서 사람이 고르는 것을 여기서 대신 고른다. 결론만이 아니라 **조치 종류 · 목표 알고리즘 ·
@@ -234,8 +268,7 @@ docker exec pqcota-ctl bash -lc \
 #
 # **실제로 관측된 자산**(CONFIRMED·UNDECLARED)만 계획에 넣는다. 조치는 있는 것을 바꾸는 일이다.
 # UNOBSERVED는 「없다」가 아니라 「못 봤다」라(§2.6) 조치 대상이 아니다 — 재수집이 먼저다. 그리고
-# 그 근거를 상류 이력에서 되짚을 수 있어야 하므로, 여기 드는 자산은 정책이 관리 대상으로 남긴 것,
-# 곧 중앙 이력의 스냅샷에 실제로 있는 것이다.
+# 여기 드는 자산은 정책이 관리 대상으로 남긴 것이다. 그 근거가 이력에 실제로 있는지는 아래 close가 확인한다.
 #
 # **자동통과 항목도 계획에 넣는다**(v0.18.0). 선언과 맞고 확인된 자산이야말로 조치 대상이다 —
 # 「사람이 볼 필요가 없다」는 「바꿀 필요가 없다」가 아니다. 판정 칸은 없고 계획 칸만 채운다. 전에는
@@ -271,9 +304,10 @@ for it in s.get("autopass_candidates") or []:
 json.dump(s, open("/work/session.json", "w"), ensure_ascii=False, indent=2)
 print("   %d reviewed + %d auto-passed asset(s) go into the plan · session %s" % (n, m, s.get("session_id", "?")))
 PY'
-# 세션을 연 정책을 닫을 때도 다시 준다. close는 이 파일을 다시 읽어 세션에 적힌 지문과 대조한다.
-docker exec pqcota-ctl bash -lc \
-  "pqcaton-decide close /work/session.json -scope-assets $SCOPE -org demo-corp -judgments /work/judgments.jsonl -o /work/plan.json"
+# close는 활성 정책이 세션의 것과 같은지 다시 보고, PQCOTA_DSN이 있으면 계획에 고른 항목의 근거가 판정 조직의 이력에 있는지도 본다.
+# 확정한 정책 · 항목 · 근거는 기록 저장소에 남는다.
+docker exec -e PQCATON_DSN="$RECORD_DSN" -e PQCOTA_DSN="$UI_DSN" pqcota-ctl bash -lc \
+  "pqcaton-decide close /work/session.json -org $JUDGE_ORG -judgments /work/judgments.jsonl -o /work/plan.json"
 docker cp pqcota-ctl:/work/plan.json "$SAMPLE_DIR/plan.json" 2>/dev/null || true
 # **공백과 세션 id를 고른다.** protojson은 콜론 뒤 공백을 일부러 흔들고, 계획 id에는 실행마다
 # 새로 뽑는 세션 UUID가 들어 있다. 그대로 두면 데모를 돌릴 때마다 기대 파일이 더러워져
@@ -334,7 +368,7 @@ if [ "$ACTIONS" = "0" ]; then
   echo
   echo "ℹ  no action in the judged plan — nothing observed is both managed by the asset-scope policy and selectable."
   echo "   UNOBSERVED is 'not seen', not 'not there' (§2.6); EXCLUDED_BY_POLICY is 'seen, not managed' and cannot be planned."
-  echo "   Approval → generation → resolution is exercised by pqcota's own demo (it resolves its evidence against this same history)."
+  echo "   Approval → generation → resolution is exercised by pqcota's own demo (it resolves its evidence against the history of its own organization)."
   echo "   clean up: pqcota/demo/scripts/down.sh"
   exit 0
 fi
@@ -362,11 +396,12 @@ PY'
 echo "▶ 7/8 generate (pqcota-provision, §3.7 gate) — resolve the plan's evidence in the history, then actually apply…"
 ANS="cd /work/ansible && ansible"
 INV="-i /work/ansible/targets.ini -i /work/ansible/groups.ini"
+# 조직은 판정 조직이다. 근거가 가리키는 스냅샷이 그 조직의 이력에 있다.
 # --dsn을 준다: 조치의 근거(원천 노드 · v1 지문 · 규칙 판)를 중앙 이력에서 **실제로 찾아** 레코드에
 # 남긴다. 못 찾으면 종료 3이다 — 이 데모가 보이려는 것이 바로 그 고리다. 기록은 적재 역할이 쓴다(표를 소유하지 않으므로
 # PQCOTA_AUTO_DDL=0). 기록을 읽는 pqcota-records는 화면 역할(읽기만)로 돌린다.
 set +e
-docker exec -e PQCOTA_AUTO_DDL=0 pqcota-ctl bash -lc "pqcota-provision --level l2 --dsn '$INGEST_DSN' /work/plan.approved.json > /work/ansible/provision-gov.yml" 2>&1 | sed 's/^/   /'
+docker exec -e PQCOTA_AUTO_DDL=0 -e PQCOTA_ORG="$JUDGE_ORG" pqcota-ctl bash -lc "pqcota-provision --level l2 --dsn '$INGEST_DSN' /work/plan.approved.json > /work/ansible/provision-gov.yml" 2>&1 | sed 's/^/   /'
 st=${PIPESTATUS[0]}
 set -e
 case "$st" in
@@ -376,8 +411,8 @@ case "$st" in
 esac
 echo "   ── the record now points back at the snapshot (pqcota-records) ──"
 NODE0=$(docker exec pqcota-ctl bash -lc 'python3 -c "import json; print(json.load(open(\"/work/plan.approved.json\"))[\"actions\"][0][\"targetNodeId\"])"' | tr -d '[:space:]')
-docker exec -e PQCOTA_DSN="$UI_DSN" pqcota-ctl bash -lc "pqcota-records $NODE0" 2>&1 | grep -E 'snapshot:|plan=' | sed 's/^/   /'
-docker exec -e PQCOTA_DSN="$UI_DSN" pqcota-ctl bash -lc "pqcota-records $NODE0" 2>&1 | grep -q 'snapshot: ingest-' \
+docker exec -e PQCOTA_DSN="$UI_DSN" -e PQCOTA_ORG="$JUDGE_ORG" pqcota-ctl bash -lc "pqcota-records $NODE0" 2>&1 | grep -E 'snapshot:|plan=' | sed 's/^/   /'
+docker exec -e PQCOTA_DSN="$UI_DSN" -e PQCOTA_ORG="$JUDGE_ORG" pqcota-ctl bash -lc "pqcota-records $NODE0" 2>&1 | grep -q 'snapshot: ingest-' \
   || { echo "❌ the record does not name a resolved snapshot"; exit 1; }
 NODES=$(docker exec pqcota-ctl bash -lc 'python3 -c "import json; print(\" \".join(sorted({a[\"targetNodeId\"] for a in json.load(open(\"/work/plan.approved.json\"))[\"actions\"]})))"')
 echo "   target nodes: $NODES"
@@ -409,10 +444,10 @@ if a[\"targetNodeId\"] == e[\"sourceNodeId\"]:
     sys.exit(\"target and source are the same - this fixture is not exercising the alias\")
 PY" || { echo "❌ the alias chain is broken"; exit 1; }
   # 레코드는 **조치의 노드**, 곧 별칭 아래 쌓인다. 그 레코드가 원천 노드의 스냅샷을 가리켜야 한다.
-  docker exec -e PQCOTA_DSN="$UI_DSN" pqcota-ctl bash -lc "pqcota-records $E2E_ALIAS" 2>&1 \
+  docker exec -e PQCOTA_DSN="$UI_DSN" -e PQCOTA_ORG="$JUDGE_ORG" pqcota-ctl bash -lc "pqcota-records $E2E_ALIAS" 2>&1 \
     | grep 'snapshot:' | sed 's/^/   resolved /' \
     || { echo "❌ no record under the alias names a resolved snapshot"; exit 1; }
-  docker exec -e PQCOTA_DSN="$UI_DSN" pqcota-ctl bash -lc "pqcota-records $E2E_ALIAS" 2>&1 \
+  docker exec -e PQCOTA_DSN="$UI_DSN" -e PQCOTA_ORG="$JUDGE_ORG" pqcota-ctl bash -lc "pqcota-records $E2E_ALIAS" 2>&1 \
     | grep -q "snapshot: .*:$E2E_ORIG\$" \
     || { echo "❌ the resolved snapshot is not the source node's"; exit 1; }
 fi

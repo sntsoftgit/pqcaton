@@ -153,8 +153,8 @@ draft ──▶ in-review ──▶ finalized
 ### 1.6 Asset-scope governance
 
 pqcota has the **mechanism**: `scope.AssetPolicy` (CSV rules, glob). Even with a node registered, the user declares **what inside it to keep
-managing**, and `pqcota-ingest -scope-assets` enforces it before ingest. The excluded part is counted in `Snapshot.ExcludedByScope` and
-reported together (excluded ≠ absent, §2.6). If noise cannot be filtered, the inventory itself becomes useless, so the observation tool
+managing**. When pqcota is used alone, `pqcota-ingest -scope-assets` enforces it before ingest, and the excluded part is counted in
+`Snapshot.ExcludedByScope` and reported together (excluded ≠ absent, §2.6). If noise cannot be filtered, the inventory itself becomes useless, so the observation tool
 must have this itself. It does not mean nothing can be done with this repository alone without pqcota; it is the opposite: **pqcota alone
 can finish the whole process.**
 
@@ -167,16 +167,21 @@ What this repository adds on top is **governance and scale**:
 | **Policy inheritance and batches** | Layered policies organization → environment (prod/dev) → node group, applied to thousands of machines at once, finding what is off | One CSV works up to 20 machines, but at 5000 it cannot be managed |
 | **Re-review of exclusions** | Sweeps the excluded assets again periodically and puts "what became dangerous while left out" in the review queue | An exclusion is not a permanent exemption. This judgment is the extension of §1.1 reconciliation in this document |
 
-**Boundary in short**: **defining and enforcing** rules is pqcota; **approving, auditing and operating rule changes at scale** is here. This
-repository does not reimplement pqcota's `AssetPolicy`; it **generates and distributes** it. Policies governance finalized go down as CSV
-and contracts, and pqcota's enforcer uses them as they are.
+**With this repository, no policy is given to the ingest (from v0.44.0).** Every observed asset is loaded into pqcota, and the report,
+the sessions and finalizing apply the one active policy of the record store **when they read**. So changing the policy needs no new load,
+and an excluded asset keeps its name and evidence. Which asset is managed is still decided by pqcota's `AssetPolicy.Managed`. In return,
+what pqcota issues by itself, such as `pqcota-inventory` queries and CBOMs, also shows the excluded assets.
+
+**Boundary in short**: **defining the rules and the code that decides by them** is pqcota; **approving, auditing and operating rule changes at scale** is here. This
+repository does not reimplement pqcota's `AssetPolicy`; it **generates and distributes** it. A policy governance finalized is
+a CSV in pqcota's own format, and once activated the same code decides by its rules.
 
 **Implementation status**: in [`pkg/inventory/scope`](../pkg/inventory/scope) and [`pqcaton-scope`](../inventory/cmd/pqcaton-scope),
 and the screen's "② Cryptographic asset scope" tab uses the same.
 
 Inheritance is **appending rules**. pqcota already decided that "the last matching rule decides", so putting the upper layers first and
 the lower ones after gives lower-layer precedence as it is. **The judging rule lives in one place only.** If we added locks of our own,
-the result pqcota enforces from the CSV we send down would differ from our screen. It also means a lower layer can turn an upper exclusion
+what pqcota's code reads from the same CSV would differ from our screen. It also means a lower layer can turn an upper exclusion
 back with `include`; the place that stops that is not the inheritance rule but **the review-finalize gate**. Lower policy changes go
 through approval too.
 
@@ -287,8 +292,9 @@ The `plan.json` that comes out is **in the contract format as it is.** We have n
 holds the snapshot's **content fingerprint** (`pqcota-snapshot-content/v1`) and the **source node** written in the envelope, and the
 source node may differ from the declared name. With `--dsn`, upstream really looks it up in the history and records it, and if it is not
 found the exit status is 3. **For that, this repository must build the same snapshots as the upstream ingest.** It gathers the results per
-source node, normalizes them with the same function as upstream, and **gives `-scope-assets` the same file given to `pqcota-ingest`**.
-Normalizing with another policy (or none) changes the fingerprints and the trace fails. Whether there is a policy is not guessed.
+source node and normalizes them with the same function as upstream, **without a policy** (from v0.44.0). So `pqcota-ingest` is not given
+`-scope-assets` either: a history loaded through a policy does not hold those fingerprints and the trace fails. With `PQCOTA_DSN` set,
+`pqcaton-decide close` first looks up the evidence of the items chosen for the plan and does not finalize if it is not there.
 
 **Judging and approving execution are different steps.** What this repository issues is **a plan whose judging is done**, and in the
 contract's status it is `IN_REVIEW`. The approval field (`approvalSignatures`) and the finalize time go out empty. Both belong to

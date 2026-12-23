@@ -106,7 +106,7 @@ func renderPolicyConflicts(b *strings.Builder, recs []Reconciled) {
 		}
 		n++
 		for _, x := range r.ExcludedSources {
-			fmt.Fprintf(b, "  • %s/%s/%s  seen on %s via %s  (excluded by the same policy code the ingest uses)\n",
+			fmt.Fprintf(b, "  • %s/%s/%s  seen on %s via %s  (excluded by the same policy code pqcota uses)\n",
 				r.Key.NodeID, r.Key.Runtime, r.Key.Component, x.SourceNodeID, strings.Join(x.AppKeys, ", "))
 		}
 	}

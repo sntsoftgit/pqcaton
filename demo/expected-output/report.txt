@@ -23,8 +23,8 @@ excluded by the asset-scope policy: 3 (observed, not managed - not in any queue 
 auto-pass candidates (proposed for batch approval): 2
 
 ⚠ declared as managed, but the asset-scope policy excludes it - the two disagree:
-  • pay-db/openssl/libcrypto  seen on pay-db via /opt/apps/api-gw, /opt/apps/payment-gw, /usr/bin/python3.8, /usr/sbin/sshd  (excluded by the same policy code the ingest uses)
-  • web-gw/openssl/libcrypto  seen on web-gw via /usr/bin/python3.12, /usr/sbin/sshd  (excluded by the same policy code the ingest uses)
+  • pay-db/openssl/libcrypto  seen on pay-db via /opt/apps/api-gw, /opt/apps/payment-gw, /usr/bin/python3.8, /usr/sbin/sshd  (excluded by the same policy code pqcota uses)
+  • web-gw/openssl/libcrypto  seen on web-gw via /usr/bin/python3.12, /usr/sbin/sshd  (excluded by the same policy code pqcota uses)
   fix the declaration or the policy - this tool does not choose which.
 
 mandatory review queue (by priority):
@@ -35,10 +35,12 @@ mandatory review queue (by priority):
   ⚪ pay-app    → web-gw             :8443  TLS    (unknown)                UNOBSERVED [opens: — · accepts: —]
   🟢 web-gw     → pay-app            :22    SSH    sntrup761x25519-sha512@openssh.com UNDECLARED [opens: UNDECLARED · accepts: UNDECLARED]
   🟢 web-gw     → pay-app            :8443  TLS    X25519MLKEM768           CONFIRMED [opens: CONFIRMED · accepts: CONFIRMED]
-  🔴 web-gw     → pay-db             :22    SSH    curve25519-sha256        UNDECLARED [opens: UNDECLARED · accepts: UNDECLARED]
-  🔴 web-gw     → pay-db             :4433  TLS    x25519                   CONFIRMED [opens: CONFIRMED · accepts: CONFIRMED]
+  🔴 web-gw     → pay-db             :22    SSH    curve25519-sha256        UNDECLARED [opens: UNDECLARED · accepts: —]
+  🔴 web-gw     → pay-db             :4433  TLS    x25519                   CONFIRMED [opens: CONFIRMED · accepts: —]
 
   grade totals: 🟢 PQC 2 · 🔴 classical 2 · ⚪ unknown 1
 
 topology DOT written: /work/topology-governance.dot
    to see it drawn, Graphviz (optional): dot -Tsvg /work/topology-governance.dot -o topology.svg
+
+asset-scope policy: scope-policy-v1:54daaf83079ffa53aeb1793180668df1e9af42d5c59094b86738431d9b365880, activation 1 (approved by demo-operator)

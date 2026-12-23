@@ -94,6 +94,17 @@ made**: approval → generation → record → the real snapshot id. **It is for
 assets it only empties the declaration, a state that really occurs in an organization that has not written its declaration yet. The
 default run keeps the realistic declaration and shows that no action is made for assets the policy excluded from management.
 
+### The asset-scope policy and the record store
+
+The policy is applied **when reading**, not when loading (from v0.44.0). `extend.sh` makes the pqcaton record store (database `pqcaton`)
+in the same Postgres and records the policy file the upstream demo used as the active policy, once. The report, the session and
+finalizing after that are given no policy file.
+
+| Role | What it does in the demo |
+|---|---|
+| `pqcaton_owner` | Owns the database and makes the tables with `pqcaton-decide prepare-store` |
+| `pqcaton_app` | Runs `activate-scope`, `pqcaton-report`, `open` and `close`. It may only read and add to the merge tables |
+
 ### The three roles of the history
 
 **The history is split into three roles.** The upstream demo loads as the administrator account (`postgres`), so that account owns the
@@ -104,15 +115,16 @@ three roles" in section 9 of the operator guide as written.
 |---|---|
 | `pqcota_schema` | Owns the tables and runs `pqcota-inventory -init-schema` · `pqcota-records -init-schema` |
 | `pqcota_ingest` | Loads into the judgment organization and writes the generation records of `extend.sh` (`pqcota-provision --dsn`), with `PQCOTA_AUTO_DDL=0` |
-| `pqcaton_ui` | The command (`pqcaton-decide`) reads the history with this role to reconcile (the screen, when used, reads with it too). It may only read the tables |
+| `pqcaton_ui` | `pqcaton-decide close` reads the history with this role to check the evidence of the plan (the screen, when used, reads with it too). It may only read the tables |
 
 `extend.sh` checks that every table belongs to `pqcota_schema`, that `pqcota_ingest` cannot create tables and that `pqcaton_ui` cannot
 write any table. It also checks that `pqcota_ingest` is refused when it loads without `PQCOTA_AUTO_DDL=0`. The passwords are made anew
 on every run and kept only in `~/.pgpass` (0600) of `pqcota-ctl`, so the connection strings carry no secret.
 
-**The loads go to two organizations.** The upstream demo's `demo.sh` loads into the default organization, and that load is what the
-generation step of `extend.sh` (`pqcota-provision`) uses. The screen and the commands reconcile only with the pqcota history of the
-judgment organization (`demo-corp`), so `extend.sh` also loads the same results under the same policy into the judgment organization.
+**The judgment organization gets its own load, without a policy.** To show asset scope, the upstream demo's `demo.sh` loads into the
+default organization through a policy. The evidence of a plan points to a snapshot loaded without a policy, so `extend.sh` loads the same
+results into the judgment organization (`demo-corp`) without `-scope-assets`. Both the evidence check at finalizing and generation
+(`pqcota-provision`) use the history of the judgment organization.
 
 ## Requirements
 - **A pqcota repository checkout**: the declaration is made from its `topology.yaml`. Put it in a sibling directory (`../pqcota`) or

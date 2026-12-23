@@ -21,7 +21,7 @@
             "content": {
               "formatVersion": "pqcota-snapshot-content/v1",
               "digest": "0000000000000000000000000000000000000000000000000000000000000000",
-              "rulesetVersion": "pqcota-enrich/v4"
+              "rulesetVersion": "pqcota-enrich/v5"
             }
           }
         }
@@ -45,12 +45,12 @@
             "content": {
               "formatVersion": "pqcota-snapshot-content/v1",
               "digest": "0000000000000000000000000000000000000000000000000000000000000000",
-              "rulesetVersion": "pqcota-enrich/v4"
+              "rulesetVersion": "pqcota-enrich/v5"
             }
           }
         }
       ]
     }
   ],
-  "rulesetVersion": "pqcota-enrich/v4+pqcaton-plan/v3"
+  "rulesetVersion": "pqcota-enrich/v5+pqcaton-plan/v3"
 }

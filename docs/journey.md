@@ -316,7 +316,9 @@ absorbed are reprocessed once. Go in this order:
    originals and reprocesses them.
 6. Record the asset-scope policy in use as the active policy, once for each organization. If none is used, give `-adopt-none` in place of
    `-adopt <file>`. Until then the report and the sessions on the merge stop.
-7. Upgrade the screen and scheduled jobs to a version that uses the v0.44.0 core, and only then resume them. Open merged sessions need
+7. Take `-scope-assets` out of the pqcota ingest commands and scheduled jobs. To finalize a plan in a session opened from a results
+   folder, load the latest results once without a policy.
+8. Upgrade the screen and scheduled jobs to a version that uses the v0.44.0 core, and only then resume them. Open merged sessions need
    a `rereview`. The account that runs `close` needs the writing rights below: finalizing writes to the record store.
 
 ```bash

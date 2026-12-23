@@ -93,6 +93,17 @@ Go가 없는 호스트에서는 `PQCATON_BIN_DIR=<dir>`로 미리 빌드한 `pqc
 있는 상태입니다. 기본 실행은 현실적인 선언 그대로 돌아, 정책이 관리 대상에서 뺀 자산에는 조치를
 세우지 않는다는 것을 보입니다.
 
+### 자산 스코프 정책과 기록 저장소
+
+정책은 적재할 때가 아니라 **읽을 때** 적용합니다(v0.44.0부터). `extend.sh`는 같은 Postgres에 pqcaton 기록 저장소(데이터베이스
+`pqcaton`)를 만들고, 상류 데모가 쓴 정책 파일을 활성 정책으로 한 번 기록합니다. 그 뒤의 보고서 · 세션 · 확정에는 정책 파일을 주지
+않습니다.
+
+| 역할 | 데모에서 하는 일 |
+|---|---|
+| `pqcaton_owner` | 데이터베이스를 소유하고 `pqcaton-decide prepare-store`로 표를 만듭니다 |
+| `pqcaton_app` | `activate-scope` · `pqcaton-report` · `open` · `close`를 돌립니다. 머지 표에 읽기와 추가 권한만 있습니다 |
+
 ### 이력의 세 역할
 
 **이력은 세 역할로 나눕니다.** 상류 데모는 관리자 계정(`postgres`)으로 적재하므로 그 계정이 표를 소유합니다. `extend.sh`는
@@ -102,15 +113,15 @@ Go가 없는 호스트에서는 `PQCATON_BIN_DIR=<dir>`로 미리 빌드한 `pqc
 |---|---|
 | `pqcota_schema` | 표를 소유하고 `pqcota-inventory -init-schema` · `pqcota-records -init-schema`를 돌립니다 |
 | `pqcota_ingest` | 판정 조직 적재, `extend.sh`의 생성 기록(`pqcota-provision --dsn`)을 `PQCOTA_AUTO_DDL=0`으로 합니다 |
-| `pqcaton_ui` | 명령(`pqcaton-decide`)이 이 역할로 이력을 읽어 대조합니다(화면을 쓰면 화면도 이 역할로 읽습니다). 모든 표에 읽기 권한만 있습니다 |
+| `pqcaton_ui` | `pqcaton-decide close`가 이 역할로 이력을 읽어 계획의 근거를 확인합니다(화면을 쓰면 화면도 이 역할로 읽습니다). 모든 표에 읽기 권한만 있습니다 |
 
 `extend.sh`는 표가 모두 `pqcota_schema`의 것인지, `pqcota_ingest`가 표를 만들 수 없는지, `pqcaton_ui`가 어느 표에도 쓸 수 없는지를
 확인합니다. `pqcota_ingest`가 `PQCOTA_AUTO_DDL=0` 없이 적재하면 거절된다는 것도 확인합니다. 비밀번호는 실행마다 새로 만들어
 `pqcota-ctl`의 `~/.pgpass`(0600)에만 두므로 연결 정보에는 비밀이 없습니다.
 
-**적재는 두 조직에 갑니다.** 상류 데모의 `demo.sh`는 기본 조직에 적재하고, 그 적재는 `extend.sh`의 생성 단계(`pqcota-provision`)가
-씁니다. 화면과 명령은 판정 조직(`demo-corp`)의 pqcota 이력만 대조하므로, `extend.sh`가 같은 결과 · 같은 정책을 판정 조직에도
-적재해 둡니다.
+**판정 조직에는 정책 없이 따로 적재합니다.** 상류 데모의 `demo.sh`는 자산 스코프를 보이려고 기본 조직에 정책으로 걸러 적재합니다.
+계획의 근거는 정책 없이 적재한 스냅샷을 가리키므로, `extend.sh`는 같은 결과를 판정 조직(`demo-corp`)에 `-scope-assets` 없이
+적재합니다. 확정할 때의 근거 확인과 생성(`pqcota-provision`)은 모두 판정 조직의 이력을 봅니다.
 
 ## 요구 사항
 - **pqcota 리포 체크아웃**: 선언을 그쪽 `topology.yaml`에서 만듭니다. 형제 디렉터리

@@ -14,9 +14,9 @@ grades (pqcota) come **three-state reconciliation against the declaration, the r
 **It does not stop at reconciliation.** The demo goes through judging all the way to `plan.json`. If anything between them were broken,
 it should show here. Before v0.9.0 the demo stopped at reconciliation, and **nobody knew there was no way to judge the observed nodes.**
 
-> **This `plan.json` has two actions, both for auto-passed assets.** The demo reconciles under **the same asset-scope policy** as the
-> upstream ingest, because without it the snapshot fingerprints differ from the central history and the evidence cannot be traced
-> back. With the policy, no observed asset stays in the review queue, but the assets that match the declaration and are confirmed
+> **This `plan.json` has two actions, both for auto-passed assets.** The demo applies **the active policy** of the record store when
+> it reads, the same policy the upstream demo used. The history is loaded without a policy, so changing the policy needs no new load.
+> Under this policy, no observed asset stays in the review queue, but the assets that match the declaration and are confirmed
 > (auto-passed) go into the plan. **"No one needs to look at it" is not "nothing needs to change."** Before v0.18.0 auto-pass was a
 > list of identifiers with no place in the plan, and this file had no actions.
 >
@@ -33,6 +33,7 @@ it should show here. Before v0.9.0 the demo stopped at reconciliation, and **nob
 The trace chain (plan → evidence → snapshot → record) is measured with a dedicated fixture. Running with `PQCATON_E2E_TRACE=1` removes
 the assets from the declaration and renames one node to an alias, then goes around once. **Its results are not written here.** The names
 the fixture makes are not in the default topology, so placing them here would make readers take them as the default run's results.
+For the same reason, a run after another policy was activated in the demo keeps its results in a temporary folder and prints where.
 
 **These files are not made by hand.** `extend.sh` copies them as it runs. Only the **session UUID in `plan.json` is replaced with a
 fixed value.** It is drawn anew on every run, so left as it is the file would change on every run and the day the contents really

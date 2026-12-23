@@ -3,8 +3,8 @@
 
 // Package scope — 자산 스코프 거버넌스 (설계 §1.6).
 //
-// **규칙의 정의와 집행은 pqcota가 한다.** pqcota의 `kscope.AssetPolicy`가 규칙 형식이고,
-// `pqcota-ingest -scope-assets`가 적재 전에 집행한다. 이 패키지는 그것을 재구현하지 않는다 —
+// **규칙의 정의와 판정은 pqcota의 코드가 한다.** pqcota의 `kscope.AssetPolicy`가 규칙 형식이고,
+// 어느 자산이 관리 대상인지도 그 코드가 정한다. pqcaton은 적재할 때가 아니라 읽을 때 활성 정책으로 부른다(이슈 #15). 이 패키지는 그것을 재구현하지 않는다 —
 // pqcota 타입을 그대로 쓰고, 그 위에 **조직에서만 필요한 것**을 얹는다:
 //
 //   - 계층 상속 — 조직 → 환경 → 노드군을 겹친다
@@ -164,7 +164,7 @@ func star(s string) string {
 
 // WriteCSV — 확정된 정책을 **pqcota의 집행기가 읽는 형식 그대로** 낸다.
 //
-// `pqcota-ingest -scope-assets`의 입력이다. 우리 형식을 따로 만들면 「거버넌스가 확정한
+// `pqcaton-decide activate-scope`가 이 파일을 활성 정책으로 적는다. 우리 형식을 따로 만들면 「거버넌스가 확정한
 // 정책을 pqcota가 집행한다」가 코드로는 거짓이 된다.
 //
 // node 칸이 있는 규칙이 하나라도 있으면 여섯 칸 헤더(`action,runtime,lib,app_key,note,node`)로 쓴다. pqcota는 그 헤더일 때만

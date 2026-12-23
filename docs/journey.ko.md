@@ -74,7 +74,7 @@ flowchart TB
 flowchart TB
   subgraph P["pqcota — 관측"]
     COL["collector<br/>대상 노드에서 실행"]
-    ING["pqcota-ingest<br/>-scope-assets"]
+    ING["pqcota-ingest"]
     PRV["pqcota-provision"]
   end
 
@@ -82,12 +82,14 @@ flowchart TB
     DECL["① 선언<br/>declaration.json"]
     SCOPE["② 자산 스코프<br/>pqcaton-scope open → close"]
     REP["③ 대조<br/>pqcaton-report"]
+    ACT["정책 활성화<br/>pqcaton-decide activate-scope"]
     DEC["④ 판정<br/>pqcaton-decide open -results"]
     FIN["⑤ 확정<br/>pqcaton-decide close"]
   end
 
   DECL --> SCOPE
-  SCOPE -->|"asset-scope.csv"| ING
+  SCOPE -->|"asset-scope.csv"| ACT
+  ACT -->|"읽을 때 적용"| REP
   COL -->|"results/*.json"| ING
   ING --> REP
   DECL --> REP
@@ -101,6 +103,7 @@ flowchart TB
 |---|---|---|---|
 | [`pqcaton-scope open`](../inventory/cmd/pqcaton-scope) | 계층을 겹쳐 **바뀐 규칙만** 승인 대상으로 올립니다 | 계층 CSV 여럿 · `-base` 현재 정책 | 스코프 세션(바뀐 규칙만) |
 | `pqcaton-scope close` | 승인을 확인하고 **정책을 배포 형태로** 만듭니다 | 사람이 채운 스코프 세션 | **`asset-scope.csv`** · 판정 원장 |
+| `pqcaton-decide activate-scope` | 확정한 정책을 **활성 정책**으로 기록합니다. 대조와 판정이 읽을 때 적용합니다(v0.44.0부터) | `asset-scope.csv` · 확정한 스코프 세션 | 기록 저장소의 활성화 기록 |
 | `pqcaton-scope review` | 빼 둔 자산을 **이름으로** 다시 리뷰에 올립니다 | 정책 CSV · 관측 결과 | 다시 볼 제외분(승인 없음·만료) |
 | [`pqcaton-report`](../inventory/cmd/pqcaton-report) | 여러 노드의 관측을 선언과 **대조해 보여 줍니다** | 관측 결과 · 선언 | 콘솔 리포트 · 토폴로지 DOT |
 | [`pqcaton-decide open`](../inventory/cmd/pqcaton-decide) | 대조 결과에서 **사람이 판정할 것만** 골라 냅니다 | 선언 · **관측 결과**(`-results`) | 리뷰 세션(판정 대상) |
@@ -637,7 +640,9 @@ GRANT SELECT, INSERT ON pqcaton_merge_commits TO pqcaton_app;
 5. 「the originals are only in the pqcota history」인 관측이 있으면 그 조직의 `absorb`를 돌립니다. 원문을 채우고 이어서 재처리합니다.
 6. 지금 쓰는 자산 스코프 정책을 조직마다 한 번 활성 정책으로 적습니다. 정책을 쓰지 않으면 `-adopt <파일>` 자리에 `-adopt-none`을
    줍니다. 그 전에는 머지의 보고서와 세션이 멈춥니다.
-7. 화면과 예약 작업도 v0.44.0 코어를 쓰는 판으로 올린 뒤에 다시 시작합니다. 열어 둔 머지 세션은 `rereview`합니다.
+7. pqcota 적재 명령과 예약 작업에서 `-scope-assets`를 뺍니다. 결과 폴더로 여는 세션의 계획을 확정하려면 최신 결과를 정책 없이 한 번
+   적재합니다.
+8. 화면과 예약 작업도 v0.44.0 코어를 쓰는 판으로 올린 뒤에 다시 시작합니다. 열어 둔 머지 세션은 `rereview`합니다.
    확정할 때 기록 저장소에 쓰므로, `close`를 돌리는 계정에도 아래의 쓰기 권한이 필요합니다.
 
 ```bash
