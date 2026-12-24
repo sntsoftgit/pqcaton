@@ -72,3 +72,10 @@ path = ["pkg/inventory/provrun/testdata/l3/*"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 S&T Soft Co., Ltd."
 SPDX-License-Identifier = "BUSL-1.1"
+
+# v0.44.0 의 pqcaton-scope 가 확정한 세션 · 정책 · 원장 · 영수증(영수증 호환 시험의 입력). 바이트 그대로 읽는다.
+[[annotations]]
+path = ["inventory/cmd/pqcaton-scope/testdata/v0.44.0/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 S&T Soft Co., Ltd."
+SPDX-License-Identifier = "BUSL-1.1"

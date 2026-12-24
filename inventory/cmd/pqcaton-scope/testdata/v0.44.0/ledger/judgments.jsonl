@@ -1,0 +1,1 @@
+{"org":"acme","judgment":{"ID":"exclude:openssl/libcrypto*/*@1798088027","Subject":"exclude:openssl/libcrypto*/*","Conclusion":"approved","Reviewer":"kim","Signature":"ok","BasisHash":"f2e60c4c5e88f8c7e20a515e873dc3be1e054ebad01c2519d18f5da07fe0b4ab","Confidence":0,"ConfidenceEvaluated":false,"DecidedAt":1798088027,"SessionID":""}}

@@ -35,7 +35,7 @@ pqcota 데모를 처음 보는 사람을 위해 적습니다. **결제 서비스
 🔴 web-gw→pay-db  고전                 🔴 web-gw→pay-db   TLS  CONFIRMED
 🟢 web-gw→pay-app SSH sntrup761        🟢 web-gw→pay-app  SSH  UNDECLARED ← 선언 안 된 통신!
 🔴 web-gw→pay-db  SSH curve25519       🔴 web-gw→pay-db   SSH  UNDECLARED
-                                       ⚪ pay-db→pay-app  TLS  UNOBSERVED (선언했으나 미관측 ≠ 부재)
+                                       ⚪ pay-app→web-gw  TLS  UNOBSERVED (선언했으나 미관측 ≠ 부재)
 ```
 
 ## 실행
@@ -140,7 +140,7 @@ Go가 없는 호스트에서는 `PQCATON_BIN_DIR=<dir>`로 미리 빌드한 `pqc
   `go build`가 계약을 스스로 받아옵니다. 형제 체크아웃도 `replace`도 필요 없습니다.
 - **Graphviz(`dot`)는 이 기계에 없어도 됩니다.** 토폴로지 SVG는 `pqcota-ctl` 컨테이너 안에서
   그립니다. 없으면 DOT 원문만 회수하고 나머지는 그대로 됩니다
-  ([사전 준비](../README.ko.md)).
+  ([데모로 써 보기](../README.ko.md#데모로-써-보기)).
 
 ## 바꿔 보기
 

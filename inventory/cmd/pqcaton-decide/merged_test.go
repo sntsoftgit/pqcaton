@@ -32,7 +32,7 @@ import (
 )
 
 // ingestHost — 상류 원장에 node 수집기의 결과 하나를 정책 없이 적재한다.
-func ingestHost(t *testing.T, led *history.MemStore, prefix, node, fqdn string, sec int64) {
+func ingestHost(t *testing.T, led history.Store, prefix, node, fqdn string, sec int64) {
 	t.Helper()
 	if _, err := ingest.IngestWith([]*discoveryv1.CollectionResult{hostResult(node, fqdn, sec)},
 		ingest.IngestOptions{SnapshotPrefix: prefix, RulesetVersion: normalize.RulesetVersion, Store: led}); err != nil {

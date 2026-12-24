@@ -288,9 +288,9 @@
   <text class="lbl-sm" x="530" y="534" lang="en">when the basis changes, only that judgment goes to delta review</text>
 
   <rect class="box-us" x="512" y="568" width="424" height="48" rx="5"/>
-  <text class="lbl-mono" x="530" y="590">inventory/cmd/{pqcaton-report, decide, scope, ui}</text>
-  <text class="lbl-sm" x="530" y="608" lang="ko">사람이 돌리고 채우는 자리: 화면 · 리포트 · 토폴로지</text>
-  <text class="lbl-sm" x="530" y="608" lang="en">where a person runs and fills in: screens · reports · topology</text>
+  <text class="lbl-mono" x="530" y="590">inventory/cmd/pqcaton-{report, decide, scope, collectors}</text>
+  <text class="lbl-sm" x="530" y="608" lang="ko">사람이 돌리고 채우는 자리: 세션 · 리포트 · 토폴로지</text>
+  <text class="lbl-sm" x="530" y="608" lang="en">where a person runs and fills in: sessions · reports · topology</text>
 
   <!-- 왼쪽 내부 파이프라인 -->
   <path class="flow" d="M174 140 V168" marker-end="url(#ar)"/>
@@ -342,10 +342,10 @@
 <span lang="en">The link runs one way</span></h2>
 
 <p>
-  <span lang="ko">이 리포는 pqcota의 <strong>공개 모듈 넷</strong>을 Go 패키지로 가져다 씁니다. 계약 타입만이 아니라
+  <span lang="ko">이 리포는 pqcota의 <strong>공개 모듈 셋</strong>(common · discovery · inventory)을 Go 패키지로 가져다 씁니다. 계약 타입만이 아니라
   등급·스코프 규칙 같은 공통 코드, 이력·정규화·선언 반입, 로컬 스캔이 부르는 수집기도 그대로 씁니다.
   아래 표가 그 전부입니다. 관측 로직도, 저장소 스키마도 재구현하지 않습니다.</span>
-  <span lang="en">This repository imports <strong>four published modules</strong> of pqcota as Go packages.
+  <span lang="en">This repository imports <strong>three published modules</strong> of pqcota (common, discovery, inventory) as Go packages.
   That is not only the contract types: it uses shared code such as the grading and scope rules, the history,
   normalization and declaration import, and the collector behind the local scan, as they are. The table
   below lists all of it. It reimplements neither the observation logic nor the storage schema.</span>
@@ -373,6 +373,8 @@
     <span lang="en">Used only in tests: checks that this repository's snapshot fingerprint equals the one the upstream ingestion produces</span></td></tr>
     <tr><td><code>pqcota-inventory/pkg/inventory</code></td><td><span lang="ko">접근 정보(<code>hosts.csv</code>)를 읽고 Ansible 인벤토리를 만든다</span>
     <span lang="en">Reads the access file (<code>hosts.csv</code>) and builds the Ansible inventory</span></td></tr>
+    <tr><td><code>pqcota-inventory/pkg/inventory/pgschema</code></td><td><span lang="ko">이력의 스키마가 없거나 모자란 오류를 가려낸다</span>
+    <span lang="en">Tells a history whose schema is missing or incomplete from other errors</span></td></tr>
     <tr><td><code>pqcota-inventory/pkg/inventory/declaration</code></td><td><span lang="ko">선언(CMDB) 반입</span>
     <span lang="en">Imports the declaration (CMDB)</span></td></tr>
     <tr><td><code>pqcota-common/pkg/kernel/posture</code></td><td><span lang="ko">양자내성 등급. 우리가 다시 판단하지 않는다</span>
@@ -387,8 +389,8 @@
     <span lang="en">The shape of a finalized plan (<code>FinalizedPlan</code>)</span></td></tr>
     <tr><td><code>pqcota-common/pkg/kernel/sign</code></td><td><span lang="ko">계획의 승인 서명과 그 확인</span>
     <span lang="en">Signs plan approvals and checks them</span></td></tr>
-    <tr><td><code>pqcota-provisioning/pkg/provisioning</code></td><td><span lang="ko">승인 전이 · 실행 관문 · 적용과 되돌리기 플레이북 생성(화면 리포가 씁니다)</span>
-    <span lang="en">The approval transition, the execution gate, and generating the apply and rollback playbooks (used by the screen repository)</span></td></tr>
+    <tr><td><code>pqcota-provisioning/pkg/provisioning</code></td><td><span lang="ko">이 리포는 가져다 쓰지 않는다. 화면 리포가 승인 전이 · 실행 관문 · 적용과 되돌리기 플레이북 생성에 쓴다</span>
+    <span lang="en">Not imported by this repository. The screen repository uses it for the approval transition, the execution gate, and generating the apply and rollback playbooks</span></td></tr>
     <tr><td><code>pqcota-common/pkg/org</code></td><td><span lang="ko">조직 격리 축</span>
     <span lang="en">The organization isolation axis</span></td></tr>
   </tbody>

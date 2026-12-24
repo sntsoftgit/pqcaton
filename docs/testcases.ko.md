@@ -61,7 +61,7 @@
 | **[IC-L1](../pkg/inventory/decision/rls_test.go) ✅** | 앱 롤로 붙어 **org 조건 없는 날것의 질의** (핸들 격리가 우회된 상황) | 남의 조직 행이 **0건**이다. DB가 막는다. 이 케이스가 통과하지 않으면 더한 한 겹은 없는 것이다 |
 | [IC-L2](../pkg/inventory/decision/rls_test.go) ✅ | 남의 조직 이름으로 INSERT | 거부한다(`WITH CHECK`). 읽기만 막으면 안 보이는 행이 들어와 쌓인다 |
 | [IC-L3](../pkg/inventory/decision/rls_test.go) ✅ | 자기 조직 판정 조회 | 그대로 보인다. 막는 것만 재면 전부 막아도 통과한다 |
-| **[IC-L4](../pkg/inventory/decision/rls_test.go) ✅** | 슈퍼유저로 붙고 `PQCATON_REQUIRE_RLS=1` | **저장소가 열리지 않는다**. 걸어 놓고 안 무는 것이 가장 위험한 거짓 안심이다 |
+| **[IC-L4](../pkg/inventory/decision/rls_test.go) ✅** | 슈퍼유저로 붙고 `PQCATON_REQUIRE_RLS=1` | **저장소가 열리지 않고, 빈 스키마에 표를 만들지도 않는다**. 걸어 놓고 안 무는 것이 가장 위험한 거짓 안심이다 |
 
 > **실행**: `PQCOTA_TEST_DSN`이 있을 때만 실행됩니다. 케이스가 슈퍼유저 DSN으로 앱 롤(`NOSUPERUSER NOBYPASSRLS`)을
 > 만들어 그 롤로 다시 붙습니다. **슈퍼유저로는 무엇을 걸어도 통과하므로 그 조건에서는 아무것도 재지 못합니다.**
@@ -83,7 +83,7 @@
 | [IC-S4](../pkg/inventory/scope/scope_test.go) ✅ | note만 고친 규칙 | 같은 규칙으로 본다. 설명을 다듬었다고 재승인을 받으면 리뷰가 잡음으로 찬다 |
 | **[IC-S5](../pkg/inventory/scope/scope_test.go) ✅** | 확정된 정책을 CSV로 냄 | **pqcota `LoadAssetPolicy`가 그대로 읽는다**. 우리 형식을 만들면 「거버넌스가 확정한 정책을 pqcota가 집행한다」가 거짓이 된다 |
 | [IC-S6](../pkg/inventory/scope/scope_test.go) ✅ | 정책이 뺀 자산 | **이름으로** 보여 준다(pqcota는 수만 센다). 관측을 걸러낸 것이므로 지금도 실재하는 것이다 |
-| **[IC-S7](../pkg/inventory/scope/scope_test.go) ✅** | 제외분 재검토 | 승인이 없거나 만료된 것만 다시 리뷰에 올린다. **제외는 영구 면제가 아니다.** 살아 있는 승인은 그대로 둔다 |
+| **[IC-S7](../pkg/inventory/scope/scope_test.go) ✅** | 제외 자산을 뺀 규칙의 마지막 기록이 유효한 승인 · 만료된 승인 · 철회 · 철회 뒤 재추가 · 종류 없는 옛 기록인 경우, 그 자산의 판정만 있는 경우, 기록이 없는 경우 | **제외는 영구 면제가 아니다.** 유효한 승인만 올라오지 않는다. 만료는 「승인 만료」, 철회는 「유효한 승인 없음」, 옛 기록은 「확인할 수 없음」이다. 자산의 판정은 제외의 승인이 아니다. 다시 추가하면 새 승인 시각으로 본다 |
 | [IC-S8](../inventory/cmd/pqcaton-scope/main_test.go) ✅ | 계층 파일을 쓰고 다시 읽음 | 같은 규칙이 나오고 **계층 이름은 파일 이름에서** 온다. 어긋나면 저장할 때마다 규칙이 조금씩 달라진다 |
 | [IC-S9](../inventory/cmd/pqcaton-scope/main_test.go) ✅ | 계층 파일 저장 | 쓰다 만 파일을 남기지 않는다. 잘린 CSV가 남으면 다음에 열 때 규칙이 통째로 사라진 것처럼 보인다 |
 | **[IC-S10](../inventory/cmd/pqcaton-scope/main_test.go) ✅** | note만 고치고 세션 재개 | 적어 둔 판정이 남는다(동일성은 `RuleID`, note는 넣지 않는다). 고칠 때마다 다시 적게 하면 아무도 화면에서 안 고친다 |
@@ -91,7 +91,7 @@
 | [IC-S12](../inventory/cmd/pqcaton-scope/main_test.go) ✅ | 정책이 그대로인 채 세션 재개 | 서명도 그대로다. 새로고침마다 지우면 사람이 서명 칸을 계속 다시 채운다 |
 | [IC-S13](../inventory/cmd/pqcaton-scope/main_test.go) ✅ | 빈 조직으로 `open` | 열리지 않는다. 저장소들과 같은 규칙이다 |
 | [IC-S14](../inventory/cmd/pqcaton-scope/main_test.go) ✅ | 계층 파일 경로 | **계층 이름은 파일 이름에서 온다**. 그 이름이 곧 일괄 판정의 식별자라, 어긋나면 승인 단위가 흩어진다 |
-| **[IC-S15](../pkg/inventory/scope/scope_test.go) ✅** | 원장에 그 대상의 **계획 선택 행만** 있는 제외 | 여전히 「승인이 아예 없다」로 올라온다. **계획 선택 행은 판정이 아니다.** 종류를 보지 않고 대상으로 덮으면 결론이 빈 행이 「판정이 있다」로 읽혀, 「제외 ≠ 부재」를 시간 축에서 지키는 이 경고가 사라진다. 사라진 경고는 화면에 보이지 않는다 |
+| **[IC-S15](../pkg/inventory/scope/scope_test.go) ✅** | 원장에 그 규칙의 **계획 선택 행만** 있는 제외, 승인 뒤에 계획 선택 행이 쌓인 제외 | 앞의 것은 「승인이 아예 없다」로 올라오고, 뒤의 것은 승인이 그대로 유효하다. **계획 선택 행은 판정이 아니다.** 종류를 보지 않고 대상으로 덮으면 결론이 빈 행이 승인을 대신한다 |
 | [IC-S16](../pkg/inventory/scope/digest_test.go) ✅ | 정책 지문: note · 주석 줄 · 빈 줄 · 머리글 · 칸 앞 공백만 다른 두 정책 | 지문이 같다. 판정에 쓰이지 않는 것이 지문을 바꾸면 설명을 다듬을 때마다 「정책이 바뀌었다」가 뜬다 |
 | **[IC-S17](../pkg/inventory/scope/digest_test.go) ✅** | 같은 규칙을 순서만 바꾼 두 정책(exclude와 include) | 지문이 다르다. 상류가 고르는 자산도 실제로 다르다(매치되는 마지막 규칙이 결정한다) |
 | [IC-S18](../pkg/inventory/scope/digest_test.go) ✅ | 빈 칸과 `*` · 패턴의 대소문자 | 빈 칸과 `*`는 지문이 같다. 대소문자가 다르면 지문이 다르다(상류 glob이 가린다) |
@@ -112,6 +112,12 @@
 | **[IC-S33](../pkg/inventory/scope/node_test.go) ✅** | 같은 제외 규칙에 node가 없는 것과 `db-01` · `db-02` · `*`인 것, 여섯 칸 정책 파일 | **node 규칙이 있는 정책의 지문은 새 판이고, 없으면 그 전 값 그대로다.** node 규칙이 없으면 지문이 `scope-policy-v1:` 그대로라 영수증 · 세션에 이미 적힌 지문이 맞는다. 있으면 `scope-policy-v2:`이고, node만 다르거나 빈 값과 `*`만 다른 정책은 지문이 다르다. 파일 지문은 정책 지문과 같다 |
 | **[IC-S34](../pkg/inventory/upstream/revert_test.go) ✅** | 메모리 저장소와 실제 pqcota Postgres 이력: 내용이 같고 수집 시각만 다른 web-01의 결과 r1 · r2를 정책 없이(A) 적재한 뒤 r2를 B로 적재, r1을 든 폴더를 A로 대조 | **되돌림은 대조한 폴더의 결과로 가른다.** r1과 r2의 A 관측이 같은 스냅샷을 쓰지만, r1을 든 폴더는 web-01을 `Reload`가 아니라 `Newer`로 싣는다. 실제로 r1을 A로 다시 보내도 최신은 B 그대로이고 A는 여전히 되돌림이다. 가장 최근 관측의 결과 r2를 A로 적재하면 통과한다 |
 | [IC-S35](../inventory/cmd/pqcaton-scope/hint_test.go) ✅ | 공백 · 작은따옴표 · `$(…)` · `;`가 든 폴더에서 `close -o`, 기본 자리와 다른 상태 디렉토리 | 출력한 활성화 명령을 셸에 그대로 넣으면 후보 · 세션 · 조직 · 상태 디렉토리가 각각 한 인자로 전달된다. 인용할 글자가 없으면 따옴표 없이 적는다 |
+| [IC-S36](../pkg/inventory/scope/scope_test.go) ✅ | 넓은 규칙과 좁은 규칙의 두 순서 · node 규칙 · include로 되돌렸다가 다시 뺀 자산 · 일치하지 않는 include가 뒤에 있는 정책 · include로 끝난 자산 | 제외한 자산마다 실제로 뺀 규칙(뒤에서부터 처음 일치하는 exclude)의 ID가 붙는다. node 규칙은 그 노드에만 걸린다. include로 끝난 자산은 제외가 아니다 |
+| [IC-S37](../inventory/cmd/pqcaton-scope/review_test.go) ✅ | `close -judgments`가 쓴 원장을 그대로 `review`에: 승인 · 유효기간 경과 · 결론 없는 철회 · 재승인 · 자산의 판정만 있는 원장 · v0.44.0이 쓴 원장을 `-base` 있이, 없이 갱신 | 승인한 제외는 올라오지 않는다. 만료 · 철회 · 승인 없음 · 확인할 수 없음이 각각의 사유로 올라온다. v0.44.0의 원장은 `-base` 없이 다시 열어 확정하면 풀리고, `-base`를 주면 올라올 규칙이 없어 풀리지 않는다 |
+| [IC-S38](../inventory/cmd/pqcaton-scope/review_test.go) ✅ | v0.44.0의 실행 파일이 확정한 세션 · 정책 · 원장 · 영수증(원장을 쓴 것 · 쓰지 않은 것 · 결론 없는 철회 · 라이브러리 칸에 `/`가 든 규칙)을 다시 `close` | 모두 「이미 확정함」이고 파일이 바뀌지 않는다. 세션의 내용을 고치면 거절한다. **원장의 행이 바뀌어도 지문은 앞 판과 같다** |
+| [IC-S39](../pkg/inventory/scope/scope_test.go) ✅ | 라이브러리 `libcrypto.so.3/` · 앱 키 `usr/bin/x`인 제외와 라이브러리 `libcrypto.so.3` · 앱 키 `/usr/bin/x`인 제외. 서로 바꿈, 한쪽만 승인, v0.44.0이 두 규칙에 함께 쓰던 키의 기록 | 식별값이 다르고, 바꾸면 추가와 철회 두 건이다. **한쪽의 승인은 다른 쪽의 승인이 아니다.** v0.44.0까지 옛 키로 쓴 기록은 「확인할 수 없음」이고, 이 판이 다른 규칙에 쓴 기록은 보지 않는다. 앞의 두 칸에 `/`가 없는 규칙의 식별값은 그대로다 |
+| [IC-S40](../pkg/inventory/scope/scope_test.go) ✅ | v0.44.0까지의 꼴인 세션: 라이브러리 칸에 `/`가 든 규칙 · 그것과 겹칠 수 있는 규칙 · 변경으로 오르지 못한 교체 · 철회 · `node` 조건이 있는 경로 규칙 · 겹칠 수 없는 규칙. 새 확정, `SaveJudgments`, 지문, 다시 세우기 | 앞의 넷은 새로 확정하지 않고 원장 파일도 생기지 않으며, 이미 확정한 것을 알아보는 지문은 구해진다. **다시 세울 때 결론 · 계층 결론 · 서명을 다른 규칙으로 옮기지 않는다.** 겹칠 수 없는 세션과 이 판의 세션은 확정된다 |
+| [IC-S41](../inventory/cmd/pqcaton-scope/review_test.go) ✅ | v0.44.0의 실행 파일이 연 세션을 영수증 없이 처음 `close` | 규칙을 가릴 수 없으면 거절하고, 정책 · 원장은 생기지 않으며 세션도 그대로다. **다른 규칙의 식별값으로 승인이 남지 않는다.** 겹칠 수 없는 규칙만 든 세션은 확정된다 |
 
 ### C. confidence 스코어링 (§3.5): 부분
 | TC | Given → When | Then |
@@ -125,7 +131,7 @@
 |---|---|---|
 | [IC-Q1](../pkg/inventory/reconcile/reconcile_test.go) ✅ | CONFIRMED + 고신뢰 | 자동통과 후보(일괄 승인 제안, 승인은 사람) |
 | [IC-Q2](../pkg/inventory/reconcile/reconcile_test.go) ✅ | UNDECLARED | 필수 개별 리뷰, **최우선** |
-| [IC-Q3](../pkg/inventory/reconcile/reconcile_test.go) ✅ | 저신뢰 CONFIRMED | 필수 개별 리뷰 |
+| [IC-Q3](../pkg/inventory/reconcile/reconcile_test.go) ✅ | 저신뢰 CONFIRMED | 큐에 오르는 선택 판정. 필수가 아니므로 판정하지 않아도 확정된다 |
 | IC-Q4 🔜 | 우선순위 = 위험도 × 영향 범위 × 데이터민감도 | 실측 프록시(현재 상태 기반 P1~3은 임시) |
 | **[IC-Q5](../pkg/inventory/review/build_test.go) ✅** | 관측이 갱신되어 큐를 다시 세움 | 적어 둔 판정과 계획 표시가 남는다. 그때마다 다시 적게 하면 아무도 화면을 안 쓴다 |
 | **[IC-Q6](../pkg/inventory/review/build_test.go) ✅** | 정책에 **못 보던 항목**이 생김 | 그 정책의 일괄 결론과 서명을 **지운다.** 새로 관측된 UNDECLARED는 사람이 본 적이 없다 |
@@ -239,6 +245,7 @@
 | **[IC-W61](../pkg/inventory/rulesetround/baseline_test.go) ✅** | 기준선 회차를 적용 중 · 끝난 자리에서 멈춘 뒤 다시 열어 복구 | 보관본 · 새 세션 · 보고서 · 표지 · scope-baseline 영수증이 **다 있거나 다 없다** |
 | **[IC-W62](../pkg/inventory/rulesetround/activation_test.go) ✅** | 활성화를 적용 중 · 끝난 자리에서 멈춘 뒤 복구 · 정책 보관 자리가 이미 있음 | 정책 보관본 · 활성 정책 교체 · 옛 세션 보관본 · 새 세션 · 보고서 · 표지 · 영수증이 **다 있거나 다 없다.** 보관 자리가 있으면 `ErrExists`이고 아무것도 쓰지 않는다 |
 | **[IC-W63](../pkg/inventory/store/receipt_test.go) ✅** | 새 상태 디렉토리 · 옛 판(형식 1)의 상태 디렉토리에서 형식 1 영수증만 씀 · 정책 지문을 담은 확정(올리는 자리에서 멈춤 · 끝까지) · 형식 1 · 2가 아닌 상태 문서 | 새 상태 디렉토리는 형식 2다. 형식 1 영수증만 쓰는 동안 옛 상태는 형식 1로 남는다. **형식 2 영수증을 쓰기 직전에 상태 문서를 형식 2로 올린다**(ID와 0600 그대로). 올리는 자리에서 멈추면 영수증도 출력도 쓰지 않는다. 형식 1 · 2가 아니면 손상이다. v0.25.x 이하는 형식 1이 아니면 상태 디렉토리를 열지 않는다 |
+| [IC-W64](../inventory/cmd/pqcaton-decide/journey_test.go) ✅ | 여정의 「명령으로 한 바퀴」 절에 적힌 명령 블록을 두 언어 모두 그대로 이어서 셸로 실행(리눅스) | 열기 · 판정 채우기 · 확정 · 변화 보기가 모두 성공하고 계획과 `acme`의 판정 원장이 남는다. 안내의 명령이 도구와 어긋나면 여기서 막힌다 |
 
 > IC-W37(`pqcaton-ui -recover-status`)은 화면이 재므로 화면 리포의 케이스 표에 있습니다.
 
@@ -802,6 +809,9 @@ IC-U112 · U144), 화면이 화면 리포로 간 뒤 공개 코어의 몫을 여
 | [IC-MG183](../inventory/cmd/pqcaton-decide/finalize_test.go) ✅ | acme의 결과 폴더 세션을 `-org` 없이 · 다른 조직을 명시해 `close`, 그 뒤 `scope-status`와 `delta`. v0.43.0까지 `-org` 없이 확정해 `local`로 남은 영수증과 원장. 이 기계를 스캔한 세션 | 고정 기록 · 영수증 · 판정 원장이 모두 acme다. 다른 조직(`local`도)을 명시하면 `ErrSessionOrg`이고 아무것도 쓰지 않는다. `local`로 남은 확정은 「이미 확정함」이고 `rereview`도 `ErrSessionFinalized`로 거절한다. `local` 원장은 `delta`가 거절하고 `-legacy-local-ledger`로 지정할 때만 견주며, 그 원장에 acme의 새 확정을 덧붙이는 것은 고정하기 전에 거절한다. 스캔한 세션은 적어 둔 조직을 쓴다 | 확정 하나의 기록이 두 조직에 나뉘지 않는다 |
 | [IC-MG184](../inventory/cmd/pqcaton-decide/finalize_test.go) ✅ | 활성 정책으로 연 결과 폴더 세션을 `-o` 없이 `close` · `PQCATON_DSN` 없이 `close` · `rereview` · `new-round`(활성 정책과 같은 파일을 주고). 파일의 정책으로 연 세션을 `PQCATON_DSN`을 두고 `-o` 없이 `close`. 확정한 뒤 `PQCATON_DSN` 없이 다시 `close` | `-o`가 없으면 `ErrNeedOutput`이고 계획을 내지 않는다. `PQCATON_DSN`이 없으면 `ErrScopePolicy`이고 아무것도 쓰지 않는다. 이미 확정한 세션은 「이미 확정함」이다. 세션을 다시 그려도 정책의 출처가 남는다 | 활성 정책으로 한 확정에는 언제나 고정 기록이 있다 |
 | [IC-MG185](../pkg/inventory/merge/workfolder_test.go) ✅ | 원천이 둘인 관측에서 원천 조회가 빈 목록 · 하나 · 둘을 낼 때의 작업 폴더 | 둘을 낼 때만 적재됨이다. 나머지는 원천 결과만 저장됨이고 항목이 미적재 근거로 나온다 | 상류의 정리와 겹쳐 덜 읽은 관측을 적재됨으로 보지 않는다 |
+| [IC-MG186](../inventory/cmd/pqcaton-decide/restore_pg_test.go) ✅ | 실제 Postgres에서 표를 소유한 일반 롤로 `restore-history -dry-run`: 이력을 잃은 저장소 · 표 하나가 없는 저장소 · v0.43.0과 v0.41.0의 꼴인 저장소 | 표 · 열 · 제약 · 권한 · RLS 정책(oid까지) · 시퀀스 · 모든 행이 돌리기 전과 같다. 표가 없거나 옛 꼴이면 만들거나 바꾸지 않고 `prepare-store`를 안내하며 멈춘다. `-dry-run` 없이 돌리면 복원한다 | 미리 보기가 표를 만들거나 정책을 다시 걸지 않는다 |
+| [IC-MG187](../inventory/cmd/pqcaton-decide/journey_test.go) ✅ | 여정의 「옛 기록 닫기」 SQL(두 언어) | `REVOKE`와 행 수 확인이 다루는 표가 이 판의 머지 표 전체와 같다 | 표를 더하고 안내를 두면 닫은 저장소에 계속 쓸 수 있다 |
+| [IC-MG188](../inventory/cmd/pqcaton-decide/restore_pg_test.go) ✅ | `PQCATON_REQUIRE_RLS=1`과 슈퍼유저로 `prepare-store`: 빈 스키마 · 갖춘 저장소 · v0.43.0과 v0.41.0의 꼴. 이어서 일반 소유자로, 그리고 그 값을 빼고 | 거절하고, 표 · 정책 · 행이 돌리기 전과 같다. v0.43.0의 꼴은 일반 소유자가 그 값을 둔 채 전환하고, v0.41.0의 꼴은 슈퍼유저가 그 값을 뺀 한 번으로 전환한다 | 명령은 실패했는데 저장소는 바뀌어 있는 상태를 만들지 않는다 |
 
 ## 2. 구현 순서 (pure 먼저)
 

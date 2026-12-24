@@ -14,6 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
+
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
 )
 
 // 전환(이슈 #13 결정 5). v0.41.0 이하가 만든 머지 표에 merge_seq를 더하고, 기존 행이 있는 조직마다 순번 1의 전환 줄을 넣는다.
@@ -67,6 +69,12 @@ func Transition(ctx context.Context, dsn string) (*TransitionReport, error) {
 		return rep, nil
 	}
 	legacy := old.noSeq
+	// 전환한 뒤 저장소를 열 때 거절될 연결이면 전환도 하지 않는다. 그때 거절하면 명령은 실패했는데 표는 이미 바뀌어 있다.
+	if bypass, err := bypassesRLS(ctx, conn); err != nil {
+		return nil, err
+	} else if bypass && decision.RequireRLS() {
+		return nil, fmt.Errorf("%w — refusing to convert because %s=1; nothing was changed. %s", decision.ErrRLSInert, decision.RequireEnv, inertHint(old))
+	}
 	if err := checkTransitionRole(ctx, conn, old); err != nil {
 		return nil, err
 	}
@@ -177,6 +185,14 @@ func renameColumns(ctx context.Context, tx pgx.Tx, old oldSchema) error {
 		}
 	}
 	return nil
+}
+
+// inertHint — [decision.RequireEnv] 때문에 전환을 거절했을 때 할 일. 장부까지 만드는 전환은 RLS를 건너뛰는 롤이 꼭 필요하다.
+func inertHint(old oldSchema) string {
+	if len(old.noSeq) > 0 {
+		return "Converting tables from before the commit ledger needs such a role, so run this one conversion without " + decision.RequireEnv + " and set it again afterwards"
+	}
+	return "Use the role that owns the merge tables without BYPASSRLS, or run this one conversion without " + decision.RequireEnv
 }
 
 // checkTransitionRole — 슈퍼유저이거나 바꿀 표를 모두 소유한 롤인지 본다. 장부를 만들어야 하면 BYPASSRLS도 있어야 한다: 일반 소유자는 강제된 RLS 때문에 다른

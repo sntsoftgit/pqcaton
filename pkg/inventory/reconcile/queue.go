@@ -14,7 +14,8 @@ type ReviewItem struct {
 
 // BuildReviewQueue — 대조 결과를 (자동통과 후보, 필수 리뷰 큐)로 나눈다(§3.3②, §3.5 PROPOSE).
 //   - 자동통과 후보: CONFIRMED + 고신뢰 → 일괄 승인 제안(승인은 사람).
-//   - 필수 개별 리뷰: UNDECLARED(최우선), UNOBSERVED, 저신뢰 CONFIRMED.
+//   - 필수 판정: UNDECLARED(최우선), UNOBSERVED, 관리 여부를 모르는 CONFIRMED.
+//   - 선택 판정: 저신뢰 CONFIRMED. 큐에 넣지만 확정을 막지 않는다.
 //
 // 반환 큐는 우선순위 내림차순 정렬. 확정(finalize)은 여기서 하지 않는다 — Decision 서비스 소관.
 //

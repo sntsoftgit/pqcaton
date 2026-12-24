@@ -36,7 +36,7 @@ Observation grades (pqcota)      →   + reconciliation against the declaration 
 🔴 web-gw→pay-db  classical            🔴 web-gw→pay-db   TLS  CONFIRMED
 🟢 web-gw→pay-app SSH sntrup761        🟢 web-gw→pay-app  SSH  UNDECLARED ← undeclared communication!
 🔴 web-gw→pay-db  SSH curve25519       🔴 web-gw→pay-db   SSH  UNDECLARED
-                                       ⚪ pay-db→pay-app  TLS  UNOBSERVED (declared but not observed ≠ absent)
+                                       ⚪ pay-app→web-gw  TLS  UNOBSERVED (declared but not observed ≠ absent)
 ```
 
 ## Running it
@@ -142,7 +142,7 @@ results into the judgment organization (`demo-corp`) without `-scope-assets`. Bo
 - The build machine needs only **Go** and **python3**. From pqcota v0.5.0 the module paths equal the repository addresses, so
   `go build` fetches the contracts itself. No sibling checkout or `replace` is needed.
 - **Graphviz (`dot`) is not needed on this machine.** The topology SVG is drawn inside the `pqcota-ctl` container. Without it only the
-  DOT source is retrieved and everything else works ([Prerequisites](../README.md)).
+  DOT source is retrieved and everything else works ([Try it on the demo](../README.md#try-it-on-the-demo)).
 
 ## Trying changes
 

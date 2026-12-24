@@ -48,7 +48,12 @@ func restoreHistory(w io.Writer, orgName, upstreamOrg, scopeAssets string, allow
 		return errors.New("this pqcota history cannot be restored into; nothing was written")
 	}
 	ctx := context.Background()
-	st, err := openAbsorbStore(ctx, os.Getenv(decision.DSNEnv), org.ID(orgName))
+	// 미리 보기는 조회 전용으로 연다. 쓰기로 열면 표 소유자의 연결에서 표를 만들고 RLS 정책을 다시 건다.
+	open := openAbsorbStore
+	if dry {
+		open = openMergedStore
+	}
+	st, err := open(ctx, os.Getenv(decision.DSNEnv), org.ID(orgName))
 	if err != nil {
 		return fmt.Errorf("opening the pqcaton record store: %s; nothing was written", recordStoreError(err))
 	}

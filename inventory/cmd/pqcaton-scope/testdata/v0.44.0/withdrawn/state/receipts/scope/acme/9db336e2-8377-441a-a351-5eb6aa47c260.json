@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "kind": "scope",
+  "org": "acme",
+  "session_id": "9db336e2-8377-441a-a351-5eb6aa47c260",
+  "payload_sha256": "7d3d344099d32f4074751e5e4cf0364ecbed0752ec56ebfff3fce1210d3045c1",
+  "txid": "16e1f93aab3d774d7cebdbfd757b329e",
+  "seq": 1,
+  "finished": "2026-12-24T04:53:47.164905657Z",
+  "outputs": [
+    {
+      "path": "session.json",
+      "sha256": "be43481210c5feed52849008a5432d420e529d4127a6ea56bf146d4582443a31"
+    },
+    {
+      "path": "asset-scope.csv",
+      "sha256": "9f600e779c595dcd8dd0587aac510479695e39a1fae64bf2d73981ab540fc96c"
+    }
+  ],
+  "ledger": null
+}

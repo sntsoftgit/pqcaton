@@ -5,6 +5,7 @@ package scope
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -27,8 +28,10 @@ type Session struct {
 	// SessionID — 이 세션의 동일성. **열 때 만들고, 다시 세워도 그대로다**([Reopen]). 확정은 이
 	// 값으로 한 번만 일어난다(영수증). 옛 빌드가 쓴 파일에는 없다.
 	SessionID string `json:"session_id,omitempty"`
-	Reviewer  string `json:"reviewer"`
-	Signature string `json:"signature"`
+	// RuleIDFormat — 변경의 ID를 만든 규칙([RuleID])의 판. 지금은 [RuleIDFormat]이고, v0.44.0까지의 세션에는 없다.
+	RuleIDFormat int    `json:"rule_id_format,omitempty"`
+	Reviewer     string `json:"reviewer"`
+	Signature    string `json:"signature"`
 	// LayerDecisions — 계층 하나에 결론 하나가 기본이다(§3.4). 규칙 한 줄씩 승인하는 리뷰는
 	// 수천 대에서 끝나지 않는다. 개별 규칙의 conclusion은 예외를 위한 자리다.
 	LayerDecisions map[string]string `json:"layer_decisions"`
@@ -36,6 +39,47 @@ type Session struct {
 	// Merged — 확정되면 그대로 CSV로 나갈 정책 전문. **바뀐 것만 리뷰하되 나가는 것은
 	// 전문이다** — pqcota의 집행기는 정책 전체를 받는다.
 	Merged []Rule `json:"policy_on_finalize"`
+}
+
+// RuleIDFormat — 규칙 동일성의 판. 1(세션에 적히지 않는다)은 칸을 늘 `/`로 이어 다른 규칙과 겹칠 수 있었다.
+const RuleIDFormat = 2
+
+// ErrRuleIdentity — v0.44.0까지의 판이 연 세션이라, 무엇이 바뀌었는지 세션으로는 가릴 수 없다. 다시 열어야 한다.
+var ErrRuleIdentity = errors.New("this session was opened by v0.44.0 or earlier, and its rule identities cannot tell apart rules that differ only in " +
+	"where a cell ends, so a change may be missing from it or belong to another rule; nothing was finalized. " +
+	"Open the same layers again with this release and record the conclusions there")
+
+// unclearRule — 옛 판이 연 세션에서 다른 규칙과 겹칠 수 있는 동일성 하나. 없으면 빈 값이다.
+//
+// **변경 목록만 보아서는 안 된다.** 옛 판은 서로 바뀐 두 규칙을 변경으로 올리지 못했으므로, 확정될 정책의 규칙도 본다. 거둔 규칙은 정책에
+// 없으므로 변경 목록도 본다. 지금 판이 연 세션은 볼 것이 없다.
+func (s Session) unclearRule() string {
+	if s.RuleIDFormat >= RuleIDFormat {
+		return ""
+	}
+	for _, c := range s.Changes {
+		if mayHideAnotherRule(c.ID) {
+			return c.ID
+		}
+	}
+	for _, r := range s.Policy().Rules {
+		id := RuleID(r)
+		if old := ambiguousRuleID(id); old != "" {
+			id = old
+		}
+		if mayHideAnotherRule(id) {
+			return id
+		}
+	}
+	return ""
+}
+
+// checkRuleIdentity — 규칙을 가릴 수 없는 세션이면 [ErrRuleIdentity].
+func (s Session) checkRuleIdentity() error {
+	if id := s.unclearRule(); id != "" {
+		return fmt.Errorf("%w (%s)", ErrRuleIdentity, id)
+	}
+	return nil
 }
 
 // ChangeItem — 사람이 판정하는 변경 하나.
@@ -82,7 +126,7 @@ const SessionNote = "Write one conclusion per layer under layer_decisions and ev
 // NewSession — 계층을 겹치고 지금 정책과 견줘 리뷰 세션을 만든다.
 func NewSession(layers []Layer, base *kscope.AssetPolicy, orgName string) Session {
 	merged := Merge(layers...)
-	sf := Session{Note: SessionNote, Org: orgName, SessionID: decision.NewSessionID(), LayerDecisions: map[string]string{}}
+	sf := Session{Note: SessionNote, Org: orgName, SessionID: decision.NewSessionID(), RuleIDFormat: RuleIDFormat, LayerDecisions: map[string]string{}}
 	for _, c := range Diff(base, layers) {
 		kind := KindAdded
 		if !c.Added {
@@ -189,6 +233,12 @@ func finalize(sf Session, orgName string, strict bool) (*FinalizeResult, error) 
 	if sf.Org != "" && orgName != "" && sf.Org != orgName {
 		return nil, fmt.Errorf("the session belongs to organization %q but finalization was asked for %q", sf.Org, orgName)
 	}
+	// 지문은 이미 확정한 세션을 알아보는 데 쓰므로 막지 않는다. 새로 확정하는 것만 막는다.
+	if strict {
+		if err := sf.checkRuleIdentity(); err != nil {
+			return nil, err
+		}
+	}
 	items := make([]decision.Item, 0, len(sf.Changes))
 	for _, c := range sf.Changes {
 		items = append(items, decision.Item{ID: c.ID, Policy: c.Layer, Mandatory: c.Audited})
@@ -246,12 +296,16 @@ func Pending(sf Session) []decision.Missing {
 
 // SaveJudgments — 확정된 변경을 원장에 남긴다. **관문을 지난 뒤에만** 남긴다.
 func SaveJudgments(path, orgName string, sf Session, decided map[string]string) (int, error) {
+	// 확정([Finalize])을 거치지 않고 부를 수 있으므로 여기서도 막는다. 원장을 열기 전이라 파일도 생기지 않는다.
+	if err := sf.checkRuleIdentity(); err != nil {
+		return 0, err
+	}
 	store, err := decision.NewFileJudgmentStore(org.ID(orgName), path)
 	if err != nil {
 		return 0, err
 	}
 	n := 0
-	for _, j := range judgmentsOf(sf, decided, time.Now().Unix()) {
+	for _, j := range ledgerRows(sf, decided, time.Now().Unix()) {
 		if err := store.Save(j); err != nil {
 			return n, err
 		}
@@ -260,22 +314,52 @@ func SaveJudgments(path, orgName string, sf Session, decided map[string]string) 
 	return n, nil
 }
 
-// judgmentsOf — 확정이 원장에 남길 행. now만 다르면 같은 행이 나온다.
-func judgmentsOf(sf Session, decided map[string]string, now int64) []*decision.Judgment {
+// ledgerRows — 확정이 원장에 남길 행. now만 다르면 같은 행이 나온다.
+//
+// **변경의 종류를 행에 적는다.** 규칙의 추가와 철회는 대상 키([RuleID])가 같아, 종류가 없으면 철회 승인이 제외 승인으로 읽힌다.
+// **철회는 결론이 없어도 남긴다.** 철회에는 결론을 요구하지 않으므로, 결론이 있는 것만 남기면 원장에는 앞의 승인만 남아 그것이
+// 아직 유효한 것으로 읽힌다. 종류를 모르는 변경(옛 세션 파일)은 종류를 비운다. 지어내지 않는다.
+func ledgerRows(sf Session, decided map[string]string, now int64) []*decision.Judgment {
+	var out []*decision.Judgment
+	for _, c := range sf.Changes {
+		concl, ok := decided[c.ID]
+		if !ok && c.Kind != KindRemoved {
+			continue
+		}
+		j := judgmentOf(sf, c, concl, now)
+		switch c.Kind {
+		case KindAdded:
+			j.RecordKind = decision.RecordScopeAdded
+		case KindRemoved:
+			j.RecordKind = decision.RecordScopeRemoved
+		}
+		out = append(out, j)
+	}
+	return out
+}
+
+// digestRows — 확정 내용의 지문([PayloadSHA256])에 넣는 행. **v0.44.0까지 원장에 쓰던 꼴 그대로다.** 원장의 꼴을 따라 바꾸면 앞 판이
+// 이미 확정한 세션의 지문이 달라져, 다시 확정할 때 「이미 확정함」 대신 다른 내용이라고 거절한다. 원장에 더 적는 것(종류 · 결론 없는
+// 철회)은 지문에 함께 드는 세션 원문에서 나오므로 놓치는 것이 없다.
+func digestRows(sf Session, decided map[string]string, now int64) []*decision.Judgment {
 	var out []*decision.Judgment
 	for _, c := range sf.Changes {
 		concl, ok := decided[c.ID]
 		if !ok {
 			continue
 		}
-		out = append(out, &decision.Judgment{
-			ID: fmt.Sprintf("%s@%d", c.ID, now), Subject: c.ID, Conclusion: concl,
-			Reviewer: sf.Reviewer, Signature: sf.Signature,
-			// 근거는 규칙 그 자체다 — 규칙이 달라지면 대상 id가 달라지므로 새 판정이 된다.
-			BasisHash: decision.HashBasis(c.ID), DecidedAt: now,
-		})
+		out = append(out, judgmentOf(sf, c, concl, now))
 	}
 	return out
+}
+
+func judgmentOf(sf Session, c ChangeItem, concl string, now int64) *decision.Judgment {
+	return &decision.Judgment{
+		ID: fmt.Sprintf("%s@%d", c.ID, now), Subject: c.ID, Conclusion: concl,
+		Reviewer: sf.Reviewer, Signature: sf.Signature,
+		// 근거는 규칙 그 자체다 — 규칙이 달라지면 대상 id가 달라지므로 새 판정이 된다.
+		BasisHash: decision.HashBasis(c.ID), DecidedAt: now,
+	}
 }
 
 // LoadPolicyFile — 정책 CSV를 읽는다. 형식과 판정은 상류 것을 그대로 쓴다.

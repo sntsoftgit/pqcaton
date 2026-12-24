@@ -136,7 +136,12 @@ const LayerRemoved = "(removed)"
 // **node 칸이 있는 규칙은 다른 형식이다**(pqcota v0.27.0). 옛 형식은 늘 `include:` · `exclude:`로 시작하므로, node 규칙은
 // [NodeRuleIDPrefix]로 시작하는 JSON 배열 `[동작, 런타임, 라이브러리, 앱 키, node]`로 쓴다. 옛 형식 뒤에 덧붙이면 앱 키에 그
 // 글자가 든 옛 규칙과 같은 문자열이 될 수 있다. JSON은 칸 경계가 섞이지 않는다. node는 빈 값만 「모든 노드」이고 `*`는 실제 노드
-// ID라 `*`로 바꾸지 않는다. node가 없는 규칙의 동일성은 그 전과 같아 판정 원장의 대상 키가 이어진다.
+// ID라 `*`로 바꾸지 않는다.
+//
+// **런타임이나 라이브러리 칸에 `/`가 든 규칙도 다른 형식이다**([QuotedRuleIDPrefix]와 JSON 배열 `[동작, 런타임, 라이브러리, 앱 키]`).
+// 옛 형식은 칸을 `/`로 이으므로, 라이브러리 `a/`에 앱 키 `b`인 규칙과 라이브러리 `a`에 앱 키 `/b`인 규칙이 같은 문자열이 된다. 그러면
+// [Diff]가 둘을 바꾼 것을 놓치고 [Review]가 한쪽의 승인을 다른 쪽의 것으로 읽는다. 앞의 두 칸에 `/`가 없으면 앱 키에 `/`가 들어도
+// 경계가 하나로 정해지므로 옛 형식을 그대로 쓴다. 그런 규칙은 판정 원장의 대상 키가 이어진다.
 func RuleID(r kscope.AssetRule) string {
 	act := "include"
 	if r.Exclude {
@@ -149,11 +154,42 @@ func RuleID(r kscope.AssetRule) string {
 		}
 		return NodeRuleIDPrefix + string(b)
 	}
-	return fmt.Sprintf("%s:%s/%s/%s", act, star(r.Runtime), star(r.Lib), star(r.AppKey))
+	cells := [4]string{act, star(r.Runtime), star(r.Lib), star(r.AppKey)}
+	if strings.Contains(cells[1], "/") || strings.Contains(cells[2], "/") {
+		b, err := json.Marshal(cells)
+		if err != nil {
+			panic(err) // 문자열 배열은 실패하지 않는다
+		}
+		return QuotedRuleIDPrefix + string(b)
+	}
+	return joinedRuleID(cells)
+}
+
+// joinedRuleID — 칸을 `/`로 이은 옛 형식.
+func joinedRuleID(c [4]string) string { return fmt.Sprintf("%s:%s/%s/%s", c[0], c[1], c[2], c[3]) }
+
+// QuotedRuleIDPrefix — node 칸이 없고 런타임이나 라이브러리 칸에 `/`가 든 규칙의 동일성 표지. 옛 형식의 첫머리와 겹치지 않는다.
+const QuotedRuleIDPrefix = "rule/v1:"
+
+// ambiguousRuleID — [QuotedRuleIDPrefix] 규칙이 v0.44.0까지 쓰던 동일성. 그런 규칙이 아니면 빈 값이다. 다른 규칙과 겹칠 수 있어, 이 키의
+// 기록은 그 규칙에 관한 것인지 알 수 없다.
+func ambiguousRuleID(id string) string {
+	raw, ok := strings.CutPrefix(id, QuotedRuleIDPrefix)
+	var c [4]string
+	if !ok || json.Unmarshal([]byte(raw), &c) != nil {
+		return ""
+	}
+	return joinedRuleID(c)
 }
 
 // NodeRuleIDPrefix — node 칸이 있는 규칙의 동일성 표지. 옛 형식의 첫머리(`include:` · `exclude:`)와 겹치지 않는다.
 const NodeRuleIDPrefix = "node-rule/v1:"
+
+// mayHideAnotherRule — 옛 형식의 동일성 id를 규칙 하나로 되돌릴 수 없는가. 칸 셋을 `/` 둘로 잇는 형식이라, `/`가 더 있으면 어디가 칸의 경계인지
+// 정해지지 않는다. 지금 판의 id는 앞의 두 칸에 `/`가 없을 때만 이 형식이므로 이 물음은 v0.44.0까지 쓴 id에만 뜻이 있다.
+func mayHideAnotherRule(id string) bool {
+	return (strings.HasPrefix(id, "include:") || strings.HasPrefix(id, "exclude:")) && strings.Count(id, "/") > 2
+}
 
 func star(s string) string {
 	if strings.TrimSpace(s) == "" {

@@ -1,0 +1,2 @@
+action,runtime,lib,app_key,note
+exclude,openssl,libcrypto*,*,distro

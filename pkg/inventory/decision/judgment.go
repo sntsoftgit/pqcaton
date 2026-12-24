@@ -26,6 +26,11 @@ const (
 	// 적힌 **자유 문자열**이라, 이 행이 답하는 것은 「누가 넣었나」가 아니라 「누가 넣었다고 기록됐나」다.
 	// 검증된 신원은 상류의 실행 승인에만 있다.
 	RecordPlanSelection RecordKind = "plan-selection"
+	// RecordScopeAdded · RecordScopeRemoved — 자산 스코프 규칙의 추가 승인과 철회(v0.44.1부터). Subject는 자산이 아니라
+	// **규칙의 ID**(scope.RuleID)다. 추가와 철회는 Subject가 같으므로 종류로 가른다. 철회는 결론이 비어 있을 수 있다.
+	// v0.44.0까지의 스코프 행에는 종류가 없어 추가인지 철회인지 알 수 없다. 소급하지 않는다.
+	RecordScopeAdded   RecordKind = "scope-added"
+	RecordScopeRemoved RecordKind = "scope-removed"
 )
 
 // Judgment — 한 대상(자산/엣지)에 대한 인간 판정. 재수집으로 관측 상태가 바뀌어도

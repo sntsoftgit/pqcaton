@@ -40,7 +40,7 @@ The last public release with the screen is **v0.33.0**; the last commit that add
 | **A review queue** | What needs a human decision, with batch decisions per policy and individual review where it matters |
 | **A judged plan** (`plan.json`) | In pqcota's contract format, `IN_REVIEW`, each action carrying the snapshot evidence it came from. Approving execution stays a separate step |
 | **An append-only judgment ledger** | Who judged what, when and why, re-checked only where the evidence changed |
-| **An approved asset scope** (`asset-scope.csv`) | "What we do not look at", approved like any other decision; it is the input of pqcota's enforcer |
+| **An approved asset scope** (`asset-scope.csv`) | "What we do not look at", approved like any other decision. Once activated, the report, the sessions and finalizing apply it when they read (from v0.44.0). It is not given to the pqcota ingest |
 
 ## The three stages
 
@@ -130,9 +130,9 @@ the [operator guide of v0.33.0](https://github.com/sntsoftgit/pqcaton/blob/v0.33
 
 | Command | What it does |
 |---|---|
-| `pqcaton-decide` | The same judgment steps as commands (`open`, `close`, `delta`) |
+| `pqcaton-decide` | The same judgment steps as commands (`open`, `close`, `delta`). Activating the asset-scope policy (`activate-scope`) and the commands of the record store are here too |
 | `pqcaton-report` | The reconciliation report and the governance topology from collected results |
-| `pqcaton-scope` | The asset-scope policy (layers, finalize, activate) as commands |
+| `pqcaton-scope` | The asset-scope policy (layers, finalize, re-review of exclusions) as commands |
 | `pqcaton-collectors` | Fetching and checking the official upstream collectors |
 
 Running the commands once is in [Running it once with commands](docs/journey.md#running-it-once-with-commands).

@@ -92,18 +92,30 @@ queue as a newly appeared UNDECLARED. The subject id in the judgment ledger does
 organization, so it would be redundant, and adding it would misalign the subjects of every judgment stored before.
 
 ### 1.2 Confidence scoring (§3.5)
+**As implemented**: two things decide it, the reconciliation state and `evidence_strength`.
 ```
-confidence = f(observation frequency, observation period, declaration freshness, source agreement, evidence_strength)
+confidence = base of the state × factor of the evidence
+  state:    CONFIRMED 0.9 · UNDECLARED 0.6 · UNOBSERVED 0.3
+  evidence: confirmed 1 · inferred-high 0.9 · inferred-low 0.6 · anything else 0.8
 ```
-AUTO and deterministic (a derived view). It is the input for review queue priority and selecting auto-pass candidates.
-`evidence_strength` (confirmed/inferred-*) is a first-class weight. inferred-low lowers the confidence ceiling.
+AUTO and deterministic (a derived view); it selects the auto-pass candidates. It is not evaluated for UNOBSERVED, which has no
+observation, or for assets that are not managed.
+
+**Future design**: adding observation frequency, observation period, declaration freshness and source agreement. Setting them needs
+measured data (IC-C3).
 
 ### 1.3 The review queue (§3.3②): PROPOSE
 The reconciliation engine structures what to judge, not the answer.
-- **Auto-pass candidates**: CONFIRMED + high confidence + low risk → a batch approval bundle (people approve).
-- **Mandatory individual review**: UNDECLARED, low-confidence UNOBSERVED, anything that touches legacy, edges whose change would break the
-  other side.
-- **Priority = risk × blast radius × data sensitivity.**
+
+**As implemented**
+- **Auto-pass candidates**: CONFIRMED with a confidence of 0.8 or more → a batch approval bundle (people approve).
+- **Mandatory judgment**: UNDECLARED, every UNOBSERVED (whatever its confidence), and CONFIRMED whose management cannot be told.
+- **Optional judgment**: CONFIRMED with a confidence below 0.8. It is in the queue, but finalizing does not wait for it.
+- **Priority is a fixed value per state**: UNDECLARED 3, UNOBSERVED and CONFIRMED whose management cannot be told 2, low-confidence CONFIRMED 1.
+- Only **cryptographic assets** enter the queue. The reconciliation of connections (edges) is in the report and the topology.
+
+**Future design**: priority = risk × blast radius × data sensitivity (IC-Q4), telling low risk and legacy apart, and judging per edge the
+connections whose change would break the other side.
 
 ### 1.4 Review-finalize state machine (§3.3③): MANUAL
 ```
@@ -132,20 +144,21 @@ draft ──▶ in-review ──▶ finalized
   hash: the same contents can be approved and run twice, and their audit records must not collide then. A session without a session id
   (opened by an old build) is not finalized and is asked to be reopened; minting one here would make the plan point to a session the
   ledger does not have.
-- **Review unit (§3.4, hybrid)**: per policy by default (version × link mode and JDK × provider catalogs are the policy templates under
-  review, so assets of a kind are seen in batches). Individual isolation is the exception; only policy exceptions, high risk and UNDECLARED
-  edges are seen per edge.
+- **Review unit (§3.4, hybrid)**: per policy by default (assets of a kind grouped under one policy are seen in batches). An asset that is an
+  exception gets its own conclusion. Seeing policy exceptions or high-risk connections per edge is future design.
 
 ### 1.5 Persisting judgments (§3.6)
-- A judgment is "a person's conclusion", not an edge state, so it stays attached across re-collection (evidence is tracked with
+- A judgment is "a person's conclusion", not a reconciliation state, so it stays attached across re-collection (evidence is tracked with
   `Decision.BasisHash`).
 - **Invalidation trigger**: when the underlying evidence really changes, only that judgment gets a re-review flag. That is the **delta
   review** (not a full re-review).
-- Old judgments expire: confidence is reduced and they are confirmed again periodically. This judgment history is **the human branch**
-  of the provenance chain (§1.3).
+- **Only the exclusion approvals of the asset scope expire** (`pqcaton-scope review`, 180 days by default). Judgments of assets do not expire
+  by themselves. The calculation that lowers the confidence of old judgments and asks to confirm them (`decision.ExpireStale`) exists, but
+  no command calls it; periodic confirmation is future design.
+- This judgment history is **the human branch** of the provenance chain (§1.3).
 
 > The schemas (`Decision`, `FinalizedPlan`, `ReconState`) have their SSOT in
-> [pqcota-common's contracts](https://github.com/randyinthedev-hash/pqcota-common/tree/v0.10.4/contracts).
+> [pqcota-common's contracts](https://github.com/randyinthedev-hash/pqcota-common/tree/v0.29.0/contracts).
 > This repository uses that vocabulary as it is and builds only the engine above.
 
 ---
@@ -155,8 +168,7 @@ draft ──▶ in-review ──▶ finalized
 pqcota has the **mechanism**: `scope.AssetPolicy` (CSV rules, glob). Even with a node registered, the user declares **what inside it to keep
 managing**. When pqcota is used alone, `pqcota-ingest -scope-assets` enforces it before ingest, and the excluded part is counted in
 `Snapshot.ExcludedByScope` and reported together (excluded ≠ absent, §2.6). If noise cannot be filtered, the inventory itself becomes useless, so the observation tool
-must have this itself. It does not mean nothing can be done with this repository alone without pqcota; it is the opposite: **pqcota alone
-can finish the whole process.**
+must have this itself. **pqcota alone can finish the whole process.**
 
 What this repository adds on top is **governance and scale**:
 
@@ -165,7 +177,7 @@ What this repository adds on top is **governance and scale**:
 | **Review-finalize** | Puts scope changes (an exclude added, above all) through [the review-finalize state machine of §1.4 in this document](#14-review-finalize-state-machine-33-manual): propose → review → approve | The decision "we do not look at this asset" **is audited**. Alone it is your own responsibility, but an organization must leave the evidence and the approver |
 | **Audit trail** | Records who excluded what, when and why, and what fell out then, in [persisting judgments of §1.5 in this document](#15-persisting-judgments-36) | After an incident one must answer "why was this not in the inventory" |
 | **Policy inheritance and batches** | Layered policies organization → environment (prod/dev) → node group, applied to thousands of machines at once, finding what is off | One CSV works up to 20 machines, but at 5000 it cannot be managed |
-| **Re-review of exclusions** | Sweeps the excluded assets again periodically and puts "what became dangerous while left out" in the review queue | An exclusion is not a permanent exemption. This judgment is the extension of §1.1 reconciliation in this document |
+| **Re-review of exclusions** | Names the excluded assets with the rule that dropped them, and lists the ones whose rule has no valid approval (none, stale, withdrawn or cannot be told) | An exclusion is not a permanent exemption. It only lists and puts nothing in the review queue. Whether something became dangerous while left out is not judged by the tool |
 
 **With this repository, no policy is given to the ingest (from v0.44.0).** Every observed asset is loaded into pqcota, and the report,
 the sessions and finalizing apply the one active policy of the record store **when they read**. So changing the policy needs no new load,
@@ -177,7 +189,7 @@ repository does not reimplement pqcota's `AssetPolicy`; it **generates and distr
 a CSV in pqcota's own format, and once activated the same code decides by its rules.
 
 **Implementation status**: in [`pkg/inventory/scope`](../pkg/inventory/scope) and [`pqcaton-scope`](../inventory/cmd/pqcaton-scope),
-and the screen's "② Cryptographic asset scope" tab uses the same.
+and the asset scope section in 02 Reconciliation of the screen (a separate repository) uses the same.
 
 Inheritance is **appending rules**. pqcota already decided that "the last matching rule decides", so putting the upper layers first and
 the lower ones after gives lower-layer precedence as it is. **The judging rule lives in one place only.** If we added locks of our own,
@@ -187,7 +199,12 @@ through approval too.
 
 **Only adding an `exclude` requires a reason.** Withdrawing an exclusion widens the inventory, so it weighs differently. And pqcota counts
 the excluded part **as a number** (`ExcludedByScope`). That is enough to filter noise, but answering "why was this not in the inventory"
-after an incident needs **names**. So `review` calls pqcota's `Managed` as it is and reports what fell out by name.
+after an incident needs **names**. So `review` calls pqcota's `Managed` as it is and reports by name what fell out and by which rule.
+
+**The approval of an exclusion belongs to the rule, not to the asset** (from v0.44.1), because the rule is what a person approved. So
+`review` finds the rule that actually dropped the asset (the last one that matches) and looks at the last record of that rule in the
+ledger. A ledger row says whether it approved adding or withdrawing: both have the same rule as their subject, and without it an approved
+withdrawal reads as an approved exclusion. A withdrawal asks for no conclusion, so it is recorded without one too.
 
 ---
 
@@ -245,7 +262,7 @@ There are three traps, recorded here.
 | Trap | How it was handled |
 |---|---|
 | **Without `FORCE`, the table owner is exempt** | Applications usually connect as the owner, so without that one line the policy is in place and nothing happens |
-| **Superusers and `BYPASSRLS` roles skip the policy entirely** | Measured once on open and kept in `RLSActive()`. With `PQCATON_REQUIRE_RLS=1` it **does not open.** The same shape as pqcota's `PQCOTA_REQUIRE_SIGNATURE` |
+| **Superusers and `BYPASSRLS` roles skip the policy entirely** | Measured once on open and kept in `RLSActive()`. With `PQCATON_REQUIRE_RLS=1` it refuses before touching the schema and **does not open.** The store of the merge tables does the same. The same shape as pqcota's `PQCOTA_REQUIRE_SIGNATURE` |
 | **Without `WITH CHECK`, only reads are blocked** | Rows written under another organization's name get in, and those rows are invisible to us. It is the hardest form to deal with, so writes are blocked too |
 
 **The application does not connect as the table owner; that is the premise.** Then that connection normally has no DDL rights, so the
@@ -289,7 +306,7 @@ once. A review that looks at thousands of machines one by one never ends. An ind
 The `plan.json` that comes out is **in the contract format as it is.** We have no format of our own, so pqcota reads it as it is.
 
 **The plan carries its evidence.** Each action states in `evidenceSources` which finding came from which snapshot state. The reference
-holds the snapshot's **content fingerprint** (`pqcota-snapshot-content/v1`) and the **source node** written in the envelope, and the
+holds the snapshot's **content fingerprint** (`pqcota-snapshot-content/v2` when the history stored one, `v1` for snapshots written before) and the **source node** written in the envelope, and the
 source node may differ from the declared name. With `--dsn`, upstream really looks it up in the history and records it, and if it is not
 found the exit status is 3. **For that, this repository must build the same snapshots as the upstream ingest.** It gathers the results per
 source node and normalizes them with the same function as upstream, **without a policy** (from v0.44.0). So `pqcota-ingest` is not given

@@ -95,6 +95,9 @@ func Layers(files []LayerFile) []Layer {
 //     방금 넣은 exclude가 **누가 승인한 적 없는 근거를 달고** 확정을 통과한다.
 //   - 정책 전문이 달라졌으면 **서명을 지운다.** 서명은 그 정책에 대한 것이다. 승인자
 //     이름은 남긴다 — 그것은 사람이지 확인이 아니다.
+//
+// 앞 세션이 v0.44.0까지의 판으로 연 것이고 규칙을 가릴 수 없으면([ErrRuleIdentity]), 다른 규칙과 겹칠 수 있는 동일성의 결론은 옮기지
+// 않는다. 못 보던 변경으로 다루고 서명도 지운다.
 func Reopen(prev Session, layers []Layer, base *kscope.AssetPolicy, orgName string) Session {
 	next := NewSession(layers, base, orgName)
 	// 세션의 동일성은 들고 간다. 다시 세울 때마다 새 값이면 같은 세션을 두 번 확정할 수 있다.
@@ -102,8 +105,12 @@ func Reopen(prev Session, layers []Layer, base *kscope.AssetPolicy, orgName stri
 		next.SessionID = prev.SessionID
 	}
 
+	unclear := prev.unclearRule() != ""
 	was := map[string]string{}
 	for _, c := range prev.Changes {
+		if unclear && mayHideAnotherRule(c.ID) {
+			continue
+		}
 		was[c.ID] = c.Conclusion
 	}
 	gained := map[string]bool{}
@@ -125,7 +132,7 @@ func Reopen(prev Session, layers []Layer, base *kscope.AssetPolicy, orgName stri
 	}
 
 	next.Reviewer = prev.Reviewer
-	if samePolicy(prev.Merged, next.Merged) {
+	if !unclear && samePolicy(prev.Merged, next.Merged) {
 		next.Signature = prev.Signature
 	}
 	return next

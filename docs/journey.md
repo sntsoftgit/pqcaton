@@ -22,13 +22,13 @@ pqcota's observation and pqcota's generation.
 | Step | What happens | The turning point |
 |---|---|---|
 | 0. Before starting | Everything runs inside the customer's infrastructure. Free for production up to 3 managed nodes | Nothing stays on a target node after a normal run; what was not observed is written down as not observed |
-| 1. Preparation | pqcota, Go and Ansible | **This repository alone can do nothing**, because without observation there is nothing to reconcile. The reverse holds: pqcota alone can finish the whole process |
+| 1. Preparation | pqcota, Go and Ansible | **Reconciling several nodes needs pqcota's observations**; this repository alone goes as far as the trial that scans the one machine it runs on. The other way there is no such limit: pqcota alone can finish the whole process |
 | 2. Declaration | The organization writes down "this is what we know" (from a CMDB or by hand) | Reconciliation needs two sides; the declaration is the one only the organization can write. "What to look at" has two layers: managed nodes and the cryptographic asset scope |
 | 3. Observation and ingest | pqcota observes and ingests | There is a main path (pqcota's results) and a shortcut (scanning this machine, Linux only) |
 | 4. Reconciliation | Three states: CONFIRMED, UNDECLARED, UNOBSERVED, with confidence and the governance topology | **UNDECLARED is the first use**; **UNOBSERVED is not decided by the machine** |
 | 5. Review and finalize | Judgment, approval and finalize are three different things | The reconciliation engine does not give the answer; it structures what people judge |
 | 6. Generate, apply, roll back | Back to pqcota with one `FinalizedPlan` | **Nothing is applied before finalizing**, and applying is the one step that must not run twice |
-| 7. Continuing | Re-observation with delta review, expiring old judgments, re-reviewing exclusions | An exclusion is not a permanent exemption; the judgment history stays append-only |
+| 7. Continuing | Re-observation with delta review, listing the exclusions without a valid approval | An exclusion is not a permanent exemption. Only exclusion approvals expire (180 days by default); judgments of assets do not expire by themselves. The judgment history stays append-only |
 
 ## Running it once with commands
 
@@ -39,7 +39,7 @@ finalize → delta with `pqcaton-decide`. It is for seeing the steps; real obser
 ```bash
 umask 022
 printf 'node,runtime,component\nlocal,openssl,libssl\nlocal,jca,jca-provider-chain\n' > decl.csv
-./bin/pqcaton-decide open decl.csv local > session.json
+./bin/pqcaton-decide open decl.csv local -org acme > session.json
 ```
 
 `umask 022` is needed because `close` refuses a session file other users can write (Ubuntu's default umask 002 makes it 0664).
@@ -141,6 +141,51 @@ Finalize the change in an asset scope session (`pqcaton-scope`), then activate t
 - A file that differs only in notes or layout is recorded as a new activation, but the merge and the sessions stay as they were.
 - A past merge can be replayed under an earlier policy with its digest, printed by the report:
   `pqcaton-report -merged -at <commit> -policy <digest>`.
+
+#### Looking at exclusion approvals again
+
+For each asset the policy dropped, `pqcaton-scope review` finds **the rule that dropped it** and looks up the last record of that rule in
+the judgment ledger the scope finalization wrote (from v0.44.1).
+
+```bash
+./bin/pqcaton-scope review asset-scope.csv results/ -judgments scope-judgments.jsonl -org acme
+```
+
+| The last record of the rule | Result |
+|---|---|
+| An exclusion approval within its lifetime (`-ttl`, 180 days by default) | Not listed |
+| An exclusion approval past its lifetime | Expired approval (`approval_stale`) |
+| A withdrawal | No valid approval (`approval_withdrawn`) |
+| None, also when only the asset itself was judged | No approval (`never_judged`) |
+| A record of v0.44.0 or earlier | Cannot be told (`approval_unverifiable`): it does not say whether adding or withdrawing was approved. For a rule with a `/` in the runtime or library cell it does not tell which rule it is about either |
+
+Renewing approvals and changing rules open the session differently.
+
+**To renew approvals and keep the rules**, open the same layer files **without** `-base`. Every rule comes up for approval again. With
+`-base` no rule has changed, so nothing comes up. The policy equals the active one, so it need not be activated again.
+
+```bash
+./bin/pqcaton-scope open org.csv prod.csv -org acme > scope-renewal.json
+```
+
+**To add or withdraw rules**, always give the policy in use with `-base`. Without it the missing rule is not noticed and the withdrawal is
+not recorded in the ledger. After finalizing, activate it with `activate-scope` as above.
+
+```bash
+./bin/pqcaton-scope open org.csv prod.csv -base asset-scope.csv -org acme > scope-change.json
+```
+
+In both cases fill in the conclusions, the reviewer and the signature, and finalize into the same ledger.
+
+```bash
+./bin/pqcaton-scope close scope-renewal.json -o asset-scope.csv -judgments scope-judgments.jsonl -org acme
+```
+
+- Approvals written by v0.44.0 or earlier all come up once as "cannot be told". One renewal as above clears them.
+- A session opened by v0.44.0 or earlier and not finalized is refused by `close` when one of its rules without a `node`
+  condition has a `/` in the runtime, the library or the app key. Open the same layer files again. Sessions already finalized are not affected.
+- An approval belongs to the rule. If an approved rule later drops a newly observed asset, that is not announced separately. This command
+  names every dropped asset, so check them there.
 
 A session already opened from a results folder changes its input to the merge only in a new round, opened by a person (from v0.37.0).
 Absorb first, then:
@@ -280,7 +325,7 @@ records already there move into its first slot once. Go in this order:
 1. Stop the absorbing commands, screens and scheduled jobs of **every organization** that uses the same record store. The transition
    runs once for the whole database, and after it commands of v0.41.0 or earlier cannot write to the record store.
 2. Install the v0.42.0 commands and run **v0.42.0's** `prepare-store` with a superuser's connection, or with a role that owns the
-   merge tables and has `BYPASSRLS`.
+   merge tables and has `BYPASSRLS`. If you use `PQCATON_REQUIRE_RLS=1`, such a connection is refused, so run this one command without it.
 3. If the commands, screen or scheduled jobs use a role that is not the owner, grant that role the rights on the ledger table
    (`SELECT, INSERT` for the reading and writing account, `SELECT` only for a read-only one).
 4. Upgrade the screen and scheduled jobs to a version that uses the v0.42.0 core, and only then resume them.
@@ -309,8 +354,12 @@ absorbed are reprocessed once. Go in this order:
    changed, commands of v0.43.0 or earlier can neither read nor write the record store.
 2. Install the v0.44.0 commands and run **v0.44.0's** `prepare-store` with the connection of the owner of the merge tables. Coming
    straight from v0.41.0 or earlier it also does the transition of v0.42.0, which needs a superuser's connection, or an owner with
-   `BYPASSRLS`.
-3. A role that is not the owner needs the rights on the new tables.
+   `BYPASSRLS`. If you use `PQCATON_REQUIRE_RLS=1`, such a connection is refused, so run this one command without it in that case. Up to
+   v0.44.0 the refusal came **after** the tables were changed: the conversion may be done even though the command failed, so run
+   `prepare-store` again without the value to check. Coming from v0.42.0 or v0.43.0, use the owner without `BYPASSRLS` and leave the
+   value as it is.
+3. A role that is not the owner needs the rights on the new tables. **Coming straight from v0.41.0 or earlier, it also needs the rights on
+   the tables of the versions in between**: run every line of the second SQL below that applies to your version.
 4. Run `reprocess` for each organization. Look at what it will process with `-dry-run` first.
 5. If it reports observations whose originals are only in the pqcota history, run `absorb` for that organization: it fills in the
    originals and reprocesses them.
@@ -329,6 +378,20 @@ absorbed are reprocessed once. Go in this order:
 GRANT SELECT, INSERT ON pqcaton_merge_processed_observations, pqcaton_merge_policy_originals,
   pqcaton_merge_policy_activations, pqcaton_merge_finalizations TO pqcaton_app;
 -- a read-only role needs SELECT only
+```
+
+Only when coming straight from v0.41.0 or earlier, run these too: each statement whose version at the end is the one you use now or a newer
+one. Granting a right again changes nothing.
+
+```sql
+GRANT SELECT, INSERT ON pqcaton_merge_commits TO pqcaton_app;                      -- from v0.41.0 or earlier
+GRANT SELECT, INSERT ON pqcaton_merge_observation_fingerprints,
+  pqcaton_merge_snapshot_originals_v2 TO pqcaton_app;                             -- from v0.40.0 or earlier
+GRANT SELECT, INSERT ON pqcaton_merge_observations, pqcaton_merge_source_originals,
+  pqcaton_merge_snapshot_originals, pqcaton_merge_epoch_pairs TO pqcaton_app;     -- from v0.39.0 or earlier
+GRANT SELECT, INSERT ON pqcaton_merge_absorb_exclusions TO pqcaton_app;           -- from v0.36.0 or earlier
+GRANT USAGE ON SEQUENCE pqcaton_merge_absorb_exclusions_seq_seq TO pqcaton_app;   -- from v0.36.0 or earlier
+-- a read-only role needs only SELECT on each table and no right on the sequence
 ```
 
 ```bash
@@ -374,13 +437,16 @@ merge as it was.
   history, to build the latest merge and compare; the timeline never reads it.
 - For each slot the timeline shows the identity of its replay and, for each ledger line in it, the number, kind, rows added, time
   recorded and targets (nodes, observations, items).
-- A replay uses only what the record store held up to that commit. It does not read the pqcota history, so it does not look for
+- A replay uses what the record store held up to that commit. **Later records come in at two places**: the policy that decides managed and
+  excluded, and the reprocessing of observations absorbed up to v0.43.0 (the two items below). It does not read the pqcota history, so it does not look for
   observations not absorbed, and its targets come from the declaration and the records up to that commit. The replay of the latest
   slot can therefore differ from the latest merge, which widens the targets and moves old edge keys with the history. When the latest
   commit is replayed with `PQCOTA_DSN` set, the report compares it with the latest merge and shows the difference; without it, the
   report says it did not compare. If another write commits after the replay and the ledger moves, the report does not compare and
-  names both commits; replay the new latest commit again.
-- Managed and excluded follow the current policy. If the policy changed since, the replay shows the merge under another policy than then.
+  names both commits; replay the new latest commit again. It does not compare either when `-policy` chose a policy that is not the
+  active one, or when `-transition` fixed the reprocessing.
+- Managed and excluded follow the policy active now. If the policy changed since, the replay shows the merge under another policy than
+  then. To read it under a policy activated before, give `-policy <digest>` with the digest the report prints.
 - Observations absorbed up to v0.43.0 are read as the last reprocessing left them, and the report names its commit. To get the same
   replay after a later reprocessing, add `-transition <commit>`; `0` uses none (from v0.44.0).
 - A replayed report is read-only: it cannot open a session or serve as the basis of a rereview, a finalization or a removal.
@@ -491,11 +557,12 @@ so the policy in use is recorded once with `-adopt` (or `-adopt-none`).
 
 ```sql
 REVOKE INSERT ON pqcaton_merge_absorb_exclusions, pqcaton_merge_absorbed_sources,
-  pqcaton_merge_absorptions, pqcaton_merge_detections, pqcaton_merge_processing,
-  pqcaton_merge_removals, pqcaton_merge_results, pqcaton_merge_run_sources,
-  pqcaton_merge_observations, pqcaton_merge_source_originals,
-  pqcaton_merge_snapshot_originals, pqcaton_merge_epoch_pairs,
-  pqcaton_merge_observation_fingerprints, pqcaton_merge_snapshot_originals_v2
+  pqcaton_merge_absorptions, pqcaton_merge_commits, pqcaton_merge_detections,
+  pqcaton_merge_epoch_pairs, pqcaton_merge_finalizations, pqcaton_merge_observation_fingerprints,
+  pqcaton_merge_observations, pqcaton_merge_policy_activations, pqcaton_merge_policy_originals,
+  pqcaton_merge_processed_observations, pqcaton_merge_processing, pqcaton_merge_removals,
+  pqcaton_merge_results, pqcaton_merge_run_sources, pqcaton_merge_snapshot_originals,
+  pqcaton_merge_snapshot_originals_v2, pqcaton_merge_source_originals
   FROM pqcaton_acme_old;
 REVOKE INSERT ON pqcota_judgments FROM pqcaton_acme_old;  -- only if this table is in use
 ```
@@ -507,15 +574,32 @@ give each organization its own account.
 
 ```sql
 SELECT set_config('pqcaton.org', 'acme', false);
-SELECT count(*) FROM pqcaton_merge_absorptions WHERE org = 'acme';
-SELECT count(*) FROM pqcaton_merge_absorb_exclusions WHERE org = 'acme';
+SELECT 'absorb_exclusions' AS merge_table, count(*) FROM pqcaton_merge_absorb_exclusions WHERE org = 'acme'
+UNION ALL SELECT 'absorbed_sources', count(*) FROM pqcaton_merge_absorbed_sources WHERE org = 'acme'
+UNION ALL SELECT 'absorptions', count(*) FROM pqcaton_merge_absorptions WHERE org = 'acme'
+UNION ALL SELECT 'commits', count(*) FROM pqcaton_merge_commits WHERE org = 'acme'
+UNION ALL SELECT 'detections', count(*) FROM pqcaton_merge_detections WHERE org = 'acme'
+UNION ALL SELECT 'epoch_pairs', count(*) FROM pqcaton_merge_epoch_pairs WHERE org = 'acme'
+UNION ALL SELECT 'finalizations', count(*) FROM pqcaton_merge_finalizations WHERE org = 'acme'
+UNION ALL SELECT 'observation_fingerprints', count(*) FROM pqcaton_merge_observation_fingerprints WHERE org = 'acme'
+UNION ALL SELECT 'observations', count(*) FROM pqcaton_merge_observations WHERE org = 'acme'
+UNION ALL SELECT 'policy_activations', count(*) FROM pqcaton_merge_policy_activations WHERE org = 'acme'
+UNION ALL SELECT 'policy_originals', count(*) FROM pqcaton_merge_policy_originals WHERE org = 'acme'
+UNION ALL SELECT 'processed_observations', count(*) FROM pqcaton_merge_processed_observations WHERE org = 'acme'
+UNION ALL SELECT 'processing', count(*) FROM pqcaton_merge_processing WHERE org = 'acme'
+UNION ALL SELECT 'removals', count(*) FROM pqcaton_merge_removals WHERE org = 'acme'
+UNION ALL SELECT 'results', count(*) FROM pqcaton_merge_results WHERE org = 'acme'
+UNION ALL SELECT 'run_sources', count(*) FROM pqcaton_merge_run_sources WHERE org = 'acme'
+UNION ALL SELECT 'snapshot_originals', count(*) FROM pqcaton_merge_snapshot_originals WHERE org = 'acme'
+UNION ALL SELECT 'snapshot_originals_v2', count(*) FROM pqcaton_merge_snapshot_originals_v2 WHERE org = 'acme'
+UNION ALL SELECT 'source_originals', count(*) FROM pqcaton_merge_source_originals WHERE org = 'acme';
 SELECT count(*) FROM pqcota_judgments WHERE org = 'acme';  -- only if this table is in use
 ```
 
 ## Where it stands
 
 The engine and the screen both work: reconciliation, the review–finalize state machine and persisted judgments, asset-scope governance,
-the commands (`pqcaton-report`, `pqcaton-decide`, `pqcaton-scope`, `pqcaton-ui`) and the screens. Observation and applying changes stay in
+the commands (`pqcaton-report`, `pqcaton-decide`, `pqcaton-scope`, `pqcaton-collectors`) and, up to v0.33.0 in this repository, the screens. Observation and applying changes stay in
 pqcota. The [demo](../demo/README.md) runs on top of pqcota's discovery demo.
 
 ## What it does not decide

@@ -119,11 +119,7 @@ func NewPgJudgmentStore(ctx context.Context, dsn string, o org.ID) (*PgJudgmentS
 	if err != nil {
 		return nil, err
 	}
-	if err := ensureSchema(ctx, pool); err != nil {
-		pool.Close()
-		return nil, err
-	}
-
+	// **롤을 먼저 본다.** 스키마를 만든 뒤에 거절하면 명령은 실패했는데 표는 생겨 있다.
 	active, err := rlsBites(ctx, pool)
 	if err != nil {
 		pool.Close()
@@ -132,6 +128,10 @@ func NewPgJudgmentStore(ctx context.Context, dsn string, o org.ID) (*PgJudgmentS
 	if !active && RequireRLS() {
 		pool.Close()
 		return nil, fmt.Errorf("%w — refusing to open because %s=1", ErrRLSInert, RequireEnv)
+	}
+	if err := ensureSchema(ctx, pool); err != nil {
+		pool.Close()
+		return nil, err
 	}
 	return &PgJudgmentStore{pool: pool, org: o, rls: active}, nil
 }

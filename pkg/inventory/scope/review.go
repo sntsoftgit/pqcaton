@@ -27,6 +27,9 @@ type Excluded struct {
 	Asset    string
 	Evidence string // confirmed | inferred-high | inferred-low | "" (unknown)
 
+	// Rule — 이 자산을 뺀 규칙의 ID([RuleID]). 승인은 규칙에 남으므로 재검토([Review])가 이 값으로 승인을 찾는다.
+	Rule string
+
 	// StillObserved — 지금도 관측되는가.
 	//
 	// **여기 있는 것은 전부 그렇다.** 관측된 finding을 정책에 통과시켜 걸러낸 것이므로,
@@ -50,15 +53,33 @@ func ExcludedFrom(p *kscope.AssetPolicy, node string, findings []*discoveryv1.Fi
 		}
 		out = append(out, Excluded{
 			Node: node, Runtime: rt, Asset: asset,
-			Evidence: evidence(f.GetEvidenceStrength()), StillObserved: true,
+			Evidence: evidence(f.GetEvidenceStrength()), Rule: excludedBy(p, node, f), StillObserved: true,
 		})
 	}
 	return out
 }
 
-// Subject — 이 제외 자산의 판정 대상 키. `reconcile`의 자산 키와 같은 모양이다 —
-// 제외분 재검토도 결국 같은 자산에 대한 판정이라 대상이 다르면 이력이 끊긴다.
+// excludedBy — 정책이 뺀 자산 f를 실제로 뺀 규칙의 ID. 상류는 일치하는 마지막 규칙을 따르므로, 빠진 자산이면 그 규칙은 뒤에서부터 처음
+// 일치하는 exclude다(더 뒤에 일치하는 include가 있으면 빠지지 않았다). include 하나만 든 정책은 일치하지 않아도 관리 대상이라 답하므로
+// 건너뛴다. 일치 여부는 규칙 하나만 든 정책으로 상류에 묻는다. glob을 다시 구현하지 않는다.
+func excludedBy(p *kscope.AssetPolicy, node string, f *discoveryv1.Finding) string {
+	for i := len(p.Rules) - 1; i >= 0; i-- {
+		if r := p.Rules[i]; r.Exclude && !(&kscope.AssetPolicy{Rules: []kscope.AssetRule{r}}).Managed(node, f) {
+			return RuleID(r)
+		}
+	}
+	return ""
+}
+
+// Subject — 이 제외 자산을 가리키는 키. `reconcile`의 자산 키와 같은 모양이다. 사람이 읽는 이름이고 승인을 찾는 키가 아니다([Excluded.Rule]).
 func (e Excluded) Subject() string { return e.Node + "/" + e.Runtime + "/" + e.Asset }
+
+func (e Excluded) before(o Excluded) bool {
+	if a, b := e.Subject(), o.Subject(); a != b {
+		return a < b
+	}
+	return e.Rule < o.Rule
+}
 
 // ReviewItem — 제외분 재검토 큐의 한 줄.
 type ReviewItem struct {
@@ -71,6 +92,10 @@ type ReviewItem struct {
 const (
 	ReasonNeverJudged = "never_judged"
 	ReasonStale       = "approval_stale"
+	// ReasonWithdrawn — 그 규칙의 마지막 기록이 철회다. 다시 넣은 것을 승인한 기록이 없다.
+	ReasonWithdrawn = "approval_withdrawn"
+	// ReasonUnverifiable — v0.44.0까지의 기록뿐이라 추가 승인인지 철회인지, 또는 어느 규칙의 기록인지 알 수 없다.
+	ReasonUnverifiable = "approval_unverifiable"
 )
 
 // EnglishReason — 명령이 읽는 문장. **여기가 영어의 유일한 자리다.**
@@ -80,6 +105,10 @@ func EnglishReason(code string) string {
 		return "no judgment ever approved this exclusion"
 	case ReasonStale:
 		return "the approval is stale — things may have changed while it was set aside"
+	case ReasonWithdrawn:
+		return "the approval of this rule was withdrawn, and it was not approved again"
+	case ReasonUnverifiable:
+		return "the record of this rule is from v0.44.0 or earlier and cannot tell whether this rule was added or withdrawn; approve it again"
 	}
 	return code
 }
@@ -98,43 +127,59 @@ func ExcludedFromResults(p *kscope.AssetPolicy, results []*discoveryv1.Collectio
 		}
 		out = append(out, ExcludedFrom(p, node, fs)...)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Subject() < out[j].Subject() })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].before(out[j]) })
 	return out, nil
 }
 
-// Review — 제외된 자산을 판정 이력과 맞대어 **다시 봐야 할 것만** 낸다.
+// Review — 제외된 자산을 스코프 확정이 남긴 원장과 맞대어 **다시 봐야 할 것만** 낸다.
 //
 // **제외는 영구 면제가 아니다.** 한 번 뺀 자산이 그대로 잊히면, 그 사이 그 자산이 위험해져도
 // 인벤토리는 아무 말도 하지 않는다 — 「제외 ≠ 부재」가 적재 시점에만 참이고 시간 축에서는
 // 거짓이 되는 자리다.
 //
-// 두 가지를 본다. 승인한 판정이 아예 없는 것(정책만 있고 결정이 없다), 그리고 승인은
-// 있었지만 ttl을 넘긴 것. 둘 다 아니면 그대로 둔다 — 매번 전부 올리면 아무도 안 본다.
+// **승인은 자산이 아니라 자산을 뺀 규칙([Excluded.Rule])에서 찾는다.** 사람이 승인한 것이 그 규칙이다. 같은 원장에 그 자산의
+// 판정(pqcaton-decide close)이 있어도 제외의 승인이 아니다. 그 규칙의 마지막 기록이 정한다: 추가 승인이면 ttl을 넘겼는지 보고,
+// 철회면 승인이 없는 것이며, 종류가 없는 기록(v0.44.0까지)은 추가인지 철회인지 알 수 없어 다시 확인받는다. 다른 규칙과 겹칠 수 있던
+// 옛 키([ambiguousRuleID])에 종류 없는 기록이 있을 때도 그렇다. 어느 규칙을 승인한 것인지 알 수 없다. 그 키에 종류가 적힌 기록은 이
+// 판이 다른 규칙에 관해 쓴 것이므로 보지 않는다.
+//
+// 유효한 승인은 그대로 둔다 — 매번 전부 올리면 아무도 안 본다. prior는 오래된 것부터다.
 func Review(ex []Excluded, prior []decision.Judgment, now, ttlSeconds int64) []ReviewItem {
 	latest := map[string]decision.Judgment{}
-	for _, j := range decision.LatestPerSubject(prior) {
-		latest[j.Subject] = j
-	}
-	// 만료 판정은 pqcota가 아니라 우리 원장의 규칙이다(IC-D4) — 여기서 다시 세지 않는다.
-	stale := map[string]bool{}
-	for _, j := range decision.ExpireStale(decision.LatestPerSubject(prior), now, ttlSeconds, 1) {
-		if j.Stale {
-			stale[j.Subject] = true
+	kindless := map[string]bool{}
+	for _, j := range prior {
+		switch j.Kind() {
+		case decision.RecordScopeAdded, decision.RecordScopeRemoved, decision.RecordJudgment:
+			latest[j.Subject] = j
+			if j.Kind() == decision.RecordJudgment {
+				kindless[j.Subject] = true
+			}
 		}
 	}
 
 	var out []ReviewItem
 	for _, e := range ex {
-		s := e.Subject()
-		if _, ok := latest[s]; !ok {
-			out = append(out, ReviewItem{Excluded: e, Reason: ReasonNeverJudged})
-			continue
+		reason := ReasonNeverJudged
+		if j, ok := latest[e.Rule]; ok && e.Rule != "" {
+			switch j.Kind() {
+			case decision.RecordScopeRemoved:
+				reason = ReasonWithdrawn
+			case decision.RecordScopeAdded:
+				reason = ""
+				if now-j.DecidedAt > ttlSeconds {
+					reason = ReasonStale
+				}
+			default:
+				reason = ReasonUnverifiable
+			}
+		} else if kindless[ambiguousRuleID(e.Rule)] {
+			reason = ReasonUnverifiable
 		}
-		if stale[s] {
-			out = append(out, ReviewItem{Excluded: e, Reason: ReasonStale})
+		if reason != "" {
+			out = append(out, ReviewItem{Excluded: e, Reason: reason})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Subject() < out[j].Subject() })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].before(out[j].Excluded) })
 	return out
 }
 

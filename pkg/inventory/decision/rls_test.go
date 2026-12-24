@@ -5,6 +5,7 @@ package decision_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -170,7 +171,7 @@ func TestRLSLetsOwnOrgThrough(t *testing.T) {
 // IC-L4 — **무력한 연결을 알리지 않고 넘기지 않는다.**
 //
 // 슈퍼유저는 정책을 통째로 건너뛴다. 걸어 놓고 아무 일도 안 하는 것이 가장 위험한 종류의
-// 거짓 안심이라, 필수 모드에서는 저장소가 열리지 않는다.
+// 거짓 안심이라, 필수 모드에서는 저장소가 열리지 않는다. 거절하기 전에 표를 만들지도 않는다.
 func TestRLSInertIsRefusedWhenRequired(t *testing.T) {
 	dsn := superDSN(t) // 슈퍼유저 - 정책을 건너뛴다
 	ctx := context.Background()
@@ -187,6 +188,25 @@ func TestRLSInertIsRefusedWhenRequired(t *testing.T) {
 	t.Setenv(decision.RequireEnv, "1")
 	if _, err := decision.NewPgJudgmentStore(ctx, dsn, "acme"); err == nil {
 		t.Fatalf("%s=1 인데 무력한 연결로 저장소가 열렸다", decision.RequireEnv)
+	}
+
+	admin, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	schema := "pqcaton_l4_" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	if _, err := admin.Exec(ctx, `CREATE SCHEMA `+schema); err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Exec(ctx, `DROP SCHEMA `+schema+` CASCADE`) //nolint:errcheck
+	empty := dsn + map[bool]string{true: "&", false: "?"}[strings.Contains(dsn, "?")] + "search_path=" + schema
+	if _, err := decision.NewPgJudgmentStore(ctx, empty, "acme"); !errors.Is(err, decision.ErrRLSInert) {
+		t.Fatalf("빈 스키마: %v", err)
+	}
+	var n int
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM pg_class WHERE relnamespace = $1::regnamespace`, schema).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("거절하면서 만든 것이 %d개: %v", n, err)
 	}
 }
 

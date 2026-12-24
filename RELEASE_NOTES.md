@@ -57,7 +57,7 @@ type, because writing CSV and JSON by hand is the most inconvenient place now.
 | Organizations · users · permissions | Control plane | Several people |
 | Judgment history · drift · alerts | Control plane | Time |
 
-**Connection information is on the screen from v0.24.0.** 03 Observation edits the workspace's `hosts.csv` (owner-only), and a password
+**Connection information is on the screen from v0.24.0.** The observation screen (01 now, 03 up to v0.33.0) edits the workspace's `hosts.csv` (owner-only), and a password
 written there stays in that file and its backups. The Ansible inventory for a run exists only while it runs. The upstream principle that the
 pqcota inventory keeps no access secrets (§1.5) stays, and pqcaton puts no access information in that inventory.
 
@@ -68,9 +68,72 @@ Not a direction but **a boundary**, written so nobody waits for them.
 | Not built | Instead |
 |---|---|
 | **The collectors themselves** | The operator takes pqcota-discovery's collectors. The screen only runs them with the operator's Ansible |
-| **Applying changes** | The screen only makes playbooks with the upstream generator and does not apply them to production machines. The operator's Ansible applies them |
+| **Applying changes** | The screen only runs the L2 playbooks the upstream generator made, with the operator's Ansible and after a separate confirmation; there is no remote execution engine of our own. Activating and rolling back are the operator's job |
 | **Automatic judgment**: "this is dangerous, change it" | It structures what is to be judged; **people finalize** ([§3.1](https://github.com/randyinthedev-hash/pqcota/blob/v0.9.1/docs/regulation.md)) |
 | **Machine-finalizing UNOBSERVED** | Whether something exists but was not seen, or is already gone, only people know |
+
+---
+
+## v0.44.1 (not yet released): the re-review of exclusions and the restore preview are corrected, and the documents match what the commands do
+
+**Goal**: fix what a comparison of the commands and the documents up to v0.44.0, from the beginning, found not to agree. Four are defects in the
+code and the rest are in the documents. There are no new features.
+
+### What changes for the receiving side
+
+- **pqcota: v0.29.0**, unchanged ([version table](docs/compatibility.md)). The tables of the record store do not change.
+- **The result of `pqcaton-scope review -judgments` changes.** It now looks at the approval of the exclusion rule. The rule records in a ledger
+  written by v0.44.0 or earlier do not say whether the rule was added or withdrawn, so all of them come up once as "cannot be told"
+  (`approval_unverifiable`). Opening the same layer files with `pqcaton-scope open` without `-base` and finalizing clears them
+  ([procedure](docs/journey.md#looking-at-exclusion-approvals-again)).
+- **The rows an asset-scope finalization writes to the ledger carry a kind** (`scope-added`, `scope-removed`). A rule withdrawn without a
+  conclusion leaves a row too. Receipts of sessions already finalized stay valid, and closing them again says already finalized.
+- **A rule without a `node` condition and with a `/` in the runtime or library cell gets a new identity** (a JSON array starting with `rule/v1:`). Other rules keep theirs.
+- **An asset-scope session opened by v0.44.0 or earlier and not finalized yet may have to be opened again.** It is refused when any of its rules
+  without a `node` condition has a `/` in the runtime, the library or the app key (the app key `/usr/sbin/sshd` is a common case): the old session does not tell that rule from one that differs only in where a cell ends, so
+  a change may be missing from it. Run `pqcaton-scope open` on the same layer files again and record the conclusions there. Sessions already
+  finalized are not affected.
+- **Library**: `scope.Excluded` gains `Rule`, and `scope.Review` finds the approval by `Rule` instead of `Subject()`. Code that builds
+  `Excluded` itself must fill in `Rule`. The reason codes `ReasonWithdrawn` and `ReasonUnverifiable`, and `decision.RecordScopeAdded` and
+  `RecordScopeRemoved`, are new. A session (`scope.Session`) records the version of its rule identities as `rule_id_format`, and finalizing
+  (`Finalize`, `Outputs`) and `SaveJudgments` refuse the earlier sessions above with `scope.ErrRuleIdentity`.
+
+### What was fixed
+
+- **The re-review of exclusions did not find the approvals of the scope finalization.** This is `pqcaton-scope review` with `-judgments`, from
+  v0.3.0 up to v0.44.0. Finalizing recorded the approval by rule, and the re-review looked for it by asset. An exclusion approved a moment
+  ago came up as never approved; and when the same ledger held an ordinary judgment of the asset, an exclusion nobody approved was left out as
+  approved. The re-review only lists, so policies and finalized results were not wrong.
+- **Two rules that differ only in where one cell ends were taken for the same rule**, from v0.3.0: for example library `libcrypto.so.3/` with app
+  key `usr/bin/x`, and library `libcrypto.so.3` with app key `/usr/bin/x`. Replacing one with the other did not come up as a change and was
+  finalized without approval, and the ledger could not tell the approval of one from the other. It happens only when one of
+  the two has no `node` condition and a `/` in the runtime or library cell. Their identities now differ, and when only a record of v0.44.0 or earlier exists it "cannot be told".
+- **With `PQCATON_REQUIRE_RLS=1`, opening a store as a superuser or a `BYPASSRLS` role was refused only after tables had been created or
+  changed.** So `prepare-store` of v0.42.0 to v0.44.0 could report a failure with the conversion already done. The conversion itself is
+  complete and there is nothing to undo. It is now refused before anything changes. To convert a store of v0.41.0 or earlier, leave the
+  value out for that one run ([environment variables](docs/environment-variables.md)).
+- **`restore-history -dry-run` could touch the schema of the record store**, from v0.40.0. With the table owner's connection it created missing
+  tables and set the row level security policies again. It wrote no records and nothing to the history. It now opens the store read only
+  and, when a table is missing, stops and points to `prepare-store`.
+- **Documents**: following the first four of these as written failed or left something out.
+  - The rights to grant when upgrading straight from v0.41.0 or earlier to v0.44.0 left out the tables of the versions in between. **If you
+    upgraded that way with the notes and the guide of v0.44.0 and the writing role gets permission errors**, run the second SQL of "When
+    upgrading to v0.44.0" in the [journey](docs/journey.md).
+  - The `REVOKE` of "Closing the old records" left out five tables (`pqcaton_merge_commits`, `_processed_observations`,
+    `_policy_originals`, `_policy_activations`, `_finalizations`). **If you closed a store with that SQL**, run the corrected one again.
+  - `open` in "Running it once with commands" had no `-org acme`, so `close` refused the session.
+  - The lists of commands that read and write with `PQCATON_DSN` and `PQCOTA_DSN` left out `restore-history`, `remove-item`,
+    `cancel-removal` and others.
+  - Confidence, priority, expiry of judgments and judging edges are now split into what is implemented and what is future design. That nodes
+    outside the declared `scope` come up for mandatory judgment, that a replay of a past merge uses the policy and the reprocessing of today, and
+    that the re-review of exclusions only lists, now match what the commands do.
+  - The number of modules, the list of commands, the sample output of the demo and the roadmap's words on applying playbooks were corrected.
+- New cases IC-S36 to IC-S41, IC-W64 and IC-MG186 to IC-MG188.
+
+### Good to know
+
+- **If an approved rule later drops a newly observed asset, that is not announced separately**, because an approval belongs to the rule.
+  `pqcaton-scope review` names every dropped asset, so check them there.
 
 ---
 

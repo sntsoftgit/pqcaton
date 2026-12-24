@@ -457,6 +457,16 @@ func openPg(ctx context.Context, dsn string, o org.ID, readOnly bool) (*PgStore,
 	if err != nil {
 		return nil, err
 	}
+	// **롤을 먼저 본다.** 표를 만들거나 고친 뒤에 거절하면 명령은 실패했는데 저장소는 바뀌어 있다.
+	bypass, err := bypassesRLS(ctx, pool)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	if bypass && decision.RequireRLS() {
+		pool.Close()
+		return nil, fmt.Errorf("%w — refusing to open because %s=1", decision.ErrRLSInert, decision.RequireEnv)
+	}
 	if readOnly {
 		missing, err := schemaMissing(ctx, pool)
 		if old, lerr := oldSchemaOf(ctx, pool); lerr == nil && old.any() {
@@ -473,17 +483,19 @@ func openPg(ctx context.Context, dsn string, o org.ID, readOnly bool) (*PgStore,
 		pool.Close()
 		return nil, err
 	}
-	var bypass bool
-	if err := pool.QueryRow(ctx,
-		`SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&bypass); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("checking the role: %w", err)
-	}
-	if bypass && decision.RequireRLS() {
-		pool.Close()
-		return nil, fmt.Errorf("%w — refusing to open because %s=1", decision.ErrRLSInert, decision.RequireEnv)
-	}
 	return &PgStore{pool: pool, org: o, rls: !bypass}, nil
+}
+
+// bypassesRLS — 지금 롤이 행 수준 보안을 건너뛰는가(슈퍼유저 · BYPASSRLS).
+func bypassesRLS(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) (bool, error) {
+	var bypass bool
+	if err := q.QueryRow(ctx,
+		`SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&bypass); err != nil {
+		return false, fmt.Errorf("checking the role: %w", err)
+	}
+	return bypass, nil
 }
 
 func (p *PgStore) Close()          { p.pool.Close() }

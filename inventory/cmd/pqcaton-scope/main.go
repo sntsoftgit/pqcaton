@@ -53,8 +53,12 @@ const usage = `usage:
         Without -o the CSV goes to stdout and nothing else is written; -judgments then is refused
 
   pqcaton-scope review <policy.csv> <results-dir> [-judgments <file>] [-org <name>] [-ttl <days>]
-        Name the assets the policy dropped, and raise again only the ones whose approval
-        is missing or stale. An exclusion is not a permanent exemption
+        Name the assets the policy dropped with the rule that dropped them, and list again only
+        the ones whose rule has no valid approval in the ledger that close wrote: never approved,
+        stale, withdrawn, or recorded by v0.44.0 or earlier, which does not say whether the rule was
+        added or withdrawn. A judgment of the asset itself is not an approval of the exclusion. To
+        renew approvals, open the same layers without -base (every rule comes up) and close with
+        -judgments. It only lists: nothing is written. An exclusion is not a permanent exemption
 
   To work through a screen instead, use pqcaton-ui - same files, same gate.`
 
@@ -241,7 +245,7 @@ func closeToFile(path, judgmentPath, orgName, out, stateDir string) error {
 		fmt.Fprintf(os.Stderr, "layer %s: %d judged in one batch\n", layer, n)
 	}
 	if withJudg {
-		fmt.Fprintf(os.Stderr, "%d judgments appended to %s (append-only)\n", written.Judged, judgmentPath)
+		fmt.Fprintf(os.Stderr, "%d records appended to %s (append-only)\n", written.Judged, judgmentPath)
 	}
 	fmt.Fprintf(os.Stderr, "finalized: %d rules written to %s — not in force yet. Activate it with:\n  %s\n",
 		len(written.Result.Policy.Rules), out, activateCommand(out, path, orgName, stateDir))
@@ -312,7 +316,7 @@ func review(policyPath, dir, judgmentPath, orgName string, ttl int64) error {
 	}
 	// **뺀 것을 이름으로 낸다.** pqcota는 수만 세지만, 사고 뒤에 답하려면 이름이 있어야 한다.
 	for _, e := range ex {
-		fmt.Fprintf(os.Stderr, "   dropped: %s (%s)\n", e.Subject(), evidenceOrUnknown(e.Evidence))
+		fmt.Fprintf(os.Stderr, "   dropped: %s (%s) by %s\n", e.Subject(), evidenceOrUnknown(e.Evidence), e.Rule)
 	}
 	// **왜 다시 보라는지 알린다.** JSON에는 코드가 담기므로(화면이 그 말로 그린다),
 	// 사람이 읽는 줄은 여기서 낸다.

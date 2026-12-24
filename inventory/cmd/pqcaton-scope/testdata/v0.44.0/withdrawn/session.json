@@ -1,0 +1,22 @@
+{
+  "_how_to_read": "Write one conclusion per layer under layer_decisions and every rule in that layer is judged at once (recommended). Use a change's own conclusion only for exceptions. Fill in reviewer and signature (both are required; blank or spaces only is empty), then feed this to `pqcaton-scope close`. A change marked reason_required is not finalized without a conclusion.",
+  "org": "acme",
+  "session_id": "9db336e2-8377-441a-a351-5eb6aa47c260",
+  "reviewer": "kim",
+  "signature": "ok",
+  "layer_decisions": {
+    "(removed)": ""
+  },
+  "changes": [
+    {
+      "id": "exclude:openssl/libcrypto*/*",
+      "layer": "(removed)",
+      "change": "removed",
+      "rule": "exclude:openssl/libcrypto*/*",
+      "note": "distro",
+      "reason_required": false,
+      "conclusion": ""
+    }
+  ],
+  "policy_on_finalize": null
+}

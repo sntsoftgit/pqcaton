@@ -59,7 +59,7 @@ flowchart TB
 
 | | |
 |---|---|
-| **`4 → pqcaton`** | 이 리포는 pqcota가 쌓은 것을 **읽기만** 합니다. 관측을 다시 하지 않습니다 |
+| **`4 → pqcaton`** | 이 리포는 pqcota가 쌓은 것을 **읽습니다.** 관측을 다시 하지 않습니다. pqcota 이력에 쓰는 명령은 잃은 이력을 복원하는 [`restore-history`](#pqcota-이력을-잃었을-때) 하나입니다 |
 | **`손으로 쓴 계획`** | pqcaton이 없어도 파이프라인은 끊기지 않습니다. **없으면 사람이 매번 씁니다** |
 | **`9 ⇢ pqcaton`** | 재관측은 3번으로, **근거가 바뀐 판정만** 리뷰 큐로 갑니다. 돌아오는 경로가 둘로 나뉩니다 |
 
@@ -104,7 +104,7 @@ flowchart TB
 | [`pqcaton-scope open`](../inventory/cmd/pqcaton-scope) | 계층을 겹쳐 **바뀐 규칙만** 승인 대상으로 올립니다 | 계층 CSV 여럿 · `-base` 현재 정책 | 스코프 세션(바뀐 규칙만) |
 | `pqcaton-scope close` | 승인을 확인하고 **정책을 배포 형태로** 만듭니다 | 사람이 채운 스코프 세션 | **`asset-scope.csv`** · 판정 원장 |
 | `pqcaton-decide activate-scope` | 확정한 정책을 **활성 정책**으로 기록합니다. 대조와 판정이 읽을 때 적용합니다(v0.44.0부터) | `asset-scope.csv` · 확정한 스코프 세션 | 기록 저장소의 활성화 기록 |
-| `pqcaton-scope review` | 빼 둔 자산을 **이름으로** 다시 리뷰에 올립니다 | 정책 CSV · 관측 결과 | 다시 볼 제외분(승인 없음·만료) |
+| `pqcaton-scope review` | 빼 둔 자산과 뺀 규칙을 **이름으로** 알리고, 유효한 승인이 없는 것의 목록을 냅니다. 리뷰 큐에 넣거나 파일에 쓰지 않습니다 | 정책 CSV · 관측 결과 · 스코프 확정이 쓴 판정 원장(`-judgments`) | 다시 볼 제외분(승인 없음 · 만료 · 철회 · 확인할 수 없음) |
 | [`pqcaton-report`](../inventory/cmd/pqcaton-report) | 여러 노드의 관측을 선언과 **대조해 보여 줍니다** | 관측 결과 · 선언 | 콘솔 리포트 · 토폴로지 DOT |
 | [`pqcaton-decide open`](../inventory/cmd/pqcaton-decide) | 대조 결과에서 **사람이 판정할 것만** 골라 냅니다 | 선언 · **관측 결과**(`-results`) | 리뷰 세션(판정 대상) |
 | `pqcaton-decide open` *(지름길)* | **명령을 실행한 그 기계 자신**을 스캔해 같은 일을 합니다 | 선언 CSV | 리뷰 세션 |
@@ -165,8 +165,8 @@ Grant이고, 평가·개발·테스트는 규모 제한도 없습니다([라이�
 | **Go** | 두 리포를 빌드합니다. `make`가 라이선스 · 문구 · 문체 · 케이스 · 서식 관문 → 빌드 → 테스트를 차례로 실행합니다 |
 | **Ansible** | collector 반입·실행·회수를 pqcota의 참조 플레이북이 합니다. **자체 원격 실행 엔진을 두지 않습니다** |
 
-> **이 리포만으로는 아무것도 못 합니다.** 관측이 없으면 대조할 것이 없기 때문입니다.
-> 반대는 성립합니다. **pqcota만으로도 전 과정을 끝낼 수 있습니다.**
+> **여러 노드를 대조하려면 pqcota의 관측이 있어야 합니다.** 이 리포만으로 되는 것은 명령을 실행한 기계 하나를 스캔하는
+> [체험](#명령으로-한-바퀴)까지입니다. 반대쪽은 제약이 없습니다. **pqcota만으로도 전 과정을 끝낼 수 있습니다.**
 
 ---
 
@@ -187,7 +187,7 @@ declaration.json     scope · nodes · assets · edges
 
 | | 무엇을 적나 |
 |---|---|
-| **`scope`** | 어느 노드를 볼 것인가. 여기 없는 노드는 관측돼도 적재되지 않습니다(§1.4) |
+| **`scope`** | 어느 노드를 볼 것인가(§1.4). 여기 없는 노드의 결과가 결과 폴더에 있으면 버리지 않고 `UNDECLARED`로 대조하며, 필수 판정에 오릅니다 |
 | **`nodes`** | 노드↔IP. 관측에 기록된 IP를 이 이름과 잇는 근거입니다(§1.4) |
 | **`assets`** | 그 노드에서 쓴다고 아는 암호 런타임·컴포넌트 |
 | **`edges`** | 그 노드가 어디와 어떻게 통신한다고 아는가 |
@@ -278,9 +278,9 @@ pqcaton-report <results-dir> <declaration.json> [topology.dot]
 | **UNDECLARED** | 관측만 | AUTO | **조직이 모르는 통신**입니다. 이 도구가 주는 첫 번째 쓸모입니다 |
 | **UNOBSERVED** | 선언만 | **MANUAL** | 실재하는데 못 본 것인지, 이미 없어진 것인지 사람만 압니다. **기계가 확정하지 않습니다** |
 
-신뢰도(`confidence`)는 관측 빈도·기간·선언 신선도·소스 일치도·`evidence_strength`로
-정해집니다(§3.5). `inferred-low`는 상한을 낮춥니다. **약한 근거가 높은 신뢰도로 올라가지
-못하게** 막는 자리입니다.
+신뢰도(`confidence`)는 지금 **대조 상태와 `evidence_strength`** 둘로 정해집니다([설계 §1.2](developers.ko.md#12-confidence-스코어링-35)).
+`inferred-low`는 값을 크게 낮춥니다. **약한 근거가 높은 신뢰도로 올라가지 못하게** 막는 자리입니다. 관측 빈도 · 기간 · 선언
+신선도 · 소스 일치도는 아직 넣지 않았고, 향후 설계입니다.
 
 산출은 둘입니다: **3-상태 뷰**와 **거버넌스 토폴로지**(DOT). 토폴로지는 색으로 양자내성
 등급을, 선으로 대조 상태를 나타냅니다. 정직성 규정을 그래프 문법으로 강제합니다([인벤토리 설계 §6.2](https://github.com/randyinthedev-hash/pqcota/blob/v0.9.1/inventory/design.md)).
@@ -313,9 +313,12 @@ pqcaton-decide delta j.jsonl declaration.json -results results/ -org acme   # �
 
 | 리뷰 큐 | |
 |---|---|
-| **자동통과 후보** | CONFIRMED + 고신뢰 + 저위험 → 일괄 승인 묶음. **승인은 사람이 합니다** |
-| **필수 개별 리뷰** | UNDECLARED(최우선) · 신뢰도 낮은 UNOBSERVED · 레거시를 건드려야 하는 것 · 바꾸면 상대가 깨지는 엣지 |
-| 우선순위 | 위험도 × 영향 범위 × 데이터민감도 |
+| **자동통과 후보** | CONFIRMED이고 신뢰도 0.8 이상 → 일괄 승인 묶음. **승인은 사람이 합니다** |
+| **필수 판정** | UNDECLARED(최우선) · UNOBSERVED 전부 · 관리 여부를 확인할 수 없는 CONFIRMED |
+| **선택 판정** | 신뢰도 0.8 미만인 CONFIRMED. 큐에 오르지만 판정하지 않아도 확정됩니다 |
+| 우선순위 | 상태로 정한 고정값입니다(3 · 2 · 1). 위험도 × 영향 범위 × 데이터민감도는 향후 설계입니다 |
+
+**판정 큐에는 암호 자산만 오릅니다.** 통신(엣지)의 대조 결과는 보고서와 토폴로지에서 봅니다.
 
 ```mermaid
 stateDiagram-v2
@@ -325,11 +328,10 @@ stateDiagram-v2
     finalized --> [*]
 ```
 
-**리뷰 단위는 정책이 기본입니다**(§3.4). 버전×링크모드, JDK×provider 같은 정책 템플릿이 리뷰
-대상이고 동종 자산은 일괄로 갑니다. 개별 격리는 예외로 둡니다. 정책 예외·고위험·UNDECLARED 엣지만
-엣지 단위로 봅니다. **수천 대를 한 건씩 보는 리뷰는 끝나지 않습니다.**
+**리뷰 단위는 정책이 기본입니다**(§3.4). 같은 정책으로 묶인 동종 자산은 일괄로 판정하고, 예외인 자산만 항목마다 결론을
+답니다. **수천 대를 한 건씩 보는 리뷰는 끝나지 않습니다.** 정책 예외나 고위험 통신을 엣지마다 판정하는 것은 향후 설계입니다.
 
-판정은 **엣지 상태가 아니라 사람의 결론**이라, 재수집으로 관측이 바뀌어도 대상에 붙어 남습니다.
+판정은 **대조 상태가 아니라 사람의 결론**이라, 재수집으로 관측이 바뀌어도 대상에 붙어 남습니다.
 `BasisHash`가 근거를 추적하고, **근거가 실질적으로 바뀌면 그 판정만** 재검토 플래그를 답니다.
 `delta`가 그것을 골라 줍니다. 관측이 그대로면 몇 번을 돌려도 다시 볼 것이 없다고 알려 줍니다.
 
@@ -363,8 +365,8 @@ stateDiagram-v2
 | | |
 |---|---|
 | **재관측 → 델타 리뷰**(`pqcaton-decide delta`) | 근거가 바뀐 판정만 다시 봅니다. **전면 재리뷰가 아닙니다** |
-| **오래된 판정 만료** | 오래된 판정은 신뢰도가 깎이고 주기적으로 다시 확인합니다 |
-| **제외분 재검토**(`pqcaton-scope review`) | "이 자산은 안 본다"는 제외는 영구 면제가 아닙니다. 주기적으로 다시 훑어 **빼 둔 사이 위험해진 것**을 리뷰 큐로 올립니다([설계 §1.6](developers.ko.md#16-자산-스코프-거버넌스)) |
+| **오래된 판정 만료** | **자산 스코프의 제외 승인에만 유효기간이 있습니다**(`pqcaton-scope review`, 기본 180일). 자산의 판정은 시간이 지나도 저절로 만료되지 않고, `delta`는 근거가 바뀐 것만 고릅니다. 판정의 주기 재확인은 향후 설계입니다 |
+| **제외분 재검토**(`pqcaton-scope review`) | "이 자산은 안 본다"는 제외는 영구 면제가 아닙니다. 주기적으로 돌려 **제외한 자산 가운데 유효한 승인이 없는 것**의 목록을 받습니다. 목록을 낼 뿐 리뷰 큐에 넣지 않습니다([제외 승인을 다시 보기](#제외-승인을-다시-보기)) |
 | **판정 이력** | 누가·언제·무엇을 근거로 정했는지가 append-only로 남습니다. 사고 뒤에 답해야 하는 것이 이것입니다 |
 
 ---
@@ -378,7 +380,7 @@ stateDiagram-v2
 ```bash
 umask 022
 printf 'node,runtime,component\nlocal,openssl,libssl\nlocal,jca,jca-provider-chain\n' > decl.csv
-./bin/pqcaton-decide open decl.csv local > session.json
+./bin/pqcaton-decide open decl.csv local -org acme > session.json
 ```
 
 `umask 022`가 필요한 까닭은 `close`가 다른 사용자가 쓸 수 있는 세션 파일을 거절하기 때문입니다(Ubuntu의 기본 umask 002로는
@@ -474,6 +476,51 @@ PY
   이 기록은 바뀌지 않습니다. v0.43.0까지의 확정과 `PQCATON_DSN` 없이 한 확정에는 이 기록이 없습니다.
 - 메모나 서식만 다른 파일도 새 활성화로 적지만, 머지와 세션은 그대로입니다.
 - 과거 머지를 옛 정책으로 다시 보려면 보고서가 적어 준 지문을 줍니다: `pqcaton-report -merged -at <순번> -policy <지문>`.
+
+#### 제외 승인을 다시 보기
+
+`pqcaton-scope review`는 정책이 뺀 자산마다 **실제로 뺀 규칙**을 찾고, 스코프 확정이 쓴 판정 원장에서 그 규칙의 마지막 기록을
+봅니다(v0.44.1부터).
+
+```bash
+./bin/pqcaton-scope review asset-scope.csv results/ -judgments scope-judgments.jsonl -org acme
+```
+
+| 그 규칙의 마지막 기록 | 결과 |
+|---|---|
+| 유효기간(`-ttl`, 기본 180일) 안의 제외 승인 | 목록에 올리지 않습니다 |
+| 유효기간을 넘긴 제외 승인 | 승인 만료(`approval_stale`) |
+| 철회 | 유효한 승인 없음(`approval_withdrawn`) |
+| 없음. 그 자산의 판정만 있을 때도 같습니다 | 승인 없음(`never_judged`) |
+| v0.44.0까지의 기록 | 확인할 수 없음(`approval_unverifiable`). 추가를 승인한 것인지 철회한 것인지 적혀 있지 않습니다. 런타임이나 라이브러리 칸에 `/`가 든 규칙은 어느 규칙의 기록인지도 알 수 없습니다 |
+
+승인을 갱신할 때와 규칙을 바꿀 때는 여는 방법이 다릅니다.
+
+**규칙은 그대로 두고 승인만 갱신할 때**는 지금과 같은 계층 파일을 `-base` **없이** 엽니다. 모든 규칙이 다시 승인 대상으로 오릅니다.
+`-base`를 주면 바뀐 규칙이 없어 올라오는 것도 없습니다. 정책이 활성 정책과 같으므로 다시 활성화하지 않아도 됩니다.
+
+```bash
+./bin/pqcaton-scope open org.csv prod.csv -org acme > scope-renewal.json
+```
+
+**규칙을 더하거나 거둘 때**는 `-base`에 지금 쓰는 정책을 **반드시** 줍니다. 없으면 사라진 규칙을 알 수 없어 철회가 원장에 남지
+않습니다. 확정한 뒤 위의 `activate-scope`로 활성화합니다.
+
+```bash
+./bin/pqcaton-scope open org.csv prod.csv -base asset-scope.csv -org acme > scope-change.json
+```
+
+두 경우 모두 세션에 결론 · 승인자 · 서명을 적고, 같은 판정 원장에 확정합니다.
+
+```bash
+./bin/pqcaton-scope close scope-renewal.json -o asset-scope.csv -judgments scope-judgments.jsonl -org acme
+```
+
+- v0.44.0까지 쓴 승인은 처음 한 번 모두 「확인할 수 없음」으로 나옵니다. 위의 갱신을 한 번 하면 풀립니다.
+- v0.44.0까지의 판으로 열어 두고 확정하지 않은 세션은, `node` 조건이 없는 규칙의 런타임 · 라이브러리 · 앱 키에 `/`가 들어
+  있으면 `close`가 거절합니다. 같은 계층 파일로 다시 엽니다. 이미 확정한 세션은 상관없습니다.
+- 승인은 규칙에 답니다. 승인한 규칙이 나중에 새로 관측된 자산까지 빼도 따로 알리지 않습니다. 빠진 자산의 이름은 이 명령이 모두
+  적으므로 거기서 확인합니다.
 
 결과 폴더로 이미 연 세션의 입력은 사람이 새 회차를 열 때만 머지로 바뀝니다(v0.37.0부터). 먼저 흡수한 뒤 엽니다.
 
@@ -607,7 +654,7 @@ GRANT SELECT, INSERT ON pqcaton_merge_observation_fingerprints, pqcaton_merge_sn
 1. 같은 기록 저장소를 쓰는 **모든 조직**의 흡수 관련 명령 · 화면 · 예약 작업을 멈춥니다. 전환은 DB 전체에 한 번이고, 전환한 뒤에는
    v0.41.0 이하의 명령이 기록 저장소에 쓰지 못합니다.
 2. v0.42.0 명령을 설치하고, **v0.42.0의** `prepare-store`를 슈퍼유저의 연결이나, 머지 표를 소유하면서 `BYPASSRLS`인 롤의 연결로
-   돌립니다.
+   돌립니다. `PQCATON_REQUIRE_RLS=1`을 쓰면 그런 연결을 거절하므로, 이 명령 한 번만 그 값을 빼고 돌립니다.
 3. 명령 · 화면 · 예약 작업이 소유자가 아닌 롤로 쓰면, 그 롤에 장부 표의 권한을 줍니다(읽고 쓰는 계정은 `SELECT, INSERT`, 조회
    전용 계정은 `SELECT`만).
 4. 화면과 예약 작업도 v0.42.0 코어를 쓰는 판으로 올린 뒤에 다시 시작합니다.
@@ -635,7 +682,11 @@ GRANT SELECT, INSERT ON pqcaton_merge_commits TO pqcaton_app;
    읽지도 쓰지도 못합니다.
 2. v0.44.0 명령을 설치하고, **v0.44.0의** `prepare-store`를 머지 표 소유자의 연결로 돌립니다. v0.41.0 이하에서 바로 올리면
    v0.42.0의 전환도 함께 하므로 슈퍼유저의 연결이나, 소유자이면서 `BYPASSRLS`인 롤의 연결이 필요합니다.
-3. 소유자가 아닌 롤로 쓰면 그 롤에 새 표의 권한을 줍니다.
+   `PQCATON_REQUIRE_RLS=1`을 쓰면 그런 연결을 거절하므로, 그때는 이 명령 한 번만 그 값을 빼고 돌립니다. v0.44.0까지는 표를 바꾼
+   **뒤에** 거절했습니다. 명령이 실패했어도 전환은 끝나 있을 수 있으니, 그 값을 빼고 `prepare-store`를 다시 돌려 확인합니다.
+   v0.42.0 · v0.43.0에서 올릴 때는 `BYPASSRLS`가 없는 소유자로 돌리면 되고, 이 값을 뺄 필요가 없습니다.
+3. 소유자가 아닌 롤로 쓰면 그 롤에 새 표의 권한을 줍니다. **v0.41.0 이하에서 바로 올리면 건너뛴 판이 만든 표의 권한도 함께
+   줍니다.** 아래 두 번째 SQL에서 지금 판에 해당하는 줄을 모두 돌립니다.
 4. 조직마다 `reprocess`를 돌립니다. 먼저 `-dry-run`으로 몇 건을 처리하는지 봅니다.
 5. 「the originals are only in the pqcota history」인 관측이 있으면 그 조직의 `absorb`를 돌립니다. 원문을 채우고 이어서 재처리합니다.
 6. 지금 쓰는 자산 스코프 정책을 조직마다 한 번 활성 정책으로 적습니다. 정책을 쓰지 않으면 `-adopt <파일>` 자리에 `-adopt-none`을
@@ -653,6 +704,20 @@ GRANT SELECT, INSERT ON pqcaton_merge_commits TO pqcaton_app;
 GRANT SELECT, INSERT ON pqcaton_merge_processed_observations, pqcaton_merge_policy_originals,
   pqcaton_merge_policy_activations, pqcaton_merge_finalizations TO pqcaton_app;
 -- 조회 전용 롤에는 SELECT만 줍니다
+```
+
+v0.41.0 이하에서 바로 올릴 때만 더 돌리는 SQL입니다. 줄 끝의 판이 지금 쓰는 판과 같거나 더 새것이면 그 문장을 돌립니다. 이미 준
+권한을 다시 줘도 달라지는 것은 없습니다.
+
+```sql
+GRANT SELECT, INSERT ON pqcaton_merge_commits TO pqcaton_app;                      -- v0.41.0 이하에서 올릴 때
+GRANT SELECT, INSERT ON pqcaton_merge_observation_fingerprints,
+  pqcaton_merge_snapshot_originals_v2 TO pqcaton_app;                             -- v0.40.0 이하에서 올릴 때
+GRANT SELECT, INSERT ON pqcaton_merge_observations, pqcaton_merge_source_originals,
+  pqcaton_merge_snapshot_originals, pqcaton_merge_epoch_pairs TO pqcaton_app;     -- v0.39.0 이하에서 올릴 때
+GRANT SELECT, INSERT ON pqcaton_merge_absorb_exclusions TO pqcaton_app;           -- v0.36.0 이하에서 올릴 때
+GRANT USAGE ON SEQUENCE pqcaton_merge_absorb_exclusions_seq_seq TO pqcaton_app;   -- v0.36.0 이하에서 올릴 때
+-- 조회 전용 롤에는 표마다 SELECT만 주고, 시퀀스 권한은 주지 않습니다
 ```
 
 ```bash
@@ -695,12 +760,15 @@ v0.42.0부터 기록 저장소는 머지 기록을 더한 쓰기마다 장부에
   않습니다. `-at`으로 최신 순번을 재현하면서 `PQCOTA_DSN`이 있을 때만, 지금 머지를 만들어 견주려고 이력을 함께 읽습니다. 타임라인은
   이력을 읽지 않습니다.
 - 타임라인은 칸마다 재현의 식별과, 그 칸의 장부 줄마다 번호 · 종류 · 더한 행 수 · 기록 시각 · 대상(노드 · 관측 · 항목)을 보여 줍니다.
-- 재현은 그 순번까지 기록 저장소에 쓴 것만으로 만듭니다. pqcota 이력을 읽지 않으므로 흡수하지 않은 관측을 찾지 않고, 대상 노드는
+- 재현은 그 순번까지 기록 저장소에 쓴 것으로 만듭니다. **그 뒤의 기록이 드는 자리는 둘입니다**: 관리 · 제외를 정하는 정책과,
+  v0.43.0까지 흡수한 관측의 재처리입니다(아래 두 항목). pqcota 이력을 읽지 않으므로 흡수하지 않은 관측을 찾지 않고, 대상 노드는
   선언과 그 순번까지의 기록으로 정합니다. 그래서 최신 칸의 재현은 지금 머지와 다를 수 있습니다. 지금 머지는 이력으로 대상 노드를
   넓히거나 옛 통신 키를 옮기기 때문입니다. 최신 순번을 재현할 때 `PQCOTA_DSN`이 있으면 보고서가 지금 머지와 견주어 그 차이를
   알리고, 없으면 견주지 않았다고 적습니다. 재현한 뒤 다른 쓰기가 커밋돼 장부 순번이 달라졌으면 견주지 않고 두 순번을 알립니다.
-  새 최신 순번으로 다시 재현하면 됩니다.
-- 관리 · 제외는 지금 정책으로 정합니다. 그 뒤에 정책을 바꿨다면 그때와 다른 정책으로 본 머지입니다.
+  새 최신 순번으로 다시 재현하면 됩니다. `-policy`로 활성 정책이 아닌 정책을 골랐거나 `-transition`으로 재처리를
+  고정했을 때도 견주지 않습니다.
+- 관리 · 제외는 지금의 활성 정책으로 정합니다. 그 뒤에 정책을 바꿨다면 그때와 다른 정책으로 본 머지입니다. 전에 활성화한
+  정책으로 보려면 보고서가 찍는 정책 지문을 `-policy <지문>`으로 줍니다.
 - v0.43.0까지 흡수한 관측은 마지막 재처리의 결과로 읽고, 보고서가 그 순번을 적습니다. 나중에 또 재처리해도 같은 재현을 얻으려면
   `-transition <순번>`을 함께 줍니다. `0`은 재처리를 쓰지 않습니다(v0.44.0부터).
 - 재현한 보고서는 열람 전용입니다. 세션을 열거나 재검토 · 확정 · 제거의 기준으로 쓰지 못합니다.
@@ -805,11 +873,12 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO pqcaton_acme;
 
 ```sql
 REVOKE INSERT ON pqcaton_merge_absorb_exclusions, pqcaton_merge_absorbed_sources,
-  pqcaton_merge_absorptions, pqcaton_merge_detections, pqcaton_merge_processing,
-  pqcaton_merge_removals, pqcaton_merge_results, pqcaton_merge_run_sources,
-  pqcaton_merge_observations, pqcaton_merge_source_originals,
-  pqcaton_merge_snapshot_originals, pqcaton_merge_epoch_pairs,
-  pqcaton_merge_observation_fingerprints, pqcaton_merge_snapshot_originals_v2
+  pqcaton_merge_absorptions, pqcaton_merge_commits, pqcaton_merge_detections,
+  pqcaton_merge_epoch_pairs, pqcaton_merge_finalizations, pqcaton_merge_observation_fingerprints,
+  pqcaton_merge_observations, pqcaton_merge_policy_activations, pqcaton_merge_policy_originals,
+  pqcaton_merge_processed_observations, pqcaton_merge_processing, pqcaton_merge_removals,
+  pqcaton_merge_results, pqcaton_merge_run_sources, pqcaton_merge_snapshot_originals,
+  pqcaton_merge_snapshot_originals_v2, pqcaton_merge_source_originals
   FROM pqcaton_acme_old;
 REVOKE INSERT ON pqcota_judgments FROM pqcaton_acme_old;  -- 이 표를 쓰는 설치만
 ```
@@ -820,8 +889,25 @@ REVOKE INSERT ON pqcota_judgments FROM pqcaton_acme_old;  -- 이 표를 쓰는 �
 
 ```sql
 SELECT set_config('pqcaton.org', 'acme', false);
-SELECT count(*) FROM pqcaton_merge_absorptions WHERE org = 'acme';
-SELECT count(*) FROM pqcaton_merge_absorb_exclusions WHERE org = 'acme';
+SELECT 'absorb_exclusions' AS merge_table, count(*) FROM pqcaton_merge_absorb_exclusions WHERE org = 'acme'
+UNION ALL SELECT 'absorbed_sources', count(*) FROM pqcaton_merge_absorbed_sources WHERE org = 'acme'
+UNION ALL SELECT 'absorptions', count(*) FROM pqcaton_merge_absorptions WHERE org = 'acme'
+UNION ALL SELECT 'commits', count(*) FROM pqcaton_merge_commits WHERE org = 'acme'
+UNION ALL SELECT 'detections', count(*) FROM pqcaton_merge_detections WHERE org = 'acme'
+UNION ALL SELECT 'epoch_pairs', count(*) FROM pqcaton_merge_epoch_pairs WHERE org = 'acme'
+UNION ALL SELECT 'finalizations', count(*) FROM pqcaton_merge_finalizations WHERE org = 'acme'
+UNION ALL SELECT 'observation_fingerprints', count(*) FROM pqcaton_merge_observation_fingerprints WHERE org = 'acme'
+UNION ALL SELECT 'observations', count(*) FROM pqcaton_merge_observations WHERE org = 'acme'
+UNION ALL SELECT 'policy_activations', count(*) FROM pqcaton_merge_policy_activations WHERE org = 'acme'
+UNION ALL SELECT 'policy_originals', count(*) FROM pqcaton_merge_policy_originals WHERE org = 'acme'
+UNION ALL SELECT 'processed_observations', count(*) FROM pqcaton_merge_processed_observations WHERE org = 'acme'
+UNION ALL SELECT 'processing', count(*) FROM pqcaton_merge_processing WHERE org = 'acme'
+UNION ALL SELECT 'removals', count(*) FROM pqcaton_merge_removals WHERE org = 'acme'
+UNION ALL SELECT 'results', count(*) FROM pqcaton_merge_results WHERE org = 'acme'
+UNION ALL SELECT 'run_sources', count(*) FROM pqcaton_merge_run_sources WHERE org = 'acme'
+UNION ALL SELECT 'snapshot_originals', count(*) FROM pqcaton_merge_snapshot_originals WHERE org = 'acme'
+UNION ALL SELECT 'snapshot_originals_v2', count(*) FROM pqcaton_merge_snapshot_originals_v2 WHERE org = 'acme'
+UNION ALL SELECT 'source_originals', count(*) FROM pqcaton_merge_source_originals WHERE org = 'acme';
 SELECT count(*) FROM pqcota_judgments WHERE org = 'acme';  -- 이 표를 쓰는 설치만
 ```
 
@@ -832,10 +918,10 @@ SELECT count(*) FROM pqcota_judgments WHERE org = 'acme';  -- 이 표를 쓰는 
 | 관측 | pqcota | **끝**. 이 리포 밖입니다 |
 | 대조(3-상태 · 신뢰도 · 리뷰 큐 · 토폴로지) | [`pkg/inventory/reconcile`](../pkg/inventory/reconcile) | **끝** |
 | 리뷰-확정 상태기계 · 판정 영속 | [`pkg/inventory/decision`](../pkg/inventory/decision) | **끝** |
-| 실행 도구 | [`inventory/cmd`](../inventory/cmd) | **끝**. `pqcaton-report` · `pqcaton-decide` · `pqcaton-scope` · `pqcaton-ui` |
+| 실행 도구 | [`inventory/cmd`](../inventory/cmd) | **끝**. `pqcaton-report` · `pqcaton-decide` · `pqcaton-scope` · `pqcaton-collectors` |
 | 적용 | pqcota `provisioning` | **끝**. 이 리포 밖입니다 |
 | 자산 스코프 거버넌스(리뷰 · 감사 · 정책 상속) | [`pkg/inventory/scope`](../pkg/inventory/scope) · `pqcaton-scope` | **끝** |
-| 사람이 쓰는 화면 | [`pkg/inventory/ui`](https://github.com/sntsoftgit/pqcaton/tree/v0.33.0/pkg/inventory/ui) · `pqcaton-ui` | **끝**. 선언 · 암호 자산 스코프 · 대조 · 판정 · 인벤토리 조회 |
+| 사람이 쓰는 화면 | [`pkg/inventory/ui`](https://github.com/sntsoftgit/pqcaton/tree/v0.33.0/pkg/inventory/ui) · `pqcaton-ui`(v0.33.0까지. 그 뒤로는 화면 리포에 있습니다) | **끝**. 선언 · 암호 자산 스코프 · 대조 · 판정 · 인벤토리 조회 |
 
 **엔진도 화면도 모두 동작합니다.** [데모](../demo/README.ko.md)가 pqcota의 디스커버리 데모 위에 그대로 얹혀
 3-상태 대조와 거버넌스 토폴로지를 보여 줍니다.
