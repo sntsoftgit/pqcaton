@@ -74,14 +74,18 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
-## v0.44.1 (not yet released): the re-review of exclusions and the restore preview are corrected, and the documents match what the commands do
+## v0.44.1: The re-review of exclusions and the restore preview are corrected, and the documents match what the commands do (2026-12-24)
+
+**Apache-2.0 conversion: 2030-12-24** (four years from the release date)
 
 **Goal**: fix what a comparison of the commands and the documents up to v0.44.0, from the beginning, found not to agree. Four are defects in the
 code and the rest are in the documents. There are no new features.
 
 ### What changes for the receiving side
 
-- **pqcota: v0.29.0**, unchanged ([version table](docs/compatibility.md)). The tables of the record store do not change.
+- **pqcota: v0.29.0**, unchanged ([version table](docs/compatibility.md)). The tables of the record store are those of
+  v0.44.0, so coming from v0.44.0 there is nothing to convert. Coming straight from v0.43.0 or earlier, follow "When upgrading to v0.44.0" in the
+  [journey](docs/journey.md) with the commands of v0.44.1.
 - **The result of `pqcaton-scope review -judgments` changes.** It now looks at the approval of the exclusion rule. The rule records in a ledger
   written by v0.44.0 or earlier do not say whether the rule was added or withdrawn, so all of them come up once as "cannot be told"
   (`approval_unverifiable`). Opening the same layer files with `pqcaton-scope open` without `-base` and finalizing clears them
