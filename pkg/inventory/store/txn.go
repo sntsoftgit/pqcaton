@@ -31,6 +31,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -43,6 +45,8 @@ const (
 	statePreparing = "PREPARING"
 	statePrepared  = "PREPARED"
 )
+
+var hashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // 항목 종류.
 const (
@@ -138,11 +142,17 @@ func (e *RecoveryError) Error() string {
 	for _, p := range e.Problems {
 		fmt.Fprintf(&b, "\n  %s (%s): %s", p.Item.Path, p.Item.Kind, p.Why)
 	}
-	b.WriteString("\n  Nothing was changed. Run pqcaton-ui -recover-status to see the details.")
+	b.WriteString("\n  The files listed here were not changed. Run pqcaton-ui -recover-status to see the details.")
 	return b.String()
 }
 
 func (e *RecoveryError) Unwrap() error { return ErrNeedsRecovery }
+
+// itemOrder: 기록에 담는 차례(plan). 적용도 이 차례다.
+var itemOrder = map[string]int{ItemBackup: 1, ItemReplace: 2, ItemAppend: 3, ItemCreate: 4, ItemRemove: 5}
+
+// backupSuffix: 백업 파일의 이름은 바꿀 파일의 이름에 이것을 붙인 것이다.
+const backupSuffix = ".prev"
 
 // Do: 트랜잭션 하나를 끝까지 한다. 대상 디렉토리 잠금을 wait까지 기다려 잡고, 그 안에서 이 디렉토리에
 // 걸린 남은 기록을 먼저 복구한 뒤 쓴다. 세션에 묶인 저장과 확정은 Save와 Finalize를 쓴다.
@@ -211,7 +221,7 @@ func (s *State) plan(tx Tx) (*Record, error) {
 			return nil, err
 		}
 		if c.Backup && tg.Exists {
-			bk, err := s.Inspect(tg.Path + ".prev")
+			bk, err := s.Inspect(tg.Path + backupSuffix)
 			if err != nil {
 				return nil, err
 			}
@@ -262,6 +272,10 @@ func (s *State) plan(tx Tx) (*Record, error) {
 
 // run1: 기록 → 준비 → PREPARED → 적용 → 기록 삭제.
 func (s *State) run1(rec *Record, tx Tx) error {
+	// 읽을 때와 같은 검사를 쓰기 전에 한다. 여기를 지난 기록은 다시 읽을 때 손상으로 보이지 않는다.
+	if why := s.checkRecord(rec); why != "" {
+		return fmt.Errorf("store: this save cannot be recorded, nothing was written: %s", why)
+	}
 	s.setActive(rec.TxID, true)
 	defer s.setActive(rec.TxID, false)
 	if err := s.fault(FaultRecordPreparing, ""); err != nil {
@@ -312,7 +326,7 @@ func (s *State) prepareAll(rec *Record, tx Tx) error {
 		mode := filePerm
 		switch it.Kind {
 		case ItemBackup:
-			src := strings.TrimSuffix(s.abs(it.Path), ".prev")
+			src := strings.TrimSuffix(s.abs(it.Path), backupSuffix)
 			b, err := readExact(src, it.After)
 			if err != nil {
 				return err
@@ -452,7 +466,7 @@ func (s *State) applyAppend(txid string, it Item) (*Problem, error) {
 			return nil, err
 		}
 		size = fi.Size()
-		if size < it.BaseSize {
+		if it.BaseSize < 0 || size < it.BaseSize {
 			f.Close()
 			return prob("the ledger is shorter than when the transaction began")
 		}
@@ -477,7 +491,7 @@ func (s *State) applyAppend(txid string, it Item) (*Problem, error) {
 		return prob("the ledger has bytes after this transaction's entry that it did not write")
 	}
 	chunk, err := readExact(prep, it.After)
-	if err != nil {
+	if err != nil || int64(len(chunk)) != it.Length {
 		return prob("the prepared entry is missing or changed")
 	}
 	if !bytes.Equal(tail, chunk[:written]) {
@@ -618,35 +632,174 @@ func subset(dirs []string, allowed map[string]bool) bool {
 	return true
 }
 
-// Records: 남은 트랜잭션 기록. 만든 시각 순이다.
+// Records: 남은 트랜잭션 기록. 만든 시각 순이다. 하나라도 읽지 못하면 오류다. 저장과 복구는 이것을 먼저 부르므로 아무것도 적용하지 않고
+// 멈춘다.
 func (s *State) Records() ([]*Record, error) {
-	dir := filepath.Join(s.Dir, txnDir)
-	ents, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	recs, bad, err := s.scanRecords()
 	if err != nil {
 		return nil, err
 	}
+	if len(bad) > 0 {
+		return nil, bad[0].err
+	}
+	return recs, nil
+}
+
+// scanRecords: 읽은 기록(만든 시각 순)과 읽지 못한 기록(이름 순).
+func (s *State) scanRecords() ([]*Record, []UnreadableRecord, error) {
+	dir := filepath.Join(s.Dir, txnDir)
+	ents, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
 	var out []*Record
+	var bad []UnreadableRecord
 	for _, e := range ents {
 		name := e.Name()
 		if !strings.HasSuffix(name, ".json") || strings.HasPrefix(name, ".") {
 			continue
 		}
-		b, err := s.readPrivate(filepath.Join(dir, name))
+		p := filepath.Join(dir, name)
+		b, err := s.readPrivate(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, err // 훑는 사이에 끝난 기록이다. 손상이 아니다
+		}
 		if err != nil {
-			return nil, err
+			u := UnreadableRecord{Path: p, Reason: UnreadableFile, Why: err.Error(), err: err}
+			if fi, serr := os.Lstat(p); serr == nil {
+				u.Size = fi.Size()
+			}
+			bad = append(bad, u)
+			continue
 		}
-		var r Record
-		if err := json.Unmarshal(b, &r); err != nil || r.Format != txnFormat || !idPattern.MatchString(r.TxID) ||
-			name != r.TxID+".json" {
-			return nil, fmt.Errorf("%w: transaction record %s; keep a copy and run pqcaton-ui -recover-status", ErrDamaged, filepath.Join(dir, name))
+		r, reason, why := s.parseRecord(name, b)
+		if reason != "" {
+			bad = append(bad, UnreadableRecord{Path: p, Size: int64(len(b)), SHA256: Sum(b), Reason: reason, Why: why,
+				err: fmt.Errorf("%w: transaction record %s; keep a copy and run pqcaton-ui -recover-status", ErrDamaged, p)})
+			continue
 		}
-		out = append(out, &r)
+		out = append(out, r)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
-	return out, nil
+	return out, bad, nil
+}
+
+// parseRecord: 기록 하나를 해석한다. 못 하면 까닭의 코드와 정해진 문장을 준다. 해석 오류의 원문은 내용을 담으므로 쓰지 않는다.
+func (s *State) parseRecord(name string, b []byte) (*Record, string, string) {
+	var r Record
+	switch err := json.Unmarshal(b, &r); {
+	case err != nil:
+		return nil, UnreadableNotJSON, "the content is not a transaction record"
+	case r.Format != txnFormat:
+		return nil, UnreadableFormat, "the record format is not one this version knows"
+	case !idPattern.MatchString(r.TxID) || name != r.TxID+".json":
+		return nil, UnreadableName, "the file name does not match the transaction id inside"
+	}
+	if why := s.checkRecord(&r); why != "" {
+		return nil, UnreadableContent, why
+	}
+	return &r, "", ""
+}
+
+// checkRecord: 기록이 plan이 만드는 꼴인가. 아니면 까닭(정해진 문장, 기록의 값은 넣지 않는다)을 준다.
+//
+// 복구는 기록에 적힌 경로를 지우고 쓴다. 기록 하나를 적용하다 뒤에서 손상을 만나면 앞의 기록은 이미 적용된 뒤다. 그래서
+// 적용하기 전에 모든 기록을 여기서 가린다. 파일이 기록과 맞는지는 보지 않는다. 그것은 복구 필요(RecoveryError)다.
+func (s *State) checkRecord(r *Record) string {
+	if r.State != statePreparing && r.State != statePrepared {
+		return "the transaction state is not a known one"
+	}
+	if len(r.Items) == 0 {
+		return "the record lists no items"
+	}
+	var prepared []string
+	kinds := map[string]string{}  // 경로 → 종류
+	before := map[string]string{} // 바꿀 파일 → 적용 전 해시
+	rank := 0
+	for i, it := range r.Items {
+		if why := s.checkItem(r.TxID, it); why != "" {
+			return fmt.Sprintf("item %d: %s", i+1, why)
+		}
+		// 차례가 안전장치다. 새 이름을 다 만든 뒤에 옛 이름을 지워야, 만들지 못해 멈춰도 원본이 남는다.
+		if itemOrder[it.Kind] < rank {
+			return fmt.Sprintf("item %d: the items are out of order", i+1)
+		}
+		rank = itemOrder[it.Kind]
+		p := s.abs(it.Path)
+		// 한 파일은 한 항목만 바꾼다. 같은 파일을 두 번 지우는 것만 해가 없다(옮기기에서 옛 이름이 겹친 경우).
+		if k, ok := kinds[p]; ok && (k != ItemRemove || it.Kind != ItemRemove) {
+			return fmt.Sprintf("item %d: another item changes the same file", i+1)
+		}
+		kinds[p] = it.Kind
+		if it.Kind == ItemReplace {
+			before[p] = it.Before
+		}
+		if it.Prepared != "" {
+			prepared = append(prepared, it.Prepared)
+		}
+	}
+	// 백업은 같은 기록이 바꿀 파일의 지금 내용이다.
+	for i, it := range r.Items {
+		if it.Kind != ItemBackup {
+			continue
+		}
+		src, ok := strings.CutSuffix(s.abs(it.Path), backupSuffix)
+		if h, listed := before[src]; !ok || !listed || h != it.After {
+			return fmt.Sprintf("item %d: the backup does not match a file the record replaces", i+1)
+		}
+	}
+	// PREPARING을 걷을 때 이 목록의 파일을 지운다. 항목이 적은 준비 파일이 아닌 것이 섞이면 안 된다.
+	if !slices.Equal(prepared, r.Prepared) {
+		return "the list of prepared copies does not match the items"
+	}
+	return ""
+}
+
+func (s *State) checkItem(txid string, it Item) string {
+	switch it.Kind {
+	case ItemBackup, ItemReplace, ItemAppend, ItemCreate, ItemRemove:
+	default:
+		return "the kind is not a known one"
+	}
+	if it.Path == "" || (!filepath.IsAbs(it.Path) && !filepath.IsLocal(filepath.FromSlash(it.Path))) {
+		return "the path is missing or leaves the workspace"
+	}
+	if it.Before != "" && !hashPattern.MatchString(it.Before) {
+		return "the hash before is not a SHA-256"
+	}
+	// 만들기에 적용 전 해시가 있으면 있던 파일을 덮어쓰게 된다. 추가는 기준 길이와 그 해시로 본다.
+	if it.Before != "" && (it.Kind == ItemCreate || it.Kind == ItemAppend) {
+		return "a create or an append has no hash before"
+	}
+	if it.Kind == ItemRemove {
+		if it.Before == "" || it.After != "" || it.Prepared != "" {
+			return "a removal needs the hash before, and has no hash after and no prepared copy"
+		}
+	} else {
+		if !hashPattern.MatchString(it.After) {
+			return "the hash after is not a SHA-256"
+		}
+		if it.Prepared == "" || s.abs(it.Prepared) != PreparedPath(s.abs(it.Path), txid) {
+			return "the prepared copy is not the one next to the target"
+		}
+	}
+	if it.Kind == ItemAppend {
+		if it.BaseSize < 0 || it.Length < 0 {
+			return "a length is negative"
+		}
+		if !hashPattern.MatchString(it.BaseHash) {
+			return "the hash of the ledger before is not a SHA-256"
+		}
+		if (it.BaseSize == 0) != (it.BaseHash == Sum(nil)) || (it.Length == 0) != (it.After == Sum(nil)) {
+			return "a length of zero and the hash of nothing do not go together"
+		}
+	} else if it.BaseSize != 0 || it.BaseHash != "" || it.Length != 0 {
+		return "only an append carries lengths"
+	}
+	return ""
 }
 
 // CheckOrphans: 기록에 없는 준비 파일이 있으면 멈춘다. **지우지 않는다.** 누가 만든 것인지 가릴 수 없다.

@@ -74,6 +74,44 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
+## v0.44.2 (not yet released): the diagnostics can be read when a save is unfinished or a save record is damaged
+
+**Goal**: fix that the diagnostics failed just when recovery had stopped and they were needed
+([#17](https://github.com/sntsoftgit/pqcaton/issues/17)). With a save record whose structure is wrong, recovery now stops without applying anything.
+
+### What changes for the receiving side
+
+- **pqcota: v0.29.0**, unchanged ([version table](docs/compatibility.md)). The format of save records and the tables of the record store do not
+  change.
+- **Code that uses the library (`pkg/inventory/store`) itself**: when a save record cannot be read, `State.Status()` returns the filled report
+  **together with** an error. When `errors.Is(err, store.ErrUnreadableRecords)`, the report can be used as it is; with any other error it is
+  incomplete. The causes seen before (`ErrDamaged`, `ErrUnsafeFile`) can be told from the same error.
+- `Report` gains `Unreadable`: the path, size, SHA-256 and reason of each record that could not be read, and never its content. The reason codes
+  are `not_json`, `unknown_format`, `name_mismatch`, `invalid_content` and `file`. `invalid_content` is a record that is valid JSON but whose
+  state, items or their order, paths, hashes or lengths are not what a save writes. `file` is a file not opened because of a link, its owner or its permissions, or
+  one that could not be read; its SHA-256 is empty.
+- `State.Diagnostics()` and `ExportDiagnostics()` succeed when there are such records and carry the same in `unreadable` of the JSON. The list
+  is empty when there are none.
+
+### What was fixed
+
+- **The status and the diagnostics could not be read when a save that removes a file was left over**, from v0.24.0. With a single record of an
+  interrupted move or removal, `State.Status()` and `State.Diagnostics()` failed with `is a directory`, and the other records could not be seen
+  either. They tried to read a prepared copy, which a removal does not have. Recovery itself worked correctly, so no file was written wrong.
+- **One damaged save record hid the state of all the others**, from v0.21.0. A damaged record is still never guessed at, applied or removed.
+- **A save record with damaged values was read as a good one**, from v0.21.0. As long as it was valid JSON, a wrong state, item kind or length
+  went through, so recovery could apply another record made earlier before it stopped. A ledger length that was negative or larger than the
+  real one could crash the diagnostics and recovery. In the record of a move, a removal placed before the create, or a create with a hash
+  before, could make recovery remove the original or overwrite another file at the destination. The structure of
+  every record is now checked first, and nothing is applied when that of any record is wrong. When recovery stops because a file and its
+  record do not match, earlier items may already have been applied. Records
+  written normally by a save do not cause this.
+- **The recovery-needed error said "Nothing was changed" although earlier items could have been applied**, from v0.21.0. Recovery applies the
+  items in order and stops at the one that does not match. The message now says only that the files it lists were not changed.
+- New cases IC-W65 to IC-W70.
+
+---
+
 ## v0.44.1: The re-review of exclusions and the restore preview are corrected, and the documents match what the commands do (2026-12-24)
 
 **Apache-2.0 conversion: 2030-12-24** (four years from the release date)
