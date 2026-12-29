@@ -74,15 +74,18 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
-## v0.44.2 (not yet released): the diagnostics can be read when a save is unfinished or a save record is damaged
+## v0.44.2: The diagnostics can be read when a save is unfinished or a save record is damaged (2026-12-29)
+
+**Apache-2.0 conversion: 2030-12-29** (four years from the release date)
 
 **Goal**: fix that the diagnostics failed just when recovery had stopped and they were needed
 ([#17](https://github.com/sntsoftgit/pqcaton/issues/17)). With a save record whose structure is wrong, recovery now stops without applying anything.
 
 ### What changes for the receiving side
 
-- **pqcota: v0.29.0**, unchanged ([version table](docs/compatibility.md)). The format of save records and the tables of the record store do not
-  change.
+- **pqcota: v0.29.0**, unchanged ([version table](docs/compatibility.md)). The format of save records and the tables of the record store are
+  those of v0.44.1, so coming from v0.44.0 or later there is nothing to convert. Coming straight from v0.43.0 or earlier, follow "When upgrading
+  to v0.44.0" in the [journey](docs/journey.md) with the commands of v0.44.2.
 - **Code that uses the library (`pkg/inventory/store`) itself**: when a save record cannot be read, `State.Status()` returns the filled report
   **together with** an error. When `errors.Is(err, store.ErrUnreadableRecords)`, the report can be used as it is; with any other error it is
   incomplete. The causes seen before (`ErrDamaged`, `ErrUnsafeFile`) can be told from the same error.
@@ -102,13 +105,18 @@ Not a direction but **a boundary**, written so nobody waits for them.
 - **A save record with damaged values was read as a good one**, from v0.21.0. As long as it was valid JSON, a wrong state, item kind or length
   went through, so recovery could apply another record made earlier before it stopped. A ledger length that was negative or larger than the
   real one could crash the diagnostics and recovery. In the record of a move, a removal placed before the create, or a create with a hash
-  before, could make recovery remove the original or overwrite another file at the destination. The structure of
-  every record is now checked first, and nothing is applied when that of any record is wrong. When recovery stops because a file and its
-  record do not match, earlier items may already have been applied. Records
-  written normally by a save do not cause this.
+  before, could make recovery remove the original or overwrite another file at the destination. Records written normally by a save do not
+  cause this. The structure of every record is now checked first, and nothing is applied when that of any record is wrong.
 - **The recovery-needed error said "Nothing was changed" although earlier items could have been applied**, from v0.21.0. Recovery applies the
-  items in order and stops at the one that does not match. The message now says only that the files it lists were not changed.
+  items in order and stops at the one whose file and record do not match, so even with a record written normally earlier items may already have
+  been applied. That has not changed. The message now says only that the files it lists were not changed.
 - New cases IC-W65 to IC-W70.
+
+### Good to know
+
+- **A save record has no checksum of its whole content.** Damage that leaves values a save could have written cannot be told.
+- **`State.Status()` still fails when a target file has become a folder or cannot be read.** Damaged receipts and round markers are not in these
+  diagnostics either.
 
 ---
 
