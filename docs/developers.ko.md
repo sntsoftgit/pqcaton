@@ -327,7 +327,7 @@ L3는 조각을 놓고 활성화 명령과 재시작까지 실행합니다. 조�
    grep '^security.provider' "$JAVA_HOME/conf/security/java.security"
    ```
 
-2. **세션의 그 항목에 조각을 적습니다.** 화면이나 세션 파일의 `config_artifact`입니다. 원본의 마지막이 12번이면 이렇게 적습니다.
+2. **세션 파일의 그 항목에 조각을 적습니다.** 칸은 `config_artifact`입니다. 원본의 마지막이 12번이면 이렇게 적습니다.
 
    ```
    security.provider.13=org.bouncycastle.jce.provider.BouncyCastleProvider
@@ -336,7 +336,9 @@ L3는 조각을 놓고 활성화 명령과 재시작까지 실행합니다. 조�
    BouncyCastle 1.80보다 앞의 JAR이거나 다른 provider면 `provider_class`에도 등록할 클래스를 적습니다.
 3. **확인합니다.** `pqcaton-decide close`를 돌리면 등록 줄과, 관측한 목록에서 그 번호째에 있던 provider를 보이고 확인할 값을 알려 줍니다. 1번의
    원본과 견주어 맞으면 그 값을 `jca_place_confirmed`에 적고 다시 확정합니다. 조각이나 관측 목록이 바뀌면 다시 확인합니다.
-4. **재시작한 뒤 다시 관측해 등록을 확인합니다.** 적용이 성공했다는 것은 파일을 놓고 명령이 끝났다는 뜻이고, 등록됐다는 뜻은 아닙니다.
+4. **승인하고 플레이북을 생성합니다.** 생성한 플레이북에 2번에서 적은 줄이 그대로 있는지 봅니다. 상류 `pqcota-provision` v0.29.0은 조각이 맞아도
+   `takes over slot 2`라고 경고합니다. 이 경고는 기본 조각을 두고 하는 말이므로, 플레이북에 적은 줄이 있으면 넘어가도 됩니다.
+5. **재시작한 뒤 다시 관측해 등록을 확인합니다.** 적용이 성공했다는 것은 파일을 놓고 명령이 끝났다는 뜻이고, 등록됐다는 뜻은 아닙니다.
 
 보이는 provider는 **추정입니다.** 관측은 실행 중인 순서를 읽을 뿐 설정 번호를 알지 못하고, 앱이 앞자리에 provider를 더했을 수도 있습니다.
 
@@ -346,5 +348,5 @@ L3는 조각을 놓고 활성화 명령과 재시작까지 실행합니다. 조�
 jq -r '.actions[] | select(.cryptoRuntime == "CRYPTO_RUNTIME_JCA" and .kind == "REMEDIATION_KIND_PROVIDER_INJECT" and .automationLevel != "DEPLOY_AUTOMATION_LEVEL_L1_STAGE_ONLY" and .automationLevel != "DEPLOY_AUTOMATION_LEVEL_L2_STAGE_INSTALL" and .providerClass == null) | .targetNodeId + " " + .id' plan.json
 ```
 
-새 세션을 열어 위 순서로 확정하고, 승인하고, 플레이북을 다시 생성합니다. **이미 적용했으면** 그때의 되돌리기 플레이북을 돌리고 앱을
+`pqcaton-decide open`으로 새 세션을 열어 위 순서로 확정하고, 승인하고, 플레이북을 다시 생성합니다. **이미 적용했으면** 그때의 되돌리기 플레이북을 돌리고 앱을
 재시작한 뒤에 합니다. 되돌리기 플레이북은 앞 판의 것도 쓸 수 있습니다.

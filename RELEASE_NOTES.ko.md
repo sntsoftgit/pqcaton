@@ -81,10 +81,25 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
 
 ---
 
-## v0.45.0 (발행 전)
+## v0.45.0: 섞인 협상을 모두 보이고, L3의 JCA provider 주입을 확인받고, 일반 계정의 JVM을 관측함 (2026-12-30)
+
+**Apache-2.0 전환: 2030-12-30** (발행일부터 4년)
+
+**목표**: 실제 JVM과 통신을 관측하고 적용하다 찾은 결함 셋을 고칩니다. PQC와 고전이 섞인 통신이 PQC로만 보이던 것
+([#18](https://github.com/sntsoftgit/pqcaton/issues/18)), L3로 JCA provider를 주입하면 기존 provider가 사라지던 것
+([#19](https://github.com/sntsoftgit/pqcaton/issues/19)), 일반 계정으로 도는 JVM에서 실행 중인 provider를 읽지 못하던 것
+([#20](https://github.com/sntsoftgit/pqcaton/issues/20))입니다.
 
 ### 받는 쪽이 달라지는 것
 
+- **함께 쓰는 pqcota: v0.29.0** 그대로입니다([판별 표](docs/compatibility.ko.md)). 기록 저장소의 표는 v0.44.2와 같아서, v0.44.0 이후에서
+  올리면 전환할 것이 없습니다. v0.43.0 이하에서 바로 올리면 [여정](docs/journey.ko.md)의 「v0.44.0으로 올릴 때」를 v0.45.0의 명령으로
+  따릅니다.
+- **검토 화면은 v0.45.0 코어를 쓰는 판으로 올려야 고쳐집니다.** 명령만 올리고 v0.44.2 이하의 코어를 쓰는 화면을 그대로 쓰면 아래와 같습니다.
+  - **그 화면에서는 JCA provider 주입을 L3로 확정하거나 실행하지 않습니다.** 조각과 자리를 확인하지 않습니다. v0.45.0으로 연 세션도 확인 없이
+    확정합니다.
+  - 그 화면이 세션을 저장하면 새 칸(`provider_class` · `jca_place_confirmed` · 관측한 provider 목록)이 지워집니다. 자리를 다시 확인해야 합니다.
+  - 섞인 엣지가 화면에서는 PQC로, 명령에서는 고전으로 나올 수 있습니다. 화면에서 시작한 관측은 일반 계정의 JVM에 여전히 붙지 못합니다.
 - **L3의 JCA provider 주입에는 두 가지를 더 적어야 확정됩니다.** provider를 등록하는 조각(`config_artifact`)과, 그 번호를 노드의
   java.security와 견주었다는 확인(`jca_place_confirmed`)입니다. 도구는 조각을 지어내지 않습니다. 적는 순서는
   [개발자 안내](docs/developers.ko.md#l3로-jca-provider를-등록하기)에 있습니다. L2 이하는 막지 않고 문제를 표준 오류로 알립니다.

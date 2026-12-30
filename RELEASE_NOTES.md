@@ -74,10 +74,27 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
-## v0.45.0 (not released yet)
+## v0.45.0: Every negotiation of a mixed edge is shown, an L3 JCA provider injection is confirmed first, and JVMs of ordinary accounts are observed (2026-12-30)
 
-### What changes for you
+**Apache-2.0 conversion: 2030-12-30** (four years from the release date)
 
+**Goal**: fix three defects found while observing and changing real JVMs and connections. A connection with both PQC and classical looked like PQC
+only ([#18](https://github.com/sntsoftgit/pqcaton/issues/18)), injecting a JCA provider at L3 made an existing provider disappear
+([#19](https://github.com/sntsoftgit/pqcaton/issues/19)), and the running providers of a JVM under an ordinary account could not be read
+([#20](https://github.com/sntsoftgit/pqcaton/issues/20)).
+
+### What changes for the receiving side
+
+- **The pqcota used with it stays v0.29.0** ([compatibility table](docs/compatibility.md)). The tables of the record store are the same as v0.44.2,
+  so nothing is converted coming from v0.44.0 or later. Coming straight from v0.43.0 or earlier, follow "When upgrading to v0.44.0" in
+  [the journey](docs/journey.md) with the commands of v0.45.0.
+- **The review screen is fixed only by a version on the v0.45.0 core.** With new commands and a screen still on a v0.44.2 or earlier core:
+  - **Do not finalize or run a JCA provider injection at L3 on that screen.** It checks neither the fragment nor its place, and it finalizes even a
+    session opened by v0.45.0 without the confirmation.
+  - When that screen saves a session, the new fields (`provider_class`, `jca_place_confirmed`, the observed provider lists) are lost and the place
+    has to be confirmed again.
+  - A mixed edge may be PQC on the screen and classical in the commands. An observation started from the screen still cannot attach to a JVM of an
+    ordinary account.
 - **An L3 JCA provider injection needs two more things to be finalized**: a fragment that registers the provider (`config_artifact`), and a
   confirmation that its number was compared with the node's java.security (`jca_place_confirmed`). The tool does not make up a fragment. The
   steps are in the [developer guide](docs/developers.md#registering-a-jca-provider-at-l3). L2 and below are not refused; problems are reported on

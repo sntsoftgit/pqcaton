@@ -372,7 +372,7 @@ this order.
    grep '^security.provider' "$JAVA_HOME/conf/security/java.security"
    ```
 
-2. **Write the fragment in that item of the session**, on the screen or as `config_artifact` in the session file. If the last number is 12:
+2. **Write the fragment in that item of the session file**, as `config_artifact`. If the last number is 12:
 
    ```
    security.provider.13=org.bouncycastle.jce.provider.BouncyCastleProvider
@@ -382,7 +382,10 @@ this order.
 3. **Confirm it.** `pqcaton-decide close` shows the registration lines, the provider that was at that position in the observed list, and the value to
    confirm with. Compare them with the file from step 1; if they are right, write that value in `jca_place_confirmed` and finalize again. A change of the
    fragment or the observed list needs a new confirmation.
-4. **Observe again after the restart to check the registration.** A successful apply means the files were placed and the commands ended, not that
+4. **Approve the plan and generate the playbook.** Check that the lines from step 2 are in the playbook as written. Upstream `pqcota-provision`
+   v0.29.0 warns `takes over slot 2` even when the fragment is right. The warning is about the default fragment, so it can be passed over when your
+   lines are in the playbook.
+5. **Observe again after the restart to check the registration.** A successful apply means the files were placed and the commands ended, not that
    the provider is registered.
 
 The provider shown is **an estimate.** An observation reads the running order, not the numbers in the file, and an app may have added a provider in
@@ -394,5 +397,5 @@ front.
 jq -r '.actions[] | select(.cryptoRuntime == "CRYPTO_RUNTIME_JCA" and .kind == "REMEDIATION_KIND_PROVIDER_INJECT" and .automationLevel != "DEPLOY_AUTOMATION_LEVEL_L1_STAGE_ONLY" and .automationLevel != "DEPLOY_AUTOMATION_LEVEL_L2_STAGE_INSTALL" and .providerClass == null) | .targetNodeId + " " + .id' plan.json
 ```
 
-Open a new session, finalize it in the order above, approve it and generate the playbook again. **If it was already applied**, first run the rollback
+Open a new session with `pqcaton-decide open`, finalize it in the order above, approve it and generate the playbook again. **If it was already applied**, first run the rollback
 playbook of that time and restart the app. A rollback playbook of an earlier version still works.
