@@ -397,6 +397,8 @@
 | **[IC-US17](../pkg/inventory/observerun/drift_test.go) ✅** | 기록에 없는 별칭(old-openssl.json · n9-net.json), 이름 끝이 맞지 않는 파일(x.json · n1-notes.json), 로더가 읽지 않는 파일(.hidden.json · notes.txt) | **앞의 두 부류는 노드가 아니라 Unknown에 모인다.** 로더가 읽지 않는 파일은 보지 않는다. 노드의 상태는 바뀌지 않는다 |
 | **[IC-US18](../pkg/inventory/observerun/drift_test.go) ✅** | 결과 파일을 읽지 못함(읽기 함수를 바꿔 끼워 만든 실패) | **오류를 돌려준다.** 「내용이 다름」으로 치지 않고 ErrResultsChanged와도 구분된다 |
 | **[IC-US19](../pkg/inventory/observerun/drift_test.go) ✅** | 대조하는 동안 세대가 다른 실행으로 맞바뀜(늘 · 한 번). 맞바뀜이 읽기 오류(앞 세대에만 있던 이름의 「파일 없음」)로 나타나는 경우 포함 | **한 번 다시 센다.** 그래도 바뀌면 ErrResultsChanged이고, 한 번만 바뀌었으면 다시 센 세대의 결과를 돌려준다. 읽기 오류가 나도 실행 ID가 바뀌었으면 읽기 오류가 아니라 맞바뀜으로 다룬다 |
+| **[IC-OR1](../pkg/inventory/observerun/runkeys_test.go) ✅** | 노드에 수집기를 놓는 작업 | **대상 JVM의 계정이 에이전트에 닿는다.** 스테이징 폴더는 0711이라 다른 계정이 지나갈 수 있고, 목록을 읽거나 쓰지는 못한다. `collector.jar`는 0644다. 노드에 놓는 것은 수집기 셋과 `collector.jar`뿐이고 서명 키는 놓지 않는다 |
+| **[IC-OR2](../pkg/inventory/observerun/runkeys_test.go) ✅** | JVM에 붙지 못해 정적 관측으로 넘어간 관측이 잘 끝남 | 수집기가 표준 오류에 적은 까닭이 노드와 수집기 이름을 달고 실행 로그에 남는다 |
 
 ### K. 문체의 경계 (`tools/checkprose`): 엔진은 상류에
 

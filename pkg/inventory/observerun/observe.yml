@@ -51,8 +51,10 @@
           ansible.builtin.fail: { msg: "no collectors for linux-{{ arch }} in the collector folder" }
           when: not bins.stat.exists
 
+        # 0711: JVM에 붙을 때 collector.jar는 **대상 JVM의 계정**이 연다. 0700이면 root가 아닌 계정의 JVM이 이 폴더를 지나가지
+        # 못해 정적 관측으로 넘어간다(이슈 #20). 다른 계정은 지나갈 수만 있고 목록을 읽거나 쓰지 못한다. 서명 키는 여기 놓이지 않는다.
         - name: Make the staging directory
-          ansible.builtin.file: { path: "{{ stage }}", state: directory, mode: "0700" }
+          ansible.builtin.file: { path: "{{ stage }}", state: directory, mode: "0711" }
 
         - name: Copy the collectors
           ansible.builtin.copy:

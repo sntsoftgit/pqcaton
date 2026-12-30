@@ -143,6 +143,40 @@ func TestSigningKeysTravelOnlyAsTemporaryFiles(t *testing.T) {
 	}
 }
 
+// IC-OR1 — **대상 JVM의 계정이 에이전트에 닿는다**(이슈 #20). 스테이징 폴더는 0711이다: 다른 계정이 지나갈 수 있고, 목록을 읽거나
+// 쓰지는 못한다. collector.jar는 누구나 읽을 수 있고 고칠 수 없다. 서명 키는 이 폴더에 놓이지 않는다: 노드에 놓는 것은 수집기와
+// collector.jar뿐이다.
+func TestJVMAccountsReachTheAgent(t *testing.T) {
+	obs := string(observePlaybook)
+	if !strings.Contains(obs, `ansible.builtin.file: { path: "{{ stage }}", state: directory, mode: "0711" }`) {
+		t.Error("the staging directory is not 0711")
+	}
+	if !strings.Contains(obs, `dest: "{{ stage }}/collector.jar", mode: "0644" }`) {
+		t.Error("collector.jar is not 0644")
+	}
+	staged := regexp.MustCompile(`dest: "\{\{ stage \}\}/([^"]+)"`).FindAllStringSubmatch(obs, -1)
+	if len(staged) != 2 || staged[0][1] != "{{ item }}" || staged[1][1] != "collector.jar" ||
+		!strings.Contains(obs, "loop: [pqcota-nodescan, pqcota-netcap, pqcota-jvmscan]") {
+		t.Errorf("staged %v, want the three collectors and collector.jar only", staged)
+	}
+}
+
+// IC-OR2 — **붙지 못해 정적 관측으로 넘어간 까닭이 실행 로그에 남는다**(이슈 #20). 상류 수집기는 그 까닭을 표준 오류에만 적는다. 관측이
+// 잘 끝나도 노드와 수집기의 이름을 붙여 옮긴다.
+func TestAttachFailureReachesTheRunLog(t *testing.T) {
+	s := runReady(t, "jvmstatic")
+	st := startAndWait(t, s.Runner)
+	if st.State != StateDone {
+		t.Fatalf("state %s\n%s", st.State, st.Log)
+	}
+	for _, want := range []string{"web (jca) collector: [jvmscan] native attach failed for pid=41: agent load failed",
+		"db (jca) collector: [jvmscan] static fallback pid=41: 12 providers"} {
+		if !strings.Contains(st.Log, want) {
+			t.Errorf("the log lacks %q\n%s", want, st.Log)
+		}
+	}
+}
+
 // IC-U214 — **서명 검증을 지나지 못한 결과가 하나라도 있으면 지금 결과를 바꾸지 않는다.** 서명 없음 · 다른 ID의 키(그 키로 검증이
 // 성공할 때만 그렇게 말한다) · 서명 뒤 변조(또는 등록되지 않은 키)를 까닭으로 가르고, 받은 세대는 partial/로 가고 이전 결과는 그대로다.
 func TestUnverifiedResultsDoNotBecomeCurrent(t *testing.T) {

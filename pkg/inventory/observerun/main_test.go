@@ -146,6 +146,10 @@ for a in $aliases; do
   unsigned) [ "$a" = "n2" ] && res openssl-collector "$node" > "$rd/$a-openssl.json" ;;
   wrongkey) [ "$a" = "n2" ] && sign "$kn" openssl-collector "$node" > "$rd/$a-openssl.json" ;;
   tamper) [ "$a" = "n2" ] && sign "$ko" openssl-collector "$node" tamper > "$rd/$a-openssl.json" ;;
+  jvmstatic)
+    ld=$(sed -n 's/.*"logs_dir":"\([^"]*\)".*/\1/p' vars.json)
+    echo "[jvmscan] native attach failed for pid=41: agent load failed → retrying with the JDK client" > "$ld/$a-jca.txt"
+    echo "[jvmscan] static fallback pid=41: 12 providers (dynamic registrations are a blind spot — not observed)" >> "$ld/$a-jca.txt" ;;
   esac
   [ "$FAKE_MODE" = "incomplete" ] && [ "$a" = "${FAKE_SKIP:-n2}" ] && continue
   sign "$kn" network-collector "$node" > "$rd/$a-net.json"

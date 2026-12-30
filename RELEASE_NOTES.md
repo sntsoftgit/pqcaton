@@ -74,6 +74,26 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
+## v0.45.0 (not released yet)
+
+### What was fixed
+
+- **The observation agent could not attach to a JVM that runs as a non-root account** ([#20](https://github.com/sntsoftgit/pqcaton/issues/20)).
+  Since v0.24.0. The temporary directory the observation makes on a node was 0700, so the target JVM's account could not open the
+  `collector.jar` in it. **What came out wrong**: the list from the JDK's configuration file appeared instead of the running providers,
+  and PQC services came out as unknown. Providers the app registered at run time or added with `-Djava.security.properties` were missing. Each
+  observation left `Error opening zip file` in the app's standard error. The directory is now 0711: other accounts can only pass through and
+  cannot list it, and signing keys are never placed there. Observe again with this version to get the running providers.
+- The new cases are IC-OR1 and IC-OR2.
+
+### Good to know
+
+- For each JVM it attached to natively, `/tmp/pqcota-providers-<PID>.txt` stays on the node after the observation. Before, it stayed only for JVMs
+  running as root; now it also stays for JVMs of other accounts. The file belongs to the JVM's account and holds the provider list with versions,
+  registered classes, PQC services and JDK information. When it attached through the JDK client, the temporary file is removed.
+
+---
+
 ## v0.44.2: The diagnostics can be read when a save is unfinished or a save record is damaged (2026-12-29)
 
 **Apache-2.0 conversion: 2030-12-29** (four years from the release date)
