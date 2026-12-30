@@ -1,0 +1,32 @@
+{"seq": 0, "run": "good-check", "ev": "open"}
+{"seq":1,"run":"good-check","ev":"ready"}
+{"seq":2,"run":"good-check","ev":"begin","check":true}
+{"seq":3,"run":"good-check","ev":"play","play":"e9ca29fd-e622-06ea-f518-000000000002","hosts":["lab"]}
+{"seq":4,"run":"good-check","ev":"task","play":"e9ca29fd-e622-06ea-f518-000000000002","task":"e9ca29fd-e622-06ea-f518-00000000000f","name":"Gathering Facts"}
+{"seq":5,"run":"good-check","ev":"start","host":"lab","task":"e9ca29fd-e622-06ea-f518-00000000000f"}
+{"seq":6,"run":"good-check","ev":"result","host":"lab","task":"e9ca29fd-e622-06ea-f518-00000000000f","status":"ok"}
+{"seq":7,"run":"good-check","ev":"task","play":"e9ca29fd-e622-06ea-f518-000000000002","task":"e9ca29fd-e622-06ea-f518-000000000004","name":"staging directory"}
+{"seq":8,"run":"good-check","ev":"start","host":"lab","task":"e9ca29fd-e622-06ea-f518-000000000004"}
+{"seq":9,"run":"good-check","ev":"result","host":"lab","task":"e9ca29fd-e622-06ea-f518-000000000004","status":"changed"}
+{"seq":10,"run":"good-check","ev":"task","play":"e9ca29fd-e622-06ea-f518-000000000002","task":"e9ca29fd-e622-06ea-f518-000000000005","name":"config directory"}
+{"seq":11,"run":"good-check","ev":"start","host":"lab","task":"e9ca29fd-e622-06ea-f518-000000000005"}
+{"seq":12,"run":"good-check","ev":"result","host":"lab","task":"e9ca29fd-e622-06ea-f518-000000000005","status":"changed"}
+{"seq":13,"run":"good-check","ev":"task","play":"e9ca29fd-e622-06ea-f518-000000000002","task":"e9ca29fd-e622-06ea-f518-000000000006","name":"stage the provider module (BouncyCastle)"}
+{"seq":14,"run":"good-check","ev":"start","host":"lab","task":"e9ca29fd-e622-06ea-f518-000000000006"}
+{"seq":15,"run":"good-check","ev":"result","host":"lab","task":"e9ca29fd-e622-06ea-f518-000000000006","status":"changed"}
+{"seq":16,"run":"good-check","ev":"task","play":"e9ca29fd-e622-06ea-f518-000000000002","task":"e9ca29fd-e622-06ea-f518-000000000007","name":"verify the provider module sha256 (BouncyCastle)"}
+{"seq":17,"run":"good-check","ev":"start","host":"lab","task":"e9ca29fd-e622-06ea-f518-000000000007"}
+{"seq":18,"run":"good-check","ev":"result","host":"lab","task":"e9ca29fd-e622-06ea-f518-000000000007","status":"skipped","skip":"conditional"}
+{"seq":19,"run":"good-check","ev":"task","play":"e9ca29fd-e622-06ea-f518-000000000002","task":"e9ca29fd-e622-06ea-f518-000000000008","name":"stop on sha256 mismatch"}
+{"seq":20,"run":"good-check","ev":"start","host":"lab","task":"e9ca29fd-e622-06ea-f518-000000000008"}
+{"seq":21,"run":"good-check","ev":"result","host":"lab","task":"e9ca29fd-e622-06ea-f518-000000000008","status":"skipped","skip":"conditional"}
+{"seq":22,"run":"good-check","ev":"task","play":"e9ca29fd-e622-06ea-f518-000000000002","task":"e9ca29fd-e622-06ea-f518-000000000009","name":"place the config fragment (/etc/pqcota/java.security.pqcota)"}
+{"seq":23,"run":"good-check","ev":"start","host":"lab","task":"e9ca29fd-e622-06ea-f518-000000000009"}
+{"seq":24,"run":"good-check","ev":"result","host":"lab","task":"e9ca29fd-e622-06ea-f518-000000000009","status":"changed"}
+{"seq":25,"run":"good-check","ev":"task","play":"e9ca29fd-e622-06ea-f518-000000000002","task":"e9ca29fd-e622-06ea-f518-00000000000a","name":"② activate (from the plan)"}
+{"seq":26,"run":"good-check","ev":"start","host":"lab","task":"e9ca29fd-e622-06ea-f518-00000000000a"}
+{"seq":27,"run":"good-check","ev":"result","host":"lab","task":"e9ca29fd-e622-06ea-f518-00000000000a","status":"skipped","skip":"check_mode"}
+{"seq":28,"run":"good-check","ev":"task","play":"e9ca29fd-e622-06ea-f518-000000000002","task":"e9ca29fd-e622-06ea-f518-00000000000b","name":"③ restart (from the plan)"}
+{"seq":29,"run":"good-check","ev":"start","host":"lab","task":"e9ca29fd-e622-06ea-f518-00000000000b"}
+{"seq":30,"run":"good-check","ev":"result","host":"lab","task":"e9ca29fd-e622-06ea-f518-00000000000b","status":"skipped","skip":"check_mode"}
+{"seq":31,"run":"good-check","ev":"end"}

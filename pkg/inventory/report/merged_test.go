@@ -712,3 +712,51 @@ func TestUnknownManagementCannotBePlanned(t *testing.T) {
 		t.Fatalf("pending %+v", p)
 	}
 }
+
+// IC-MG189 — **머지 세션도 관측한 provider 목록을 든다(이슈 #19).** 기록 저장소의 검출 요약에는 목록이 없으므로 근거와 내용이 같은 보존
+// 스냅샷에서 읽는다. 결과 폴더로 세운 세션과 같은 목록이고, 최근 결과의 것이다. 근거 해시에는 들지 않는다.
+func TestMergedSessionCarriesTheProviderList(t *testing.T) {
+	d := webDecl()
+	d.Assets = append(d.Assets, decl.Asset{Node: "web-01", Runtime: "jca", Component: "jca-provider-chain"})
+	was, now := mJvm("web-01", 1700000100, "jar"), mJvm("web-01", 1700000900, "jar")
+	now.CbomCyclonedx = []byte(strings.Replace(string(now.CbomCyclonedx), `"value":"SUN"`, `"value":"SUN,Lab"`, 1))
+	jvms := func(b *review.Built, err error) []review.EvidenceSource {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range review.All(b.Session) {
+			if it.Runtime == "jca" {
+				return it.Sources
+			}
+		}
+		t.Fatal("no JCA item")
+		return nil
+	}
+	names := func(ss []review.EvidenceSource) string {
+		var out []string
+		for _, s := range ss {
+			for _, v := range s.JVMs {
+				for _, p := range v.Providers {
+					out = append(out, p.Name)
+				}
+			}
+		}
+		return strings.Join(out, " ")
+	}
+	r := mergedFrom(t, d, was, now)
+	merged := jvms(review.FromMerged(r, d, "local", nil))
+	if got := names(merged); got != "SUN Lab" {
+		t.Fatalf("the merged session's list: %q", got)
+	}
+	dir := t.TempDir()
+	writeResults(t, dir, now)
+	if got := names(jvms(review.FromResults(dir, d, "local"))); got != "SUN Lab" {
+		t.Errorf("the results folder session's list: %q", got)
+	}
+	// 위치를 찾지 못한 근거에는 목록이 없다. 짐작하지 않는다.
+	clear(r.Merge.Locations)
+	if r, err := report.FromMerge(r.Merge, d); err != nil || names(jvms(review.FromMerged(r, d, "local", nil))) != "" {
+		t.Errorf("a list without its snapshot: %v", err)
+	}
+}

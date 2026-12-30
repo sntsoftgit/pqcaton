@@ -18,6 +18,7 @@ import (
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
 
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/jcareg"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/reconcile"
 )
 
@@ -101,6 +102,8 @@ type View struct {
 	// Locations — 근거마다 그것을 **같은 내용으로** 담은 상류 스냅샷의 위치(설계안 5.11 셋째 단계). 계획의 근거가 상류의
 	// 어느 스냅샷 상태에서 나왔는지를 이것으로 댄다. 그런 스냅샷이 없는 근거는 들지 않는다.
 	Locations map[EvidenceRef]Location
+	// jvms — JCA 근거마다의 JVM과 provider 목록([View.JVMsOf]). 기록 저장소의 검출 요약에는 없어 위치를 찾은 스냅샷에서 읽는다.
+	jvms map[EvidenceRef][]jcareg.JVM
 	// rows — 이 머지를 계산한 기록(대상 노드로 좁힌 것). Lookup이 제거 기록과 흡수한 관측을 찾는 데 쓴다.
 	rows *Rows
 	// Head — 이 머지를 계산한 기록을 읽은 시점의 커밋 장부 마지막 순번(이슈 #13). 재현이면 재현한 순번이다. 두 머지를 견줄 때 같은
@@ -331,6 +334,14 @@ func (v *View) LocationOf(d DetectionRecord) (Location, bool) {
 	return l, ok
 }
 
+// JVMsOf — JCA 근거면 그 배포본의 JVM과 provider 목록. 위치([View.LocationOf])가 없는 근거에는 없다.
+func (v *View) JVMsOf(d DetectionRecord) []jcareg.JVM {
+	if _, ok := v.LocationOf(d); !ok {
+		return nil
+	}
+	return v.jvms[EvidenceRef{Source: d.Source, FindingID: d.Summary.FindingID, Fingerprint: d.Summary.Fingerprint}]
+}
+
 // UpstreamCheck — 미반영 관측 확인의 결과(이슈 #9 요구 5). 반영한 관측의 머지 · 대조 · 근거는 기록 저장소만으로 만들고, 이력은
 // 이 확인(그리고 보존 자료가 없는 옛 흡수 기록의 근거 위치)에만 읽는다. 확인하지 못하면 미반영 관측은 「0건」이 아니라 「확인하지
 // 못함」이다. 확정은 막지 않고, 확정 기록에 이 상태를 남긴다.
@@ -407,7 +418,7 @@ func Build(ctx context.Context, store Store, hist History, nodes []string, keys 
 		return nil, err
 	}
 	v.Version = version(v, rows)
-	if v.Locations, err = locate(ctx, store, hist, up, rows, keys); err != nil {
+	if v.Locations, v.jvms, err = locate(ctx, store, hist, up, rows, keys); err != nil {
 		return nil, err
 	}
 	return v, nil
@@ -440,7 +451,7 @@ func (v *View) refillable(up *upstreamRead, rows *Rows) error {
 // 관측만 있으면 위치가 없고, 정책 없이 한 번 다시 적재하면 생긴다. 늦은 관측부터 보고 처음 맞는 것을 고른다. 스냅샷은 보존 자료에서
 // 읽는다. 보존 자료가 없는 흡수 기록(이 판 전의 흡수)만 이력에서 읽는데, 이력을 확인하지 못했으면(up이 nil) 그 후보는 없다.
 // 스냅샷을 읽을 수 없거나 어느 후보에도 같은 내용이 없으면 그 근거는 위치가 없다. 지문을 짐작하지 않는다.
-func locate(ctx context.Context, store Store, hist History, up *upstreamRead, rows *Rows, keys Keys) (map[EvidenceRef]Location, error) {
+func locate(ctx context.Context, store Store, hist History, up *upstreamRead, rows *Rows, keys Keys) (map[EvidenceRef]Location, map[EvidenceRef][]jcareg.JVM, error) {
 	rd := rows.reading(keys)
 	preserved := map[int64]PreservedObservation{}
 	for _, o := range rows.Observations {
@@ -496,6 +507,7 @@ func locate(ctx context.Context, store Store, hist History, up *upstreamRead, ro
 		digest   string
 		digestV2 string            // 저장된 v2(없으면 빈 값)
 		findings map[string]string // finding id → 내용 지문
+		jvms     map[string][]jcareg.JVM
 	}
 	snaps := map[string]content{}
 	read := func(c cand) (content, error) {
@@ -537,15 +549,16 @@ func locate(ctx context.Context, store Store, hist History, up *upstreamRead, ro
 		}
 		out := content{}
 		if snap != nil {
-			out = content{readable: true, digest: history.ContentHashV1(snap), digestV2: v2, findings: map[string]string{}}
+			out = content{readable: true, digest: history.ContentHashV1(snap), digestV2: v2, findings: map[string]string{}, jvms: map[string][]jcareg.JVM{}}
 			for _, f := range snap.Findings {
 				out.findings[f.GetId()] = reconcile.Fingerprint(f)
+				out.jvms[f.GetId()] = jcareg.JVMsOf(f)
 			}
 		}
 		snaps[key] = out
 		return out, nil
 	}
-	out := map[EvidenceRef]Location{}
+	out, jvms := map[EvidenceRef]Location{}, map[EvidenceRef][]jcareg.JVM{}
 	for src, refs := range wanted {
 		seqs := candidates[src]
 		slices.SortFunc(seqs, func(a, b int64) int { return cmp.Compare(b, a) })
@@ -557,7 +570,7 @@ func locate(ctx context.Context, store Store, hist History, up *upstreamRead, ro
 			c := cands[seq]
 			got, err := read(c)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if !got.readable {
 				continue
@@ -565,13 +578,16 @@ func locate(ctx context.Context, store Store, hist History, up *upstreamRead, ro
 			left = slices.DeleteFunc(left, func(r EvidenceRef) bool {
 				if fp, ok := got.findings[r.FindingID]; ok && fp == r.Fingerprint {
 					out[r] = Location{Seq: seq, SourceNodeID: c.node, Digest: got.digest, DigestV2: got.digestV2, RulesetVersion: c.ruleset}
+					if vs := got.jvms[r.FindingID]; len(vs) > 0 {
+						jvms[r] = vs
+					}
 					return true
 				}
 				return false
 			})
 		}
 	}
-	return out, nil
+	return out, jvms, nil
 }
 
 var errChanged = errors.New("changed while reading")

@@ -13,6 +13,8 @@ import (
 
 	commonv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/common/v1"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
+
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/jcareg"
 )
 
 // State — 3-상태 reconciliation 결과(§3.3).
@@ -80,6 +82,9 @@ type Observed struct {
 	// 버전이 오르거나 강화 판정이 달라진 것을 id로는 알 수 없다. 판정의 근거가 바뀌었는지는
 	// 이 값으로 가른다.
 	Fingerprint string
+	// JVMs — JCA 관측이면 그 배포본의 JVM과 provider 목록. 밀려날 provider를 추정하는 데만 쓴다. **근거 해시에 넣지 않는다**: 내용은
+	// Fingerprint가 이미 덮는다.
+	JVMs []jcareg.JVM
 	// ManagementUnknown — 이 관측의 관리 여부를 현재 정책으로 확인할 수 없다(머지 보고서만 채운다). 관측된 것은 맞다.
 	ManagementUnknown bool
 	// appKeys — 이 finding에 걸린 앱 식별자 전부. 제외 근거의 경고문이 쓴다. 관리 근거에는
@@ -119,6 +124,7 @@ type Source struct {
 	Path        string // 설치 경로. 세션 · 화면 · 보고서까지만 간다(계약에는 칸이 없다)
 	Fingerprint string
 	Evidence    string
+	JVMs        []jcareg.JVM // [Observed.JVMs]와 같다
 	// ManagementUnknown — [Observed.ManagementUnknown]과 같다.
 	ManagementUnknown bool
 	Snapshot          SnapshotLocation
@@ -244,7 +250,7 @@ func reconcileAssets(declared []AssetKey, observed []Observed, excluded []Exclud
 	for _, o := range observed {
 		note(o.Key)
 		sources[o.Key] = append(sources[o.Key], Source{FindingID: o.FindingID, Path: o.Path, Fingerprint: o.Fingerprint, Evidence: o.Evidence,
-			ManagementUnknown: o.ManagementUnknown, Snapshot: o.Snapshot})
+			JVMs: o.JVMs, ManagementUnknown: o.ManagementUnknown, Snapshot: o.Snapshot})
 	}
 	for _, e := range excluded {
 		note(e.Key)

@@ -144,6 +144,7 @@ func keepHuman(n *Item, old Item) {
 	n.TargetAlgorithm, n.FIPS, n.Config, n.RollbackNote = old.TargetAlgorithm, old.FIPS, old.Config, old.RollbackNote
 	n.InstallationsConfirmed = append([]string(nil), old.InstallationsConfirmed...)
 	n.PerInstallation, n.Previous = old.PerInstallation, old.Previous
+	n.ProviderClass, n.JCAPlaceConfirmed = old.ProviderClass, old.JCAPlaceConfirmed
 	n.Pre, n.Activate, n.Deactivate, n.Restart = old.Pre, old.Activate, old.Deactivate, old.Restart
 }
 

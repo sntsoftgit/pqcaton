@@ -13,6 +13,8 @@ import (
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/history"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/jcareg"
 )
 
 // observedFromSnapshot — 디스커버리 스냅샷(관측 레인)의 Finding에서 Observed(자산+증거강도)를
@@ -122,6 +124,7 @@ func observedFrom(node string, findings []*discoveryv1.Finding) []Observed {
 			FindingID:   f.GetId(),
 			Path:        path,
 			Fingerprint: Fingerprint(f),
+			JVMs:        jcareg.JVMsOf(f),
 			appKeys:     append([]string(nil), f.GetAppKeys()...),
 		})
 	}

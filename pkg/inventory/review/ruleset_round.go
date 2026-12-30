@@ -178,14 +178,15 @@ func carryAsPrevious(old, rebuilt Session, newID string) Session {
 func hasHumanValues(it Item) bool {
 	return it.Conclusion != "" || it.Plan || it.Kind != "" || it.TargetAlgorithm != "" || it.Config != "" ||
 		it.RollbackNote != "" || it.Pre != "" || it.Activate != "" || it.Deactivate != "" || it.Restart != "" ||
-		len(it.InstallationsConfirmed) > 0 || it.PerInstallation
+		len(it.InstallationsConfirmed) > 0 || it.PerInstallation || it.ProviderClass != ""
 }
 
 func previousOf(o Item, old Session) Previous {
 	return Previous{SessionID: old.SessionID, RulesetVersion: old.RulesetVersion,
 		Conclusion: o.Conclusion, Plan: o.Plan, Level: o.Level, FIPS: o.FIPS, Kind: o.Kind, TargetAlgorithm: o.TargetAlgorithm,
 		Config: o.Config, RollbackNote: o.RollbackNote, Pre: o.Pre, Activate: o.Activate, Deactivate: o.Deactivate, Restart: o.Restart,
-		InstallationsConfirmed: append([]string(nil), o.InstallationsConfirmed...), PerInstallation: o.PerInstallation}
+		InstallationsConfirmed: append([]string(nil), o.InstallationsConfirmed...), PerInstallation: o.PerInstallation,
+		ProviderClass: o.ProviderClass}
 }
 
 func findingsOf(it Item) []string {
@@ -298,7 +299,8 @@ func Adopt(sf *Session, id string) bool {
 		n.Conclusion, n.Plan, n.Level, n.FIPS, n.Kind, n.TargetAlgorithm = p.Conclusion, p.Plan, p.Level, p.FIPS, p.Kind, p.TargetAlgorithm
 		n.Config, n.RollbackNote, n.Pre, n.Activate, n.Deactivate, n.Restart = p.Config, p.RollbackNote, p.Pre, p.Activate, p.Deactivate, p.Restart
 		// 다설치 확인은 옮기지 않는다. 설치 목록이 새 규칙으로 달라졌을 수 있어 지금 목록으로 다시 확인해야 한다.
-		n.PerInstallation = p.PerInstallation
+		// JCA 자리의 확인도 옮기지 않는다. 관측한 provider 목록이 달라졌을 수 있다.
+		n.PerInstallation, n.ProviderClass = p.PerInstallation, p.ProviderClass
 		ok = true
 	})
 	return ok

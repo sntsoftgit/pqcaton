@@ -1,0 +1,63 @@
+{
+  "plays": [
+    {
+      "node": "pay-db",
+      "tasks": [
+        {
+          "name": "staging directory",
+          "module": "ansible.builtin.file",
+          "kind": "file"
+        },
+        {
+          "name": "config directory",
+          "module": "ansible.builtin.file",
+          "kind": "file"
+        },
+        {
+          "name": "① deactivate (pre) (from the plan)",
+          "module": "ansible.builtin.shell",
+          "why": "l3",
+          "kind": "command"
+        },
+        {
+          "name": "stage the provider module (oqsprovider)",
+          "module": "ansible.builtin.copy",
+          "why": "provider",
+          "kind": "provider-place",
+          "provider": "oqsprovider"
+        },
+        {
+          "name": "verify the provider module sha256 (oqsprovider)",
+          "module": "ansible.builtin.stat",
+          "why": "provider",
+          "kind": "provider-check",
+          "provider": "oqsprovider"
+        },
+        {
+          "name": "stop on sha256 mismatch",
+          "module": "ansible.builtin.assert",
+          "why": "provider",
+          "kind": "provider-check",
+          "provider": "oqsprovider"
+        },
+        {
+          "name": "place the config fragment (/etc/pqcota/openssl-pqc.cnf)",
+          "module": "ansible.builtin.copy",
+          "kind": "file"
+        },
+        {
+          "name": "② activate (from the plan)",
+          "module": "ansible.builtin.shell",
+          "why": "l3",
+          "kind": "command"
+        },
+        {
+          "name": "③ restart (from the plan)",
+          "module": "ansible.builtin.shell",
+          "why": "l3",
+          "kind": "command"
+        }
+      ]
+    }
+  ]
+}

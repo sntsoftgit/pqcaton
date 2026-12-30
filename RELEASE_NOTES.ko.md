@@ -83,6 +83,29 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
 
 ## v0.45.0 (발행 전)
 
+### 받는 쪽이 달라지는 것
+
+- **L3의 JCA provider 주입에는 두 가지를 더 적어야 확정됩니다.** provider를 등록하는 조각(`config_artifact`)과, 그 번호를 노드의
+  java.security와 견주었다는 확인(`jca_place_confirmed`)입니다. 도구는 조각을 지어내지 않습니다. 적는 순서는
+  [개발자 안내](docs/developers.ko.md#l3로-jca-provider를-등록하기)에 있습니다. L2 이하는 막지 않고 문제를 표준 오류로 알립니다.
+- **앞 판에서 만든 L3 JCA 계획과 플레이북은 돌리지 말고 다시 만듭니다.** 찾는 명령과 순서도 위 안내에 있습니다. pqcaton은 `ansible-playbook`을
+  직접 실행하는 것까지 막지 못합니다.
+- 계획 규칙 판이 `pqcaton-plan/v4`입니다. JCA provider 주입의 계획에 등록 클래스(`providerClass`)가 실립니다. 적지 않으면 이름에서 아는 클래스를
+  채우고, `BouncyCastle`은 1.80 이상을 전제합니다. 그보다 앞의 JAR이면 `provider_class`를 직접 적습니다. 앞 판에서 연 세션의 계획에는 채우지
+  않으므로 이미 확정한 세션의 지문과 영수증은 그대로 유효합니다.
+- **라이브러리**
+  - 새 패키지 `pkg/inventory/jcareg`가 조각을 읽고(`Check`), 밀려날 provider를 추정하고(`Slots`), 다시 관측한 결과로 등록을
+    확인합니다(`CheckRegistration`).
+  - `review.JCAPlacementOf`가 확인받을 내용과 확인의 값을 돌려줍니다. 서명하거나 생성하기 전에 `review.CheckPlanProviders`를
+    `CheckPlanRuleset`과 함께 부릅니다. 생성기에 줄 기본 수준을 그대로 넘깁니다.
+  - `provrun`은 L3 명령과 JCA provider가 함께 있는 노드를 `jca` 까닭으로 막습니다. `ReviewJCA`로 계획과 대조하고 사람에게 확인받은 해시를
+    `JCACheck`에 담아 `UnsupportedWith`와 `EvalOptions.JCA`에 넘기면 풀립니다. 그 해시는 `BindJCA`로 실행 묶음에도 넣습니다. 돌리고 판정하는 플레이북은 확인받은 것과 원문까지
+    같아야 합니다. `Play.Source`에 그 해시가 실리므로 plays를 저장할 때 그대로 둡니다. 적용이 끝난
+    `Verdict.RegistrationUnchecked`에는 등록을 확인하지 않은 노드가 담깁니다.
+  - **v0.44.x가 저장한 실행 가운데 한 노드에 L3 명령과 provider 모듈이 함께 있는 것은 저장한 plays만으로 완료라고 판정하지 않습니다.**
+    그 판들은 모듈의 종류를 적지 않았으므로 OpenSSL 모듈이어도 같습니다. `Verdict.PlaybookNeeded`에 그 노드가 담깁니다. 그 실행의
+    플레이북을 `ParsePlaybook`으로 다시 읽은 plays로 판정합니다. JCA면 확인도 필요합니다.
+
 ### 고친 것
 
 - **root가 아닌 계정으로 도는 JVM에 관측 에이전트가 붙지 못했습니다**([#20](https://github.com/sntsoftgit/pqcaton/issues/20)). v0.24.0부터입니다.
@@ -91,7 +114,13 @@ Use Grant), 기능을 빼서 무료판을 약하게 만들지 않습니다. 5노
   `-Djava.security.properties`로 더한 provider는 목록에 없었습니다. 관측할 때마다 앱의 표준 오류에 `Error opening zip file`이 남았습니다. 이제
   폴더는 0711입니다. 다른 계정은 지나갈 수만 있고 목록을 읽지 못하며, 서명 키는 이 폴더에 놓이지 않습니다. 이 판으로 다시 관측해야
   바뀝니다.
-- 새 케이스는 IC-OR1 · IC-OR2입니다.
+- **L3로 JCA provider를 주입하면 provider가 등록되지 않거나 기존 provider가 사라졌습니다**([#19](https://github.com/sntsoftgit/pqcaton/issues/19)).
+  v0.44.0부터 화면이 L3를 실행할 수 있게 됐고, 그 전에도 생성한 플레이북을 직접 돌리면 같았습니다. `config_artifact`를 비우면 생성기의 기본
+  조각이 쓰이는데, 그 조각은 언제나 2번 자리를 차지하고 클래스 자리에는 자리표시자가 있었습니다. **잘못 나온 것**: 실제 JDK 17과 21에서
+  `SunRsaSign`이 목록에서 사라지고 BouncyCastle은 등록되지 않아, RSA 인증서를 쓰는 서버의 TLS 1.2와 1.3 연결이 모두 실패했습니다. 이제 이런 조각은 확정할
+  때와 실행할 때 거절합니다. 서명하고 생성할 때는 부르는 쪽이 `review.CheckPlanProviders`를 불러야 거절합니다. **번호가 기존 provider를
+  밀어내는지는 관측으로 추정한 값입니다.** 사람이 노드의 java.security와 견주어 확인하면 확정할 수 있습니다.
+- 새 케이스는 IC-OR1 · IC-OR2 · IC-P54 ~ IC-P60 · IC-PR19 ~ IC-PR22 · IC-MG189입니다.
 
 ### 알아 둘 것
 

@@ -349,3 +349,39 @@ earlier, which do not know that field, cannot read the plan and refuse it.** The
 only the signature is added, the plan stays `IN_REVIEW`, and the generator refuses it as "not finalized". Besides, approval verification
 closed by default and exit status 3 come from v0.7.0, the controller CLI attached to releases from v0.7.2, and the hardening ruleset as a
 constant from v0.7.3 (end to end through receiving external CBOM from v0.7.4).
+
+### Registering a JCA provider at L3
+
+L3 places the fragment and also runs the activation command and the restart. A wrong number makes an existing provider disappear, so do it in
+this order.
+
+1. **Find a free number in the node's own file.** The one after the last is safe.
+
+   ```bash
+   grep '^security.provider' "$JAVA_HOME/conf/security/java.security"
+   ```
+
+2. **Write the fragment in that item of the session**, on the screen or as `config_artifact` in the session file. If the last number is 12:
+
+   ```
+   security.provider.13=org.bouncycastle.jce.provider.BouncyCastleProvider
+   ```
+
+   For a BouncyCastle JAR older than 1.80, or another provider, also write the class to register in `provider_class`.
+3. **Confirm it.** `pqcaton-decide close` shows the registration lines, the provider that was at that position in the observed list, and the value to
+   confirm with. Compare them with the file from step 1; if they are right, write that value in `jca_place_confirmed` and finalize again. A change of the
+   fragment or the observed list needs a new confirmation.
+4. **Observe again after the restart to check the registration.** A successful apply means the files were placed and the commands ended, not that
+   the provider is registered.
+
+The provider shown is **an estimate.** An observation reads the running order, not the numbers in the file, and an app may have added a provider in
+front.
+
+**Plans made by an earlier version are found like this.** If a line comes out, do not run the playbook made from that plan.
+
+```bash
+jq -r '.actions[] | select(.cryptoRuntime == "CRYPTO_RUNTIME_JCA" and .kind == "REMEDIATION_KIND_PROVIDER_INJECT" and .automationLevel != "DEPLOY_AUTOMATION_LEVEL_L1_STAGE_ONLY" and .automationLevel != "DEPLOY_AUTOMATION_LEVEL_L2_STAGE_INSTALL" and .providerClass == null) | .targetNodeId + " " + .id' plan.json
+```
+
+Open a new session, finalize it in the order above, approve it and generate the playbook again. **If it was already applied**, first run the rollback
+playbook of that time and restart the app. A rollback playbook of an earlier version still works.

@@ -1,0 +1,57 @@
+{
+  "plays": [
+    {
+      "node": "lab",
+      "tasks": [
+        {
+          "name": "staging directory",
+          "module": "ansible.builtin.file",
+          "kind": "file"
+        },
+        {
+          "name": "config directory",
+          "module": "ansible.builtin.file",
+          "kind": "file"
+        },
+        {
+          "name": "stage the provider module (BouncyCastle)",
+          "module": "ansible.builtin.copy",
+          "why": "provider",
+          "kind": "provider-place",
+          "provider": "BouncyCastle"
+        },
+        {
+          "name": "verify the provider module sha256 (BouncyCastle)",
+          "module": "ansible.builtin.stat",
+          "why": "provider",
+          "kind": "provider-check",
+          "provider": "BouncyCastle"
+        },
+        {
+          "name": "stop on sha256 mismatch",
+          "module": "ansible.builtin.assert",
+          "why": "provider",
+          "kind": "provider-check",
+          "provider": "BouncyCastle"
+        },
+        {
+          "name": "place the config fragment (/etc/pqcota/java.security.pqcota)",
+          "module": "ansible.builtin.copy",
+          "kind": "file"
+        },
+        {
+          "name": "② activate (from the plan)",
+          "module": "ansible.builtin.shell",
+          "why": "l3",
+          "kind": "command"
+        },
+        {
+          "name": "③ restart (from the plan)",
+          "module": "ansible.builtin.shell",
+          "why": "l3",
+          "kind": "command"
+        }
+      ]
+    }
+  ]
+}

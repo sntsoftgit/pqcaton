@@ -312,3 +312,35 @@ PQCOTA_APPROVAL_KEYS="reviewer-1=$PQCOTA_VERIFY_KEY" \
 확인받습니다. 설치마다 다른 조치는 이 판에서 표현하지 못합니다.
 
 **이 판이 내는 계획은 조치마다 근거(`evidenceSources`)를 담으므로, 그 필드를 모르는 v0.8.0 이하의 `pqcota-approve`·`pqcota-provision`은 계획을 읽지 못하고 거절합니다.** 상태가 `IN_REVIEW`로 나가는 것은 v0.8.0부터 받고, 그 아래에서는 서명만 붙고 `IN_REVIEW`인 채로 남아 생성기가 「확정 아님」으로 거절합니다. 그 밖에 승인 검증이 기본으로 닫힌 것과 종료 상태 3은 v0.7.0부터, 컨트롤러 CLI가 릴리스에 붙는 것은 v0.7.2부터, 강화 규칙 판이 상수로 서는 것은 v0.7.3부터(외부 CBOM 수신 종단까지는 v0.7.4)입니다.
+
+### L3로 JCA provider를 등록하기
+
+L3는 조각을 놓고 활성화 명령과 재시작까지 실행합니다. 조각의 번호가 틀리면 기존 provider가 사라지므로 다음 순서로 합니다.
+
+1. **노드의 원본에서 비어 있는 번호를 찾습니다.** 마지막 번호의 다음이 안전합니다.
+
+   ```bash
+   grep '^security.provider' "$JAVA_HOME/conf/security/java.security"
+   ```
+
+2. **세션의 그 항목에 조각을 적습니다.** 화면이나 세션 파일의 `config_artifact`입니다. 원본의 마지막이 12번이면 이렇게 적습니다.
+
+   ```
+   security.provider.13=org.bouncycastle.jce.provider.BouncyCastleProvider
+   ```
+
+   BouncyCastle 1.80보다 앞의 JAR이거나 다른 provider면 `provider_class`에도 등록할 클래스를 적습니다.
+3. **확인합니다.** `pqcaton-decide close`를 돌리면 등록 줄과, 관측한 목록에서 그 번호째에 있던 provider를 보이고 확인할 값을 알려 줍니다. 1번의
+   원본과 견주어 맞으면 그 값을 `jca_place_confirmed`에 적고 다시 확정합니다. 조각이나 관측 목록이 바뀌면 다시 확인합니다.
+4. **재시작한 뒤 다시 관측해 등록을 확인합니다.** 적용이 성공했다는 것은 파일을 놓고 명령이 끝났다는 뜻이고, 등록됐다는 뜻은 아닙니다.
+
+보이는 provider는 **추정입니다.** 관측은 실행 중인 순서를 읽을 뿐 설정 번호를 알지 못하고, 앱이 앞자리에 provider를 더했을 수도 있습니다.
+
+**앞 판에서 만든 계획은 이렇게 찾습니다.** 줄이 나오면 그 계획으로 만든 플레이북을 돌리지 않습니다.
+
+```bash
+jq -r '.actions[] | select(.cryptoRuntime == "CRYPTO_RUNTIME_JCA" and .kind == "REMEDIATION_KIND_PROVIDER_INJECT" and .automationLevel != "DEPLOY_AUTOMATION_LEVEL_L1_STAGE_ONLY" and .automationLevel != "DEPLOY_AUTOMATION_LEVEL_L2_STAGE_INSTALL" and .providerClass == null) | .targetNodeId + " " + .id' plan.json
+```
+
+새 세션을 열어 위 순서로 확정하고, 승인하고, 플레이북을 다시 생성합니다. **이미 적용했으면** 그때의 되돌리기 플레이북을 돌리고 앱을
+재시작한 뒤에 합니다. 되돌리기 플레이북은 앞 판의 것도 쓸 수 있습니다.

@@ -23,6 +23,8 @@ const GrantTTL = 10 * time.Minute
 //
 // provider 모듈이 있으면 미리 보기는 해시 변수([Provider.SHA256Var]) 없이, 적용은 그 변수를 주어 돌리므로 두 실행의 변수가 다르다. 그래서 변수
 // 파일의 해시 대신 **검증한 모듈마다의 해시**와 나머지 변수를 넣는다. 검증한 뒤 파일이 바뀌지 않도록 검증한 사본을 실행에 쓴다.
+//
+// L3 노드에 JCA provider를 놓으면 그 확인의 해시([JCAReview.Digest])를 [BindJCA]로 넣는다.
 type Binding map[string]string
 
 // Hash — 묶음에 넣을 내용의 해시.

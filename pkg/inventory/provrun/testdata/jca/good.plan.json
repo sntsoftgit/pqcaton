@@ -1,0 +1,49 @@
+{
+  "id": "pqcaton:org://acme:8226707f-aeb4-412f-9bfa-777274f0c869",
+  "status": "PLAN_STATUS_IN_REVIEW",
+  "scope": "org://acme",
+  "actions": [
+    {
+      "id": "a1",
+      "targetNodeId": "lab",
+      "findingId": "6c813c2ea6814d56769d7efc00c8fecc7661a2772ac86ecc02d211ec84e33af2",
+      "cryptoRuntime": "CRYPTO_RUNTIME_JCA",
+      "kind": "REMEDIATION_KIND_PROVIDER_INJECT",
+      "automationLevel": "DEPLOY_AUTOMATION_LEVEL_L3_FULL_AUTO",
+      "targetAlgorithm": "ML-KEM (FIPS 203)",
+      "providerChoice": "BouncyCastle",
+      "configArtifact": "# after the last provider of the node\nsecurity.provider.13=org.bouncycastle.jce.provider.BouncyCastleProvider\n",
+      "providerClass": "org.bouncycastle.jce.provider.BouncyCastleProvider",
+      "activation": {
+        "activate": "printf %s '-Djava.security.properties=/etc/pqcota/java.security.pqcota' > /opt/app/opts",
+        "deactivate": "rm -f /opt/app/opts",
+        "restart": "/opt/app/svc.sh"
+      },
+      "evidenceSources": [
+        {
+          "findingId": "6c813c2ea6814d56769d7efc00c8fecc7661a2772ac86ecc02d211ec84e33af2",
+          "snapshot": {
+            "sourceNodeId": "lab",
+            "content": {
+              "formatVersion": "pqcota-snapshot-content/v1",
+              "digest": "b918c7daeae56628c12ebd3166abeb1c0d0f2b7914021ec1839fd19700204c5c",
+              "rulesetVersion": "pqcota-enrich/v5"
+            }
+          }
+        },
+        {
+          "findingId": "c80443d90d3e141fe49cb95de50b5f488efafc6089639b98521432d1a5cce5dc",
+          "snapshot": {
+            "sourceNodeId": "lab",
+            "content": {
+              "formatVersion": "pqcota-snapshot-content/v1",
+              "digest": "b918c7daeae56628c12ebd3166abeb1c0d0f2b7914021ec1839fd19700204c5c",
+              "rulesetVersion": "pqcota-enrich/v5"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "rulesetVersion": "pqcota-enrich/v5+pqcaton-plan/v4"
+}

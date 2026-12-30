@@ -166,6 +166,9 @@ type EvalOptions struct {
 	Commands bool
 	// Verified — 기대 해시를 **배치 전에** 컨트롤러에서 검증한 provider들([Provider.ID]). 여기에 없는 provider의 확인 작업은 건너뛰면 안 된다.
 	Verified []string
+	// JCA — L3 명령과 JCA provider가 함께 있는 노드의 확인(이슈 #19). 그런 노드가 있는데 이것이 없거나 지금의 계획 · 플레이북과 맞지 않으면
+	// 완료로 판정하지 않는다.
+	JCA *JCACheck
 }
 
 type NodeVerdict struct {
@@ -189,6 +192,12 @@ type Verdict struct {
 	Nodes []NodeVerdict
 	// Unverified — 허용한 건너뛰기의 목록. 결과가 ready나 no-change여도 있을 수 있다. 비었으면 모두 확인했거나 허용한 것이 없다.
 	Unverified []Unverified
+	// RegistrationUnchecked — 적용에서, L3 명령과 JCA provider가 함께 있는 노드들. **provider가 등록됐는지는 확인하지 않았다**: 파일을 놓고
+	// 명령이 성공한 것까지만 안다. 등록은 재시작한 뒤 다시 관측해 jcareg.CheckRegistration으로 확인한다.
+	RegistrationUnchecked []string
+	// PlaybookNeeded — v0.45.0보다 앞의 판이 저장한 plays라, L3 명령과 함께 놓은 provider가 JCA의 것인지 알 수 없는 노드들. 하나라도 있으면
+	// 완료로 판정하지 않는다. 그 실행의 플레이북 원문을 [ParsePlaybook]으로 다시 읽은 plays로 판정한다. 원문이 JCA면 확인도 필요하다.
+	PlaybookNeeded []string
 }
 
 // CanApply — 이 미리 보기로 적용 권한을 낼 수 있는가.
@@ -274,7 +283,8 @@ func Evaluate(run string, check bool, plays []Play, record []byte, res *Result) 
 //	KindProviderCheck  conditional   그 provider가 opt.Verified에 있다
 //
 // 지원하지 않는 작업([Task.Why])이 하나라도 있으면 기록이 모두 성공이어도 완료로 판정하지 않는다: L3 명령은 opt.Commands, provider 작업은 그
-// provider가 opt.Verified에 있어야 풀리고(적용에서도 같다), 다른 까닭은 풀리지 않는다. 수동 단계는 plays에 없으므로 [Playbook.UnsupportedFor]로
+// provider가 opt.Verified에 있어야 풀리고(적용에서도 같다), L3 노드의 JCA provider는 opt.JCA의 확인까지 맞아야 풀린다. 앞 판이 저장해
+// 원문을 알 수 없는 L3 · provider 노드도 완료로 판정하지 않는다([Verdict.PlaybookNeeded]). 다른 까닭은 풀리지 않는다. 수동 단계는 plays에 없으므로 [Playbook.UnsupportedFor]로
 // 먼저 가른다.
 //
 // 적용(check가 false)에서는 이 둘도 허용하지 않는다: 명령과 노드의 해시 확인까지 성공이 기록돼야 ApplyDone이다.
@@ -395,9 +405,24 @@ func EvaluateWith(run string, check bool, plays []Play, record []byte, res *Resu
 	// supported — 부르는 쪽이 다루지 않는 작업이 하나도 없는가. 있으면 기록이 모두 성공이어도 완료로 판정하지 않는다.
 	supported := true
 	for _, p := range plays {
-		for _, t := range p.Tasks {
-			supported = supported && (t.Why == "" || t.Why == WhyL3 && opt.Commands || t.Why == WhyProvider && slices.Contains(opt.Verified, t.Provider))
+		if p.sourceless() {
+			supported = false
+			v.PlaybookNeeded = append(v.PlaybookNeeded, p.Node)
 		}
+		jca := false
+		for _, t := range p.Tasks {
+			jca = jca || t.Why == WhyJCA
+			supported = supported && (t.Why == "" || t.Why == WhyL3 && opt.Commands ||
+				(t.Why == WhyProvider || t.Why == WhyJCA) && slices.Contains(opt.Verified, t.Provider))
+		}
+		if jca && !check {
+			v.RegistrationUnchecked = append(v.RegistrationUnchecked, p.Node)
+		}
+	}
+	if slices.ContainsFunc(plays, func(p Play) bool {
+		return slices.ContainsFunc(p.Tasks, func(t Task) bool { return t.Why == WhyJCA })
+	}) {
+		supported = supported && opt.JCA.verify(plays) == nil
 	}
 
 	allDone, anyChanged, commands := true, false, false

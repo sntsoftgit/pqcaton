@@ -30,6 +30,7 @@ import (
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
 
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/decision"
+	"github.com/sntsoftgit/pqcaton/pkg/inventory/jcareg"
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/reconcile"
 )
 
@@ -117,6 +118,7 @@ type Previous struct {
 	Restart                string   `json:"activation_restart,omitempty"`
 	InstallationsConfirmed []string `json:"installations_confirmed,omitempty"`
 	PerInstallation        bool     `json:"per_installation_actions,omitempty"`
+	ProviderClass          string   `json:"provider_class,omitempty"`
 }
 
 // Item — 판정 대상 하나.
@@ -176,8 +178,13 @@ type Item struct {
 	// TargetAlgorithm — 무엇으로 바꾸는가. 비우면 상류가 낸 config 조각의 `Groups` 줄이 주석으로
 	// 나가 **배치해도 아무것도 켜지지 않는다.** 도구가 고르지 않는 값이라 사람이 적는다.
 	TargetAlgorithm string `json:"target_algorithm,omitempty"`
-	// Config — provider 설정 조각. **도구가 지어내지 않는다.**
+	// Config — provider 설정 조각. **도구가 지어내지 않는다.** L3의 JCA provider 주입에는 반드시 있어야 한다([RequireJCAPlace]).
 	Config string `json:"config_artifact,omitempty"`
+	// ProviderClass — JCA provider의 등록 클래스(FQCN). 비우면 이름에서 아는 클래스를 계획에 적는다. JCA 주입이 아니면 쓰지 않는다.
+	ProviderClass string `json:"provider_class,omitempty"`
+	// JCAPlaceConfirmed — 「조각의 번호를 노드의 java.security와 견주었다」는 확인([JCAPlacement.Key]). 조각이나 관측한 provider 목록이
+	// 바뀌면 값이 달라져 확인은 무효다.
+	JCAPlaceConfirmed string `json:"jca_place_confirmed,omitempty"`
 	// RollbackNote — 계약의 rollback_note. **계획 축의 값이다.** 전에는 판정 결론을 그대로 넣었는데,
 	// 결론은 「어떻게 판정했나」이고 이것은 「어떻게 되돌리나」다. 자동통과 항목은 결론을 요구하지
 	// 않으므로 결론에 기대면 빈 값이 계약으로 나간다. 옛 판(v2 이하)의 세션에서 비어 있으면 결론으로
@@ -206,6 +213,9 @@ type EvidenceSource struct {
 	Path        string `json:"path,omitempty"`
 	Fingerprint string `json:"fingerprint"`
 	Evidence    string `json:"evidence,omitempty"`
+	// JVMs — JCA 근거면 관측한 JVM과 provider 목록. 밀려날 provider의 추정에 쓴다. **계약으로 나가지 않고 근거 해시에도 들지 않는다.**
+	// v0.45.0 전의 세션에는 없다.
+	JVMs []jcareg.JVM `json:"jvms,omitempty"`
 	// ManagementUnknown — 이 근거의 관리 여부를 그때 정책으로 확인할 수 없었다(이슈 #15). 머지 세션에만 있다. 관리 근거가 함께 있는
 	// 항목은 MANAGED라 항목의 관리 축에는 드러나지 않으므로, 근거마다 적고 **근거 해시에 넣는다**.
 	ManagementUnknown bool `json:"management_unknown,omitempty"`
@@ -351,7 +361,7 @@ func SourcesOf(r reconcile.Reconciled) []EvidenceSource {
 	out := make([]EvidenceSource, 0, len(r.Sources))
 	for _, s := range r.Sources {
 		e := EvidenceSource{FindingID: s.FindingID, Path: s.Path, Fingerprint: s.Fingerprint, Evidence: s.Evidence,
-			ManagementUnknown: s.ManagementUnknown, SourceNodeID: s.Snapshot.SourceNodeID, SnapshotDigest: s.Snapshot.Digest, SnapshotRuleset: s.Snapshot.RulesetVersion}
+			JVMs: s.JVMs, ManagementUnknown: s.ManagementUnknown, SourceNodeID: s.Snapshot.SourceNodeID, SnapshotDigest: s.Snapshot.Digest, SnapshotRuleset: s.Snapshot.RulesetVersion}
 		if p := s.Snapshot.Pin; p != nil {
 			e.Result, e.ProcessingKey, e.Observations = p.Result, p.ProcessingKey, slices.Clone(p.Observations)
 			// 머지 근거의 v2는 이력이 저장한 값이다. 결과 폴더의 v2는 내용으로 계산한 값이라 상류가 그 값으로 찾을 수 있는지 모른다.
@@ -380,7 +390,10 @@ func SourcesOf(r reconcile.Reconciled) []EvidenceSource {
 // 근거·미평가 여부를 덮으므로 **v3으로 다시 열어 Carry한 세션의 서명은 무효**다. 저장된 옛 세션을
 // 그대로 확정하면 서명은 살아 있고 경고만 난다([Finalize]) - 검토 중인 세션이 도구 교체로 버려지면
 // 사람이 한 일이 사라진다.
-const RulesetVersion = normalize.RulesetVersion + "+pqcaton-plan/v3"
+//
+// v4 — JCA provider 주입의 등록 클래스를 계획에 적는다(이슈 #19). v3 세션이 만드는 계획에는 채우지 않는다: 이미 확정한 계획과
+// 견줄 수 있어야 한다.
+const RulesetVersion = normalize.RulesetVersion + "+pqcaton-plan/v4"
 
 // ErrRulesetChanged — 세션을 연 때의 상류 규칙 판(`pqcota-enrich/…`)이 지금 도구와 다르다.
 //
@@ -471,6 +484,9 @@ func planRulesetNumber(rulesetVersion string) int {
 // 되돌림 메모)을 어떻게 읽을지가 여기에 달린다. **세션이 들고 있는 규칙 판을 본다** - 지금 실행
 // 파일의 상수가 아니다. 검토 도중 도구가 올라갈 수 있다.
 func rulesetAtLeastV3(rulesetVersion string) bool { return planRulesetNumber(rulesetVersion) >= 3 }
+
+// rulesetAtLeastV4 — 이 세션의 계획에 JCA 등록 클래스를 채우나.
+func rulesetAtLeastV4(rulesetVersion string) bool { return planRulesetNumber(rulesetVersion) >= 4 }
 
 // NewSessionID — 세션을 **열 때** 한 번 만든다. UUID v4다. 표준 라이브러리만 쓴다 — 식별자
 // 하나를 위해 의존성을 들이지 않는다.
@@ -630,6 +646,14 @@ func finalize(sf Session, strict bool) (*Result, error) {
 		if err := requireSnapshots(sf, it); err != nil {
 			return nil, err
 		}
+		if strict {
+			if err := RequireJCAPlace(it); err != nil {
+				return nil, err
+			}
+			for _, n := range jcaNotes(it) {
+				fmt.Fprintln(os.Stderr, "note: "+n)
+			}
+		}
 		plan = append(plan, decision.PlanItem{
 			NodeID: it.Node, RemediationClass: it.Conclusion,
 			DeployAutomationLevel: it.Level,
@@ -705,6 +729,9 @@ func Pending(sf Session) []decision.Missing {
 		err := RequireDecisions(it)
 		if err == nil {
 			err = requireSnapshots(sf, it)
+		}
+		if err == nil {
+			err = RequireJCAPlace(it)
 		}
 		if err != nil {
 			out = append(out, decision.Missing{Code: decision.MissingPlanField, Subject: it.ID, Detail: err.Error(),
@@ -1045,6 +1072,7 @@ func ToContract(p *decision.JudgedPlan, items []Item, rulesetVersion, sessionID 
 			AutomationLevel: lvl,
 			TargetAlgorithm: it.TargetAlgorithm,
 			ProviderChoice:  p.Items[i].ProviderChoice,
+			ProviderClass:   providerClassOf(it, rulesetAtLeastV4(rulesetVersion)),
 			FindingId:       it.FindingID,
 			EvidenceSources: evidenceOf(it),
 			Activation:      hooksOf(it),

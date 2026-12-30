@@ -76,6 +76,29 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ## v0.45.0 (not released yet)
 
+### What changes for you
+
+- **An L3 JCA provider injection needs two more things to be finalized**: a fragment that registers the provider (`config_artifact`), and a
+  confirmation that its number was compared with the node's java.security (`jca_place_confirmed`). The tool does not make up a fragment. The
+  steps are in the [developer guide](docs/developers.md#registering-a-jca-provider-at-l3). L2 and below are not refused; problems are reported on
+  standard error.
+- **Do not run L3 JCA plans and playbooks made by an earlier version; make them again.** The same guide has the command to find them and the
+  steps. pqcaton cannot stop someone from running `ansible-playbook` directly.
+- The plan ruleset is `pqcaton-plan/v4`. The plan of a JCA provider injection carries the class to register (`providerClass`). When none is
+  written, the class known for the name is filled in, and `BouncyCastle` assumes 1.80 or newer; write `provider_class` for an older JAR. Plans of
+  sessions opened by an earlier version are not filled in, so the digests and receipts of sessions already finalized stay valid.
+- **Library**
+  - The new package `pkg/inventory/jcareg` reads a fragment (`Check`), estimates the displaced provider (`Slots`) and confirms registration from
+    a new observation (`CheckRegistration`).
+  - `review.JCAPlacementOf` returns what to confirm and the value of the confirmation. Call `review.CheckPlanProviders` together with
+    `CheckPlanRuleset` before signing or generating, with the same default level you give the generator.
+  - `provrun` holds back a node with both an L3 command and a JCA provider, with the reason `jca`. Check it against the plan with `ReviewJCA`, put the
+    digest a person confirmed in a `JCACheck`, and pass it to `UnsupportedWith` and `EvalOptions.JCA`. Put the digest in the run binding as
+    `BindJCA` too. The playbook to run and to judge must be the confirmed one down to its text: `Play.Source` holds its hash, so store plays as they are.
+  - **Runs stored by v0.44.x that have both an L3 command and a provider module on a node are no longer judged complete from the stored plays
+    alone**, OpenSSL modules included, because those versions did not record which kind the module was. `Verdict.PlaybookNeeded` lists the nodes.
+    Read the run's playbook again with `ParsePlaybook` and judge with those plays; a JCA one also needs the confirmation. After an apply, `Verdict.RegistrationUnchecked` lists the nodes whose registration was not checked.
+
 ### What was fixed
 
 - **The observation agent could not attach to a JVM that runs as a non-root account** ([#20](https://github.com/sntsoftgit/pqcaton/issues/20)).
@@ -84,7 +107,14 @@ Not a direction but **a boundary**, written so nobody waits for them.
   and PQC services came out as unknown. Providers the app registered at run time or added with `-Djava.security.properties` were missing. Each
   observation left `Error opening zip file` in the app's standard error. The directory is now 0711: other accounts can only pass through and
   cannot list it, and signing keys are never placed there. Observe again with this version to get the running providers.
-- The new cases are IC-OR1 and IC-OR2.
+- **Injecting a JCA provider at L3 did not register the provider, or made an existing one disappear**
+  ([#19](https://github.com/sntsoftgit/pqcaton/issues/19)). The screen could run L3 from v0.44.0; before that, running the generated playbook by
+  hand did the same. With `config_artifact` empty the generator's default fragment is used, which always takes slot 2 and had a placeholder
+  instead of a class. **What went wrong**: on real JDK 17 and 21, `SunRsaSign` disappeared from the list and BouncyCastle was not registered,
+  so every TLS 1.2 and 1.3 connection to a server with an RSA certificate failed. Such a fragment is now refused when finalizing and when
+  running, and also when signing and generating if the caller runs `review.CheckPlanProviders`. **Whether a number displaces an existing
+  provider is an estimate from the observation**: once a person confirms it against the node's java.security, it can be finalized.
+- The new cases are IC-OR1, IC-OR2, IC-P54 to IC-P60, IC-PR19 to IC-PR22 and IC-MG189.
 
 ### Good to know
 

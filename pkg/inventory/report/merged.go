@@ -423,7 +423,7 @@ func FromMerge(v *merge.View, d decl.Declaration) (*Result, error) {
 				s := e.Detection.Summary
 				if e.Management != merge.ManagementExcluded {
 					observed = append(observed, reconcile.Observed{Key: key, Evidence: s.Evidence, FindingID: s.FindingID, Path: s.Path,
-						Fingerprint: s.Fingerprint, ManagementUnknown: e.Management == merge.ManagementUnknown, Snapshot: snapshotOf(v, e)})
+						Fingerprint: s.Fingerprint, JVMs: v.JVMsOf(e.Detection), ManagementUnknown: e.Management == merge.ManagementUnknown, Snapshot: snapshotOf(v, e)})
 				} else {
 					excluded = append(excluded, reconcile.Excluded{Key: key, Source: reconcile.ExcludedSource{FindingID: s.FindingID,
 						Fingerprint: s.Fingerprint, Evidence: s.Evidence, SourceNodeID: e.Detection.NodeID, Pin: pinOf(e)}})

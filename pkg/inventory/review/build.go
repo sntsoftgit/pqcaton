@@ -235,6 +235,8 @@ func Carry(prev, next Session) Session {
 			// 확인은 목록째 옮긴다. 지금 목록과 다르면 확정이 무효로 읽는다(InstallationsConfirmedNow).
 			n.InstallationsConfirmed = append([]string(nil), old.InstallationsConfirmed...)
 			n.PerInstallation = old.PerInstallation
+			// 자리의 확인도 옮긴다. 조각이나 관측 목록이 달라졌으면 확정이 무효로 읽는다(RequireJCAPlace).
+			n.ProviderClass, n.JCAPlaceConfirmed = old.ProviderClass, old.JCAPlaceConfirmed
 			n.Previous = old.Previous
 			n.Pre, n.Activate = old.Pre, old.Activate
 			n.Deactivate, n.Restart = old.Deactivate, old.Restart

@@ -11,8 +11,8 @@ import (
 	"strings"
 )
 
-// 화면에서 돌리지 않는 작업의 까닭. l3와 provider는 부르는 쪽이 지원한다고 밝히면 풀린다([Playbook.UnsupportedFor]). 나머지는 풀리지
-// 않는다.
+// 화면에서 돌리지 않는 작업의 까닭. l3와 provider는 부르는 쪽이 지원한다고 밝히면 풀린다([Playbook.UnsupportedFor]). jca는 계획과
+// 대조한 확인이 있어야 풀린다([Playbook.UnsupportedWith]). 나머지는 풀리지 않는다.
 const (
 	WhyProvider = "provider" // provider 모듈을 놓거나 그 무결성을 확인하는 작업. 미리 보기가 확인하지 못한다
 	WhyL3       = "l3"       // 활성화 · 재시작 훅
@@ -23,6 +23,11 @@ const (
 	WhyRewritten = "rewritten"
 	// WhyProviderVar: 서로 다른 provider 모듈이 같은 Ansible 변수를 쓴다. 파일과 해시를 따로 넘길 수 없다.
 	WhyProviderVar = "provider-variable"
+	// WhyJCA: L3 명령이 있는 노드에 JCA provider(JAR)를 놓는다. 계획과 대조하고 확인받은 쪽만 풀 수 있다([Playbook.UnsupportedWith]). 확인하는
+	// 쪽은 WhyProvider도 다뤄야 한다.
+	WhyJCA = "jca"
+	// WhyFragment: 그 노드의 java.security 조각에서 등록 줄이 깨졌다(자리표시자 · 빈 클래스 · 겹친 번호 · 그대로 읽히지 않는 줄). 풀리지 않는다.
+	WhyFragment = "jca-fragment"
 )
 
 // 작업의 종류(이슈 #16). 비면 이 판이 종류를 모르는 작업이고, 종류를 적기 전의 판이 저장한 작업도 그렇다.
@@ -44,6 +49,14 @@ type Task struct {
 	// Command — L3 명령의 원문(계획의 훅에서 앞뒤 공백을 뗀 것). 적용 전에 사람에게 보일 것이고 실행 기록에는 남기지 않는다. 그래서 JSON으로
 	// 나가지 않는다.
 	Command string `json:"-"`
+	// fragment — 설정 조각을 놓는 작업이면 그 경로와 내용(들여쓰기를 뗀 것).
+	fragment *fragmentAt
+	// check — provider를 확인하는 작업이면 무엇을 확인하는가: stat은 파일의 경로, assert는 견주는 식.
+	check string
+	// register — 이 작업의 결과를 담는 변수.
+	register string
+	// extra — provider 작업이나 설정 조각을 놓는 작업의 몸에 생성기가 내지 않는 줄이 있다(겹쳐 적은 인자 · remote_src 등).
+	extra bool
 }
 
 // Provider — 플레이북이 놓는 provider 모듈 하나. 부르는 쪽은 File에 해당하는 파일의 해시를 배치 전에 재고, 그 사본의 경로를 SourceVar로
@@ -56,10 +69,17 @@ type Provider struct {
 	SHA256Var string // 기대 해시를 넘기는 Ansible 변수
 }
 
+func newProvider(id, file, dest string) Provider {
+	return Provider{ID: id, File: file, Dest: dest, SourceVar: "pqcota_module_src_" + id, SHA256Var: "pqcota_module_sha256_" + id}
+}
+
 // Play — 노드 하나의 작업들. 생성기는 노드마다 play 하나를 낸다.
 type Play struct {
 	Node  string `json:"node"`
 	Tasks []Task `json:"tasks"`
+	// Source — 이 play를 읽은 플레이북 원문 전체의 해시([Hash]). L3 명령과 provider 모듈이 함께 있는 노드가 있으면 모든 play에 적는다. 명령과 조각의 원문은 저장하지
+	// 않으므로, 저장했다 읽은 plays로 판정할 때는 이것으로 확인받은 플레이북인지 가린다([JCACheck]).
+	Source string `json:"source,omitempty"`
 }
 
 // Playbook — 생성된 플레이북에서 읽은 것.
@@ -162,6 +182,8 @@ func parse(b []byte, rollback bool) Playbook {
 				pb.Malformed = true
 			} else if strings.HasPrefix(line, "      when: ") {
 				when = line
+			} else {
+				task.register = strings.TrimPrefix(line, "      register: ")
 			}
 		default:
 			pb.Malformed = true
@@ -177,6 +199,7 @@ func parse(b []byte, rollback bool) Playbook {
 		}
 	}
 	pb.splitProviders()
+	pb.markJCA(b)
 	return pb
 }
 
@@ -189,6 +212,9 @@ func readTask(pb *Playbook, t *Task, rollback bool, head string, body []string, 
 			}
 		}
 		return "", false
+	}
+	only := func(heads ...string) bool {
+		return slices.EqualFunc(body, heads, func(l, h string) bool { return strings.HasPrefix(l, h) })
 	}
 	t.Why = WhyUnknown
 	switch t.Module {
@@ -206,20 +232,31 @@ func readTask(pb *Playbook, t *Task, rollback bool, head string, body []string, 
 			if m == nil {
 				return
 			}
-			p := Provider{ID: m[1], File: jinjaUnquote(m[2]), Dest: unquote(dest), SourceVar: "pqcota_module_src_" + m[1], SHA256Var: "pqcota_module_sha256_" + m[1]}
+			p := newProvider(m[1], jinjaUnquote(m[2]), unquote(dest))
 			t.Kind, t.Why, t.Provider = KindProviderPlace, WhyProvider, p.ID
+			t.extra = !only("src: ", "dest: ", "mode: '0644'") || t.register != ""
 			if hasTemplate(p.File) || hasTemplate(p.Dest) {
 				t.Why = WhyRewritten
 			}
 			if !slices.Contains(pb.Providers, p) {
 				pb.Providers = append(pb.Providers, p)
 			}
-		} else if _, ok := arg("content"); ok {
+		} else if v, ok := arg("content"); ok {
 			t.Kind, t.Why = KindFile, ""
+			if dest, ok := arg("dest"); ok && v == "|" {
+				t.fragment = &fragmentAt{dest: unquote(dest), text: contentOf(body)}
+				t.extra = !strings.HasPrefix(body[0], "dest: ") || body[1] != "content: |"
+			}
 		}
 	case "ansible.builtin.stat", "ansible.builtin.assert":
 		if m := providerWhen.FindStringSubmatch(when); m != nil && !rollback {
 			t.Kind, t.Why, t.Provider = KindProviderCheck, WhyProvider, m[1]
+			if that, ok := arg("that"); ok {
+				t.check, t.extra = that, !only("that: ", "fail_msg: ")
+			} else if p, ok := strings.CutPrefix(head, "{ path: "); ok {
+				t.check = unquote(strings.TrimSuffix(p, ", checksum_algorithm: sha256 }"))
+				t.extra = len(body) > 0
+			}
 		}
 	case "ansible.builtin.shell":
 		cmd := strings.Join(body, "\n")
@@ -231,6 +268,19 @@ func readTask(pb *Playbook, t *Task, rollback bool, head string, body []string, 
 			t.Why = WhyRewritten
 		}
 	}
+}
+
+// contentOf — `content: |` 아래의 내용. 생성기는 두 칸을 더 들여 적는다.
+func contentOf(body []string) string {
+	i := slices.Index(body, "content: |")
+	if i < 0 {
+		return ""
+	}
+	var out []string
+	for _, l := range body[i+1:] {
+		out = append(out, strings.TrimPrefix(l, "  "))
+	}
+	return strings.Join(out, "\n")
 }
 
 // splitProviders — 변수 이름이 겹치는 서로 다른 provider의 작업을 막는다. 상류는 이름의 영숫자가 아닌 글자를 모두 `_`로 바꿔 변수 이름을
@@ -287,14 +337,27 @@ func (pb Playbook) Unsupported() []Unsupported { return pb.UnsupportedFor() }
 
 // UnsupportedFor — [Playbook.Unsupported]에서 supports에 든 까닭(WhyL3 · WhyProvider)을 뺀 것(이슈 #16). **부르는 쪽이 밝힌 것만 열린다**:
 // WhyL3는 명령([Task.Command])을 보이고 확인받는 쪽, WhyProvider는 모듈의 해시를 배치 전에 재는 쪽만 준다. 다른 까닭은 주어도 풀리지 않는다.
+// L3 명령과 JCA provider가 함께 있는 노드는 여기서 풀리지 않는다. [Playbook.UnsupportedWith]를 쓴다.
 func (pb Playbook) UnsupportedFor(supports ...string) []Unsupported {
+	return pb.UnsupportedWith(nil, supports...)
+}
+
+// UnsupportedWith — [Playbook.UnsupportedFor]와 같고, jca가 이 플레이북의 확인으로 지금도 맞으면 WhyJCA도 푼다(이슈 #19). 맞지 않으면
+// 풀지 않는다. 왜 맞지 않는지는 [ReviewJCA]가 알린다. v0.45.0보다 앞의 판이 저장한 Playbook에서 L3 명령과 provider 모듈이 함께 있는 노드도 WhyJCA로
+// 막는다. 원문을 [ParsePlaybook]으로 다시 읽어야 한다.
+func (pb Playbook) UnsupportedWith(jca *JCACheck, supports ...string) []Unsupported {
 	var out []Unsupported
+	confirmed := jca != nil && slices.Contains(supports, WhyProvider) && jca.verify(pb.Plays) == nil
 	for _, p := range pb.Plays {
 		if !NodeNameOK(p.Node) {
 			out = append(out, Unsupported{Node: p.Node, Why: WhyUnknown})
 		}
 		for _, t := range p.Tasks {
-			if t.Why != "" && !((t.Why == WhyL3 || t.Why == WhyProvider) && slices.Contains(supports, t.Why)) {
+			if t.Kind == KindProviderPlace && p.sourceless() {
+				out = append(out, Unsupported{Node: p.Node, Task: t.Name, Why: WhyJCA})
+				continue
+			}
+			if t.Why != "" && !((t.Why == WhyL3 || t.Why == WhyProvider) && slices.Contains(supports, t.Why)) && !(t.Why == WhyJCA && confirmed) {
 				out = append(out, Unsupported{Node: p.Node, Task: t.Name, Why: t.Why})
 			}
 		}
@@ -303,6 +366,16 @@ func (pb Playbook) UnsupportedFor(supports ...string) []Unsupported {
 		out = append(out, Unsupported{Node: n, Why: WhyManual})
 	}
 	return out
+}
+
+// sourceless — L3 명령과 provider 모듈이 함께 있는데 어느 플레이북에서 읽었는지 적히지 않은 play인가. v0.45.0보다 앞의 판이 저장한 것이 그렇다.
+// 그 판은 모듈이 JCA의 것인지 적지 않았으므로 확인이 필요한 노드인지 알 수 없다.
+func (p Play) sourceless() bool {
+	return p.Source == "" && p.has(KindCommand) && p.has(KindProviderPlace)
+}
+
+func (p Play) has(kind string) bool {
+	return slices.ContainsFunc(p.Tasks, func(t Task) bool { return t.Kind == kind })
 }
 
 // Nodes — 플레이북이 겨누는 노드(순서대로).

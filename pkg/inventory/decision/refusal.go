@@ -40,6 +40,10 @@ const (
 	// 스냅샷을 상류에서 읽을 수 없다). 계획이 「어느 스냅샷 상태에서 나온 조치인가」를 답하지 못한다.
 	PlanNoSnapshot = "no-snapshot"
 	PlanL3         = "l3:"
+	// PlanJCA — L3의 JCA provider 주입인데 조각이 provider를 바르게 등록하지 않는다(이슈 #19). 뒤에 까닭의 코드(jcareg.Problem*)가 붙는다.
+	PlanJCA = "jca:"
+	// PlanJCAPlaceUnconfirmed — 조각의 번호를 노드의 java.security와 견주었다는 확인이 없거나, 지금 조각 · 관측 목록의 것이 아니다.
+	PlanJCAPlaceUnconfirmed = "jca-place-unconfirmed"
 )
 
 const (
