@@ -68,7 +68,7 @@ Not a direction but **a boundary**, written so nobody waits for them.
 | Not built | Instead |
 |---|---|
 | **The collectors themselves** | The operator takes pqcota-discovery's collectors. The screen only runs them with the operator's Ansible |
-| **Applying changes** | The screen only runs the L2 playbooks the upstream generator made, with the operator's Ansible and after a separate confirmation; there is no remote execution engine of our own. Activating and rolling back are the operator's job |
+| **Applying changes** | The screen only runs the playbooks the upstream generator made, with the operator's Ansible; there is no remote execution engine of our own. An apply (with activation and restart for L3) and a rollback each need a person's confirmation, and nothing is rolled back by itself |
 | **Automatic judgment**: "this is dangerous, change it" | It structures what is to be judged; **people finalize** ([§3.1](https://github.com/randyinthedev-hash/pqcota/blob/v0.9.1/docs/regulation.md)) |
 | **Machine-finalizing UNOBSERVED** | Whether something exists but was not seen, or is already gone, only people know |
 
@@ -96,11 +96,12 @@ only ([#18](https://github.com/sntsoftgit/pqcaton/issues/18)), injecting a JCA p
   - A mixed edge may be PQC on the screen and classical in the commands. An observation started from the screen still cannot attach to a JVM of an
     ordinary account.
 - **An L3 JCA provider injection needs two more things to be finalized**: a fragment that registers the provider (`config_artifact`), and a
-  confirmation that its number was compared with the node's java.security (`jca_place_confirmed`). The tool does not make up a fragment. The
+  confirmation that its number was compared with the java.security settings that apply on the node (`jca_place_confirmed`). The tool does not make up a fragment. The
   steps are in the [developer guide](docs/developers.md#registering-a-jca-provider-at-l3). L2 and below are not refused; problems are reported on
   standard error.
 - **Do not run L3 JCA plans and playbooks made by an earlier version; make them again.** The same guide has the command to find them and the
-  steps. pqcaton cannot stop someone from running `ansible-playbook` directly.
+  steps. If one was already applied, check before rolling back that nothing was deployed to the same paths afterwards: a rollback deletes the
+  files that are there now and does not restore earlier ones. pqcaton cannot stop someone from running `ansible-playbook` directly.
 - **An edge counted as PQC may now be classical or unknown.** When several groups were negotiated on an edge, the edge takes the weakest grade:
   classical for PQC with classical, unknown for PQC with unknown. Observation results and stored records do not change; make the report
   again. If you track the PQC total as progress, do not compare it directly with the number from an earlier version.
@@ -148,7 +149,7 @@ only ([#18](https://github.com/sntsoftgit/pqcaton/issues/18)), injecting a JCA p
   instead of a class. **What went wrong**: on real JDK 17 and 21, `SunRsaSign` disappeared from the list and BouncyCastle was not registered,
   so every TLS 1.2 and 1.3 connection to a server with an RSA certificate failed. Such a fragment is now refused when finalizing and when
   running, and also when signing and generating if the caller runs `review.CheckPlanProviders`. **Whether a number displaces an existing
-  provider is an estimate from the observation**: once a person confirms it against the node's java.security, it can be finalized.
+  provider is an estimate from the observation**: once a person confirms it against the java.security settings that apply on the node, it can be finalized.
 - **An edge with both PQC and classical connections could come out as PQC only** ([#18](https://github.com/sntsoftgit/pqcaton/issues/18)). With
   several negotiations on an edge, only the group of the record that came first was kept. **What came out wrong**: a server reached 60 times
   with a classical group and 29 times with PQC could appear as one PQC edge and count as PQC in the totals. It could also appear as classical

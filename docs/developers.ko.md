@@ -321,23 +321,33 @@ PQCOTA_APPROVAL_KEYS="reviewer-1=$PQCOTA_VERIFY_KEY" \
 
 L3는 조각을 놓고 활성화 명령과 재시작까지 실행합니다. 조각의 번호가 틀리면 기존 provider가 사라지므로 다음 순서로 합니다.
 
-1. **노드의 원본에서 비어 있는 번호를 찾습니다.** 마지막 번호의 다음이 안전합니다.
+1. **실제로 적용되는 설정에서 비어 있는 번호를 찾습니다.** 원본 `java.security`와, 앱이 `-Djava.security.properties`로 더한 설정을 모두 봅니다.
+   더한 설정이 원본에 없는 번호를 이미 쓰고 있을 수 있습니다.
 
    ```bash
    grep '^security.provider' "$JAVA_HOME/conf/security/java.security"
    ```
 
-2. **세션 파일의 그 항목에 조각을 적습니다.** 칸은 `config_artifact`입니다. 원본의 마지막이 12번이면 이렇게 적습니다.
+   ```bash
+   jcmd <PID> VM.system_properties | grep java.security.properties
+   ```
+
+   둘째 명령은 JVM과 같은 계정으로 실행합니다. 경로가 나오면 그 파일의 `security.provider` 줄도 봅니다. 값이 `\=`로 시작하면(`==`로 준 것)
+   원본은 읽히지 않고 그 파일만 적용됩니다. **적용되는 번호 가운데 가장 큰 것의 다음**을 고릅니다. 이미 쓰는 번호를 적으면 그 provider가 밀려나고,
+   번호를 건너뛰면 JDK가 빈 번호에서 읽기를 멈춥니다. 더한 설정이 있으면 활성화 명령이 그것을 버리지 않는지도 봅니다. 이 속성은 하나만 적용됩니다.
+
+2. **세션 파일의 그 항목에 조각을 적습니다.** 칸은 `config_artifact`입니다. 1번에서 가장 큰 번호가 12번이면 이렇게 적습니다.
 
    ```
    security.provider.13=org.bouncycastle.jce.provider.BouncyCastleProvider
    ```
 
    BouncyCastle 1.80보다 앞의 JAR이거나 다른 provider면 `provider_class`에도 등록할 클래스를 적습니다.
-3. **확인합니다.** `pqcaton-decide close`를 돌리면 등록 줄과, 관측한 목록에서 그 번호째에 있던 provider를 보이고 확인할 값을 알려 줍니다. 1번의
-   원본과 견주어 맞으면 그 값을 `jca_place_confirmed`에 적고 다시 확정합니다. 조각이나 관측 목록이 바뀌면 다시 확인합니다.
+3. **확인합니다.** `pqcaton-decide close`를 돌리면 등록 줄과, 관측한 목록에서 그 번호째에 있던 provider를 보이고 확인할 값을 알려 줍니다. 1번에서
+   본 설정 모두와 견주어 기존 provider를 대체하지 않으면 그 값을 `jca_place_confirmed`에 적고 다시 확정합니다. 조각이나 관측 목록이 바뀌면 다시 확인합니다.
 4. **승인하고 플레이북을 생성합니다.** 생성한 플레이북에 2번에서 적은 줄이 그대로 있는지 봅니다. 상류 `pqcota-provision` v0.29.0은 조각이 맞아도
-   `takes over slot 2`라고 경고합니다. 이 경고는 기본 조각을 두고 하는 말이므로, 플레이북에 적은 줄이 있으면 넘어가도 됩니다.
+   `takes over slot 2`라고 경고하므로, 경고만으로는 맞는지 틀린지 알 수 없습니다. 플레이북에 실린 `security.provider` 줄의 번호를 1번에서 본
+   설정과 다시 대조하고, 기존 provider의 번호와 겹치지 않을 때만 진행합니다.
 5. **재시작한 뒤 다시 관측해 등록을 확인합니다.** 적용이 성공했다는 것은 파일을 놓고 명령이 끝났다는 뜻이고, 등록됐다는 뜻은 아닙니다.
 
 보이는 provider는 **추정입니다.** 관측은 실행 중인 순서를 읽을 뿐 설정 번호를 알지 못하고, 앱이 앞자리에 provider를 더했을 수도 있습니다.
@@ -348,5 +358,15 @@ L3는 조각을 놓고 활성화 명령과 재시작까지 실행합니다. 조�
 jq -r '.actions[] | select(.cryptoRuntime == "CRYPTO_RUNTIME_JCA" and .kind == "REMEDIATION_KIND_PROVIDER_INJECT" and .automationLevel != "DEPLOY_AUTOMATION_LEVEL_L1_STAGE_ONLY" and .automationLevel != "DEPLOY_AUTOMATION_LEVEL_L2_STAGE_INSTALL" and .providerClass == null) | .targetNodeId + " " + .id' plan.json
 ```
 
-`pqcaton-decide open`으로 새 세션을 열어 위 순서로 확정하고, 승인하고, 플레이북을 다시 생성합니다. **이미 적용했으면** 그때의 되돌리기 플레이북을 돌리고 앱을
-재시작한 뒤에 합니다. 되돌리기 플레이북은 앞 판의 것도 쓸 수 있습니다.
+`pqcaton-decide open`으로 새 세션을 열어 위 순서로 확정하고, 승인하고, 플레이북을 다시 생성합니다.
+
+**이미 적용했으면 먼저 되돌릴 수 있는지 봅니다.** 되돌리기 플레이북은 그 계획이 쓴 경로의 파일을 지웁니다. 전에 있던 파일은 복원하지 않습니다.
+L3면 활성화를 되돌리는 명령도 실행합니다.
+
+1. **그 뒤에 같은 경로로 배포한 것이 없는지 확인합니다.** 적용 기록을 보고, 노드에 있는 조각(`/etc/pqcota/java.security.pqcota`)과 모듈
+   (`/opt/pqcota/`)이 그때 놓은 것과 같은지 견줍니다. 경로는 되돌리기 플레이북에 적혀 있습니다.
+2. **뒤에 배포한 것이 있거나 확인할 수 없으면 옛 되돌리기 플레이북을 그대로 돌리지 않습니다.** 지금 쓰는 파일이 지워집니다. 노드의 현재 설정을 보고
+   고칠 방법을 따로 정합니다.
+3. 없으면 그때의 되돌리기 플레이북을 돌립니다. 앞 판의 것도 쓸 수 있습니다. **L3 되돌리기에는 재시작 명령이 들어 있을 수 있습니다**
+   (`④ restart` 작업). 들어 있으면 앱을 따로 재시작하지 않고, 없을 때만 직접 재시작합니다.
+4. 다시 관측한 뒤 새 세션을 엽니다.

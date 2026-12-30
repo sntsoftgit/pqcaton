@@ -170,7 +170,7 @@ each pqcaton version the upstream version it pins, the conditions for using them
 | It does not | Instead |
 |---|---|
 | Collect | pqcota's collectors observe; the screen, when used, only runs them with your Ansible |
-| Apply changes | The screen, when used, generates playbooks with pqcota's generator and, after a separate confirmation, applies the L2 playbook to the target nodes. Activating and rolling back are the operator's job |
+| Apply changes | The screen, when used, generates playbooks with pqcota's generator and applies them to the target nodes after a person has seen the test result and confirmed. For L3 actions it also runs the activation and restart commands written in the plan. A rollback is run after its own confirmation; a failed apply is not rolled back by itself |
 | Judge for you | It structures what is to be judged; **people finalize** |
 | Decide UNOBSERVED | Whether something exists but was not seen, or is gone, only people know |
 

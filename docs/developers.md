@@ -366,13 +366,23 @@ constant from v0.7.3 (end to end through receiving external CBOM from v0.7.4).
 L3 places the fragment and also runs the activation command and the restart. A wrong number makes an existing provider disappear, so do it in
 this order.
 
-1. **Find a free number in the node's own file.** The one after the last is safe.
+1. **Find a free number in the settings that actually apply.** Look at both the node's own `java.security` and any settings the app adds with
+   `-Djava.security.properties`. The added ones may already use a number the original file does not have.
 
    ```bash
    grep '^security.provider' "$JAVA_HOME/conf/security/java.security"
    ```
 
-2. **Write the fragment in that item of the session file**, as `config_artifact`. If the last number is 12:
+   ```bash
+   jcmd <PID> VM.system_properties | grep java.security.properties
+   ```
+
+   Run the second command as the account of the JVM. If it prints a path, look at the `security.provider` lines of that file too. If the value starts
+   with `\=` (it was given with `==`), the original file is not read and only that file applies. Pick **the one after the highest number that
+   applies**. A number already in use displaces its provider, and with a number skipped the JDK stops reading at the gap. If there are added
+   settings, also check that the activation command does not drop them: only one value of this property applies.
+
+2. **Write the fragment in that item of the session file**, as `config_artifact`. If the highest number in step 1 is 12:
 
    ```
    security.provider.13=org.bouncycastle.jce.provider.BouncyCastleProvider
@@ -380,11 +390,11 @@ this order.
 
    For a BouncyCastle JAR older than 1.80, or another provider, also write the class to register in `provider_class`.
 3. **Confirm it.** `pqcaton-decide close` shows the registration lines, the provider that was at that position in the observed list, and the value to
-   confirm with. Compare them with the file from step 1; if they are right, write that value in `jca_place_confirmed` and finalize again. A change of the
+   confirm with. Compare them with all the settings from step 1; if they replace no existing provider, write that value in `jca_place_confirmed` and finalize again. A change of the
    fragment or the observed list needs a new confirmation.
 4. **Approve the plan and generate the playbook.** Check that the lines from step 2 are in the playbook as written. Upstream `pqcota-provision`
-   v0.29.0 warns `takes over slot 2` even when the fragment is right. The warning is about the default fragment, so it can be passed over when your
-   lines are in the playbook.
+   v0.29.0 warns `takes over slot 2` even when the fragment is right. The message alone does not tell whether yours is. Compare the numbers of the
+   `security.provider` lines in the playbook with the settings from step 1 again, and go on only when none is the number of an existing provider.
 5. **Observe again after the restart to check the registration.** A successful apply means the files were placed and the commands ended, not that
    the provider is registered.
 
@@ -397,5 +407,16 @@ front.
 jq -r '.actions[] | select(.cryptoRuntime == "CRYPTO_RUNTIME_JCA" and .kind == "REMEDIATION_KIND_PROVIDER_INJECT" and .automationLevel != "DEPLOY_AUTOMATION_LEVEL_L1_STAGE_ONLY" and .automationLevel != "DEPLOY_AUTOMATION_LEVEL_L2_STAGE_INSTALL" and .providerClass == null) | .targetNodeId + " " + .id' plan.json
 ```
 
-Open a new session with `pqcaton-decide open`, finalize it in the order above, approve it and generate the playbook again. **If it was already applied**, first run the rollback
-playbook of that time and restart the app. A rollback playbook of an earlier version still works.
+Open a new session with `pqcaton-decide open`, finalize it in the order above, approve it and generate the
+playbook again.
+
+**If it was already applied, first see whether it can be rolled back.** A rollback playbook deletes the files at the paths that plan used; it
+does not restore a file that was there before. At L3 it also runs the command that undoes the activation.
+
+1. **Check that nothing was deployed to the same paths afterwards.** Look at the records of applies, and compare the fragment
+   (`/etc/pqcota/java.security.pqcota`) and the module (`/opt/pqcota/`) on the node with what was placed then. The paths are in the rollback playbook.
+2. **If something was deployed later, or you cannot tell, do not run the old rollback playbook as it is.** It would delete the files in use now. Look
+   at the current settings of the node and decide separately how to correct them.
+3. If not, run the rollback playbook of that time. One made by an earlier version still works. **An L3 rollback may contain the restart command**
+   (the `④ restart` task). If it does, do not restart the app again; restart it yourself only when it does not.
+4. Observe again, then open the new session.
