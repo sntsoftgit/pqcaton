@@ -84,10 +84,28 @@ Not a direction but **a boundary**, written so nobody waits for them.
   standard error.
 - **Do not run L3 JCA plans and playbooks made by an earlier version; make them again.** The same guide has the command to find them and the
   steps. pqcaton cannot stop someone from running `ansible-playbook` directly.
+- **An edge counted as PQC may now be classical or unknown.** When several groups were negotiated on an edge, the edge takes the weakest grade:
+  classical for PQC with classical, unknown for PQC with unknown. Observation results and stored records do not change; make the report
+  again. If you track the PQC total as progress, do not compare it directly with the number from an earlier version.
+- **When the names of an observed node lead to different declared nodes, it is now linked to none of them and reported.** This can happen when a node
+  was renamed or results of different times remain. Earlier versions attached it to the node of the first name found, which could change
+  with the file order in a results folder. Its assets and connections now appear under the observed id. When the report shows
+  `node name conflict` or a session warns of the same, write that id in `observed_as` of the right declared node. A merge also looks at names
+  from earlier results, so it can report a conflict that the results folder does not.
+- The grade totals in the text report may carry `(PQC also seen on N)`, and the line of a mixed edge lists the count of each group. Check any
+  program that reads this text. The topology draws a mixed edge as two or three parallel lines.
+- The `confidence` of an edge with records of different detection methods may be higher than before, because the evidence that gives the
+  highest value is used.
 - The plan ruleset is `pqcaton-plan/v4`. The plan of a JCA provider injection carries the class to register (`providerClass`). When none is
   written, the class known for the name is filled in, and `BouncyCastle` assumes 1.80 or newer; write `provider_class` for an older JAR. Plans of
   sessions opened by an earlier version are not filled in, so the digests and receipts of sessions already finalized stay valid.
 - **Library**
+  - `reconcile.ReconciledEdge` has `Groups` (every negotiation in the latest results), `Earlier` (negotiations found only in earlier results) and
+    `Mix`. `Posture` and `Group` stay as the representative values. Where a screen shows the grade, show `Mix` too. `report.Result.MixedEdges`
+    counts mixed edges, `report.GroupText` writes one negotiation as text, and `report.EarlierGroupText` one found only in earlier
+    results.
+  - `report.Result.NameConflicts` and the session warning `review.WarnNameConflict` (`node_name_conflict`) are new. A screen should show them.
+    `merge.Merged.ResultNames` holds the names of a node per result.
   - The new package `pkg/inventory/jcareg` reads a fragment (`Check`), estimates the displaced provider (`Slots`) and confirms registration from
     a new observation (`CheckRegistration`).
   - `review.JCAPlacementOf` returns what to confirm and the value of the confirmation. Call `review.CheckPlanProviders` together with
@@ -114,7 +132,21 @@ Not a direction but **a boundary**, written so nobody waits for them.
   so every TLS 1.2 and 1.3 connection to a server with an RSA certificate failed. Such a fragment is now refused when finalizing and when
   running, and also when signing and generating if the caller runs `review.CheckPlanProviders`. **Whether a number displaces an existing
   provider is an estimate from the observation**: once a person confirms it against the node's java.security, it can be finalized.
-- The new cases are IC-OR1, IC-OR2, IC-P54 to IC-P60, IC-PR19 to IC-PR22 and IC-MG189.
+- **An edge with both PQC and classical connections could come out as PQC only** ([#18](https://github.com/sntsoftgit/pqcaton/issues/18)). With
+  several negotiations on an edge, only the group of the record that came first was kept. **What came out wrong**: a server reached 60 times
+  with a classical group and 29 times with PQC could appear as one PQC edge and count as PQC in the totals. It could also appear as classical
+  only, and a record whose group could not be read was filled with the group of another record. Now every group is kept and the edge is
+  marked as mixed. In a merge the grade comes from the latest results only, and a negotiation found only in earlier results is listed with its
+  count and the time it was last seen. **A classical client that did not connect during the observation is still not seen, so seeing only PQC
+  does not mean the migration is complete.**
+- **Reconciling a results folder did not link the observing node of a connection to the declared node.** When the name a collector sent differed
+  from the declared name (a node linked by `observed_as` or by host name), the declared connection came out as unobserved and that node's records
+  as undeclared connections. If the peer also saw the connection, one connection split into two edges, and a mixed one could look confirmed as
+  PQC. Reconciling a merge did not have this problem. Both now use the same rule, with the names from every result of the node. The snapshot
+  digests of the evidence do not change.
+- An edge seen on one side but not on the side that declared it was drawn as a gray `UNOBSERVED` line only, although it counted in the grade
+  totals. It is now a dashed line in the colour of its grade, with its groups.
+- The new cases are IC-R34, IC-R35, IC-E10 to IC-E13, IC-OR1, IC-OR2, IC-P54 to IC-P60, IC-PR19 to IC-PR22, IC-MG189 and IC-MG190.
 
 ### Good to know
 

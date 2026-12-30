@@ -283,7 +283,7 @@ pqcaton-report <results-dir> <declaration.json> [topology.dot]
 신선도 · 소스 일치도는 아직 넣지 않았고, 향후 설계입니다.
 
 산출은 둘입니다: **3-상태 뷰**와 **거버넌스 토폴로지**(DOT). 토폴로지는 색으로 양자내성
-등급을, 선으로 대조 상태를 나타냅니다. 정직성 규정을 그래프 문법으로 강제합니다([인벤토리 설계 §6.2](https://github.com/randyinthedev-hash/pqcota/blob/v0.9.1/inventory/design.md)).
+등급을, 선으로 대조 상태를 나타냅니다. 등급이 다른 협상이 섞인 엣지는 나란한 선이고 그룹을 모두 적습니다. 정직성 규정을 그래프 문법으로 강제합니다([인벤토리 설계 §6.2](https://github.com/randyinthedev-hash/pqcota/blob/v0.9.1/inventory/design.md)).
 
 ---
 

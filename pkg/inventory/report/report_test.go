@@ -85,6 +85,27 @@ func TestResolveAssetNodePrefersNamesAndFirstClaim(t *testing.T) {
 	}
 }
 
+// IC-R35(이름 하나의 결과) — fqdn이 이어지면 그것을 줄인 이름은 다투지 않는다. 다른 이름들이 같은 노드로 이어지면 그 노드이고, 다른 노드로 이어지면
+// 고르지 않는다. 관측 id가 이어지면 다른 이름은 보지 않는다.
+func TestResolveAssetNodeDoesNotGuess(t *testing.T) {
+	nodes := []decl.Node{{Name: "db"}, {Name: "db.prod.example"}, {Name: "app", ObservedAs: []string{"mid-1", "app-old.example"}},
+		{Name: "web", ObservedAs: []string{"mid-2", "node:77"}}}
+	for _, tc := range []struct{ id, fqdn, machine, want string }{
+		{"node:1", "db.prod.example", "", "db.prod.example"},
+		{"node:1", "db.dev.example", "", "db"},
+		{"node:1", "app.example", "mid-1", "app"},
+		{"node:1", "app.example", "mid-2", "node:1"},
+		{"node:77", "app.example", "mid-1", "web"},
+		{"node:1", "nowhere.example", "", "node:1"},
+	} {
+		res := &discoveryv1.CollectionResult{Envelope: &commonv1.Envelope{TargetNodeId: tc.id,
+			Machine: &commonv1.MachineIdentity{Fqdn: tc.fqdn, MachineId: tc.machine}}}
+		if got := report.ResolveAssetNode(res, nodes); got != tc.want {
+			t.Errorf("%+v → %q", tc, got)
+		}
+	}
+}
+
 // IC-R8 — **관측 IP를 스코프 노드로 잇는다**(§1.4).
 //
 // 이어지지 않으면 선언 엣지와 영영 맞지 않아 **CONFIRMED여야 할 것이 UNDECLARED로 올라온다** —

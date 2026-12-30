@@ -324,6 +324,22 @@ func TestMergedReportOnAReplacedHistory(t *testing.T) {
 	}
 }
 
+// IC-R35(보고서) — 이름이 충돌해 잇지 못한 노드를 이름 · 선언 노드 · 할 일과 함께 적고, 없으면 아무것도 적지 않는다.
+func TestReportPrintsNameConflicts(t *testing.T) {
+	var out bytes.Buffer
+	printNameConflicts(&out, &report.Result{})
+	if out.Len() != 0 {
+		t.Fatalf("no conflict: %q", out.String())
+	}
+	printNameConflicts(&out, &report.Result{NameConflicts: []report.NameConflict{{NodeID: "node:ab12",
+		Claims: []report.NameClaim{{Name: "web-01.example", Node: "web-01"}, {Name: "web-02.example", Node: "web-02"}}}}})
+	for _, want := range []string{"node name conflict — node:ab12: web-01.example → web-01, web-02.example → web-02", "observed_as of the right node"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in %s", want, out.String())
+		}
+	}
+}
+
 // IC-MG182 — **결과 폴더 보고서는 정책이 어디에서 왔는지 적는다(이슈 #15 결정 9).** PQCATON_DSN이 없으면 파일의 정책이고 활성화한 정책이 아니라고
 // 밝힌다. 있으면 활성 정책과 그 활성화 번호이고, 다른 파일을 주면 멈춘다. 활성화 기록이 없으면 파일로 물러서지 않고 멈춘다. 저장소의 연결
 // 오류는 연결 정보를 싣지 않는다.

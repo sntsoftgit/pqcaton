@@ -251,6 +251,236 @@ func TestMergedReconcileEdges(t *testing.T) {
 	}
 }
 
+// IC-MG190 — **머지의 등급은 최근 결과의 협상만으로 정하고, 횟수는 최근 결과의 것과 누적을 따로 싣는다(이슈 #18).** 지난 결과에만 있는 고전
+// 협상은 등급을 바꾸지 않고, 마지막으로 본 때와 함께 Earlier에 남는다. 연 쪽과 받은 쪽의 횟수는 따로다. 흡수한 순서와 무관하다.
+func TestMergedEdgeGroups(t *testing.T) {
+	d := webDecl()
+	d.Edges = []decl.Edge{{Src: "web-01", Dst: "db-01", Port: 443, Proto: "TLS"}}
+	const day1, day2, day3 = 1700000100, 1700000500, 1700000900
+	net := func(node string, sec int64, role discoveryv1.EdgeRole, addr string, groups map[string]uint64) *discoveryv1.CollectionResult {
+		res := mNet(node, sec)
+		for _, g := range []string{"X25519MLKEM768", "x25519", ""} {
+			if n := groups[g]; n > 0 {
+				res.ObservedEdges = append(res.ObservedEdges, &discoveryv1.ObservedEdge{SrcNodeId: node, DstAddr: addr, Port: 443, Role: role,
+					Protocol: discoveryv1.NetworkProtocol_NETWORK_PROTOCOL_TLS, NegotiatedGroup: g, ObservedCount: n, FirstSeen: mAt(sec - 60), LastSeen: mAt(sec)})
+			}
+		}
+		return res
+	}
+	web := func(sec int64, groups map[string]uint64) *discoveryv1.CollectionResult {
+		return net("web-01", sec, discoveryv1.EdgeRole_EDGE_ROLE_CLIENT, "10.0.0.2:443", groups)
+	}
+	db := func(sec int64, groups map[string]uint64) *discoveryv1.CollectionResult {
+		return net("db-01", sec, discoveryv1.EdgeRole_EDGE_ROLE_SERVER, "10.0.0.1", groups)
+	}
+	ns := func(sec int64) int64 { return time.Unix(sec, 0).UnixNano() }
+	pqc, old := discoveryv1.QuantumPosture_QUANTUM_POSTURE_PQC_HYBRID, discoveryv1.QuantumPosture_QUANTUM_POSTURE_CLASSICAL
+
+	rs := []*discoveryv1.CollectionResult{
+		web(day1, map[string]uint64{"x25519": 40}),
+		web(day2, map[string]uint64{"x25519": 20, "X25519MLKEM768": 9}),
+		web(day3, map[string]uint64{"X25519MLKEM768": 30}),
+		db(day2, map[string]uint64{"X25519MLKEM768": 8}),
+	}
+	for _, order := range [][]int{{0, 1, 2, 3}, {3, 2, 1, 0}} {
+		var in []*discoveryv1.CollectionResult
+		for _, i := range order {
+			in = append(in, rs[i])
+		}
+		r := mergedFrom(t, d, in...)
+		e := edgeOf(t, r, "db-01", 443)
+		if e.Posture != pqc || e.Mix() != reconcile.MixNone || !reflect.DeepEqual(e.Groups, []reconcile.EdgeGroup{{Group: "X25519MLKEM768", Posture: pqc,
+			SeenByClient: true, SeenByServer: true, ClientCount: 30, ServerCount: 8, ClientTotal: 39, ServerTotal: 8, LastNs: ns(day3)}}) {
+			t.Fatalf("latest %+v", e.Groups)
+		}
+		if !reflect.DeepEqual(e.Earlier, []reconcile.EdgeGroup{{Group: "x25519", Posture: old, SeenByClient: true, ClientTotal: 60, LastNs: ns(day2)}}) {
+			t.Fatalf("earlier %+v", e.Earlier)
+		}
+		var b strings.Builder
+		report.WriteEdges(&b, r.Edges, nil)
+		for _, want := range []string{"🟢 PQC 1 · 🔴 classical 0 · ⚪ unknown 0",
+			"[earlier results only: 🔴 x25519 (opens 60; last 2023-11-14T22:21:40Z)]"} {
+			if !strings.Contains(b.String(), want) {
+				t.Errorf("no %q in\n%s", want, b.String())
+			}
+		}
+	}
+
+	// 최근 결과에 둘 다 있으면 섞인 엣지다. 결과 폴더에서 읽은 것과 등급이 같다.
+	r := mergedFrom(t, d, rs[0], rs[1])
+	if e := edgeOf(t, r, "db-01", 443); e.Posture != old || e.Mix() != reconcile.MixPQCClassical || r.MixedEdges() != 1 || e.Earlier != nil ||
+		e.Groups[0].ClientCount != 20 || e.Groups[0].ClientTotal != 60 || e.Groups[1].ClientCount != 9 || e.Groups[1].ClientTotal != 9 {
+		t.Fatalf("mixed %+v", e)
+	}
+	// 최근 결과가 PQC를 봤지만 횟수를 적지 않았으면 봤다고 적는다. 지난 결과의 횟수만 적지 않는다.
+	uncounted := web(day3, map[string]uint64{"X25519MLKEM768": 1, "x25519": 3})
+	uncounted.ObservedEdges[0].ObservedCount = 0
+	r = mergedFrom(t, d, web(day1, map[string]uint64{"X25519MLKEM768": 3}), uncounted)
+	var text strings.Builder
+	report.WriteEdges(&text, r.Edges, nil)
+	if want := "[mixed: PQC and classical] [negotiated: 🔴 x25519 (opens 3) · 🟢 X25519MLKEM768 (opens seen, 3 in earlier results)]"; !strings.Contains(text.String(), want) {
+		t.Errorf("no %q in\n%s", want, text.String())
+	}
+	// 선언한 통신을 최근 결과에서 하나도 보지 못했으면 등급은 불명이고, 지난 협상은 남는다.
+	r = mergedFrom(t, d, rs[0], web(day3, nil))
+	if e := edgeOf(t, r, "db-01", 443); e.State != reconcile.Unobserved || e.Groups != nil || e.Posture != 0 || len(e.Earlier) != 1 || e.Earlier[0].ClientTotal != 40 {
+		t.Fatalf("not in the latest result %+v", e)
+	}
+}
+
+// IC-R34 — **결과 폴더도 통신의 관측 노드를 머지와 같은 규칙으로 선언 노드에 잇는다(이슈 #18).** 수집기가 자기 id로 보내도, 연 쪽과 받은 쪽의
+// 기록은 선언한 통신 한 건으로 모이고 섞인 협상이 드러난다. 관측 이름(observed_as)으로 잇든 봉투의 fqdn으로 잇든, 이름을 그 노드의 다른 결과만
+// 들고 있든, 어느 쪽이 고전을 봤든 결과 폴더와 머지의 엣지가 같다. 근거의 스냅샷은 원천 노드의 이름과 지문 그대로다.
+func TestFolderLinksEdgeNodesLikeTheMerge(t *testing.T) {
+	m := &commonv1.MachineIdentity{Fqdn: "web-01.corp.example"}
+	client, server := discoveryv1.EdgeRole_EDGE_ROLE_CLIENT, discoveryv1.EdgeRole_EDGE_ROLE_SERVER
+	const pqc, old = "X25519MLKEM768", "x25519"
+	for name, tc := range map[string]struct {
+		alias    bool                      // web-01의 observed_as에 node:ab12
+		fqdn     string                    // web 쪽 network 결과의 봉투
+		withName *commonv1.MachineIdentity // 같은 노드의 openssl 결과가 들고 온 이름
+	}{
+		"observed_as":                          {alias: true},
+		"fqdn":                                 {fqdn: "web-01.corp.example"},
+		"only another result carries the name": {withName: m},
+	} {
+		for _, groups := range [][2]string{{old, pqc}, {pqc, old}} {
+			for _, reversed := range []bool{false, true} { // web-01이 여는 통신과 받는 통신
+				d := webDecl("libcrypto")
+				if tc.alias {
+					d.Nodes[0].ObservedAs = []string{"node:ab12"}
+				}
+				d.Edges = []decl.Edge{{Src: "web-01", Dst: "db-01", Port: 443, Proto: "TLS"}}
+				web := mEdge("node:ab12", tc.fqdn, 1700000100, client, "10.0.0.2:443", 443)
+				db := mEdge("db-01", "", 1700000100, server, "10.0.0.1", 443)
+				if reversed {
+					d.Edges = []decl.Edge{{Src: "db-01", Dst: "web-01", Port: 443, Proto: "TLS"}}
+					web = mEdge("node:ab12", tc.fqdn, 1700000100, server, "10.0.0.2", 443)
+					db = mEdge("db-01", "", 1700000100, client, "10.0.0.1:443", 443)
+				}
+				web.ObservedEdges[0].NegotiatedGroup, web.ObservedEdges[0].ObservedCount = groups[0], 3
+				db.ObservedEdges[0].NegotiatedGroup, db.ObservedEdges[0].ObservedCount = groups[1], 3
+				ssl := mOpenssl("node:ab12", tc.withName, 1700000100, "libcrypto")
+				dir := t.TempDir()
+				writeResults(t, dir, web, ssl, db)
+				folder, err := report.Build(dir, d)
+				if err != nil {
+					t.Fatal(err)
+				}
+				merged := mergedFrom(t, d, web, ssl, db)
+				for where, r := range map[string]*report.Result{"folder": folder, "merge": merged} {
+					p, c, u := r.Postures()
+					if len(r.Edges) != 1 || p != 0 || c != 1 || u != 0 || r.MixedEdges() != 1 || r.Edges[0].State != reconcile.Confirmed ||
+						!r.Edges[0].SeenByClient || !r.Edges[0].SeenByServer || len(r.Uncovered) != 0 {
+						t.Errorf("%s, %v, reversed %t, %s: PQC %d classical %d unknown %d, %+v", name, groups, reversed, where, p, c, u, r.Edges)
+					}
+					if a := assetOf(t, r, "web-01", "libcrypto"); a.State != reconcile.Confirmed {
+						t.Errorf("%s, %s: libcrypto %+v", name, where, a)
+					}
+				}
+				same := slices.Clone(merged.Edges)
+				for i := range same { // 누적은 머지에만 있다
+					same[i].Groups = slices.Clone(same[i].Groups)
+					for k := range same[i].Groups {
+						g := &same[i].Groups[k]
+						g.ClientTotal, g.ServerTotal, g.LastNs = 0, 0, 0
+					}
+				}
+				if !reflect.DeepEqual(folder.Edges, same) {
+					t.Errorf("%s: folder %+v\nmerge %+v", name, folder.Edges, same)
+				}
+				// 이름을 잇지 않는 선언으로 읽은 스냅샷과 같다: 원천 노드의 이름이 그대로고 지문이 바뀌지 않는다.
+				plain, err := report.Build(dir, decl.Declaration{Org: d.Org, Scope: d.Scope})
+				if err != nil || !reflect.DeepEqual(folder.Snapshots, plain.Snapshots) || folder.Snapshots[0].SourceNodeID != "node:ab12" {
+					t.Errorf("%s: snapshots %+v, want %+v (%v)", name, folder.Snapshots, plain.Snapshots, err)
+				}
+			}
+		}
+	}
+}
+
+// IC-R35 — **관측 노드의 이름들이 서로 다른 선언 노드로 이어지면 고르지 않고 알린다(이슈 #18).** 같은 id의 network 결과는 web-01을, 앞선 openssl
+// 결과는 web-02를 이름으로 들고 있다. 결과를 읽는 어느 순서에서도 결과 폴더와 머지가 같은 답을 낸다: 그 노드의 자산과 통신은 관측 id로 남고
+// 충돌이 보고서와 세션 경고에 오른다. 선언의 observed_as에 id를 적으면 그것이 이름보다 앞서고, 섞인 엣지 하나로 모인다.
+func TestConflictingNodeNamesAreNotGuessed(t *testing.T) {
+	for _, tc := range []struct {
+		web, ssl       string // 두 결과의 fqdn
+		alias1, alias2 []string
+		name1, name2   string // 이어지는 이름
+	}{
+		{web: "web-01.example", ssl: "web-02.example", name1: "web-01", name2: "web-02"},
+		// 한 결과의 fqdn이 다른 결과의 fqdn으로 시작한다. 줄인 호스트명이 아니다.
+		{"web.prod.example", "web.prod", []string{"web.prod.example"}, []string{"web.prod"}, "web.prod.example", "web.prod"},
+		// 짧은 이름은 다른 결과의 fqdn을 줄인 것이다. 이쪽 fqdn이 이어졌다고 빼지 않는다.
+		{"web.prod.example", "web.dev.example", []string{"web.prod.example"}, []string{"web"}, "web.prod.example", "web"},
+	} {
+		t.Run(tc.web+" and "+tc.ssl, func(t *testing.T) {
+			conflictingNames(t, tc.web, tc.ssl, tc.alias1, tc.alias2, []report.NameClaim{{Name: tc.name1, Node: "web-01"}, {Name: tc.name2, Node: "web-02"}})
+		})
+	}
+}
+
+func conflictingNames(t *testing.T, webName, sslName string, alias1, alias2 []string, claims []report.NameClaim) {
+	t.Helper()
+	slices.SortFunc(claims, func(a, b report.NameClaim) int { return strings.Compare(a.Name, b.Name) })
+	d := webDecl("libcrypto")
+	d.Nodes[0].ObservedAs = alias1
+	d.Scope = append(d.Scope, "web-02")
+	d.Nodes = append(d.Nodes, decl.Node{Name: "web-02", IPs: []string{"10.0.0.3"}, ObservedAs: alias2})
+	d.Edges = []decl.Edge{{Src: "web-01", Dst: "db-01", Port: 443, Proto: "TLS"}}
+	fixed := d
+	fixed.Nodes = slices.Clone(d.Nodes)
+	fixed.Nodes[0].ObservedAs = append(slices.Clone(alias1), "node:ab12")
+
+	web := mEdge("node:ab12", webName, 1700000900, discoveryv1.EdgeRole_EDGE_ROLE_CLIENT, "10.0.0.2:443", 443)
+	ssl := mOpenssl("node:ab12", &commonv1.MachineIdentity{Fqdn: sslName}, 1700000100, "libcrypto")
+	db := mEdge("db-01", "", 1700000900, discoveryv1.EdgeRole_EDGE_ROLE_SERVER, "10.0.0.1", 443)
+	db.ObservedEdges[0].NegotiatedGroup = "x25519"
+
+	want := []report.NameConflict{{NodeID: "node:ab12", Claims: claims}}
+	for _, in := range [][]*discoveryv1.CollectionResult{{web, ssl, db}, {ssl, web, db}, {db, ssl, web}, {db, web, ssl}} {
+		dir := t.TempDir()
+		writeResults(t, dir, in...)
+		build := func(d decl.Declaration) map[string]*report.Result {
+			folder, err := report.Build(dir, d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return map[string]*report.Result{"folder": folder, "merge": mergedFrom(t, d, in...)}
+		}
+		for where, r := range build(d) {
+			if !reflect.DeepEqual(r.NameConflicts, want) {
+				t.Errorf("%s: conflicts %+v", where, r.NameConflicts)
+			}
+			if a := assetOf(t, r, "node:ab12", "libcrypto"); a.State != reconcile.Undeclared {
+				t.Errorf("%s: libcrypto %+v", where, a)
+			}
+			var srcs []string
+			for _, e := range r.Edges {
+				srcs = append(srcs, e.Key.Src+" "+e.Group)
+			}
+			if !reflect.DeepEqual(srcs, []string{"node:ab12 X25519MLKEM768", "web-01 x25519"}) {
+				t.Errorf("%s: edges %v", where, srcs)
+			}
+			b, err := review.FromReport(r, d, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(b.Warnings, func(w review.Warning) bool {
+				return w.Code == review.WarnNameConflict && strings.Contains(w.English(), want[0].Detail()+" (")
+			}) {
+				t.Errorf("%s: warnings %+v", where, b.Warnings)
+			}
+		}
+		for where, r := range build(fixed) {
+			if p, c, _ := r.Postures(); len(r.Edges) != 1 || p != 0 || c != 1 || r.MixedEdges() != 1 || r.NameConflicts != nil ||
+				assetOf(t, r, "web-01", "libcrypto").State != reconcile.Confirmed {
+				t.Errorf("%s, with observed_as: %+v, conflicts %+v", where, r.Edges, r.NameConflicts)
+			}
+		}
+	}
+}
+
 // mJvm — 배포본 하나의 jvm 결과. kind가 비면 배포본을 알 수 없는 관측 실패(구성 요소 없음, JVM 계층 빠짐)다.
 func mJvm(node string, sec int64, kind string) *discoveryv1.CollectionResult {
 	res := &discoveryv1.CollectionResult{Envelope: &commonv1.Envelope{TargetNodeId: node, CollectorId: "jvm-collector",

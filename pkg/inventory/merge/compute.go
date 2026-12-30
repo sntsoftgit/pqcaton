@@ -189,6 +189,9 @@ type Merged struct {
 	// NodeNames — 노드 id → 그 노드의 결과 기록들이 들고 온 다른 이름(합친 것). 순서는 결과 기록의 순서(원천 결과 식별순)와
 	// 기록 안의 순서(fqdn · 짧은 호스트명 · machine-id · 수집기가 붙인 id)다. 다른 이름이 없는 노드는 없다.
 	NodeNames map[string][]string
+	// ResultNames — NodeNames를 결과마다 나눈 것(이름이 없는 결과는 뺀다). 노드를 선언에 이을 때는 이것을 쓴다: 이름이 어느 결과의 것인지 알아야,
+	// 짧은 호스트명이 같은 결과의 fqdn을 줄인 것인지 다른 결과가 들고 온 다른 이름인지 가린다(이슈 #18).
+	ResultNames map[string][][]string
 	// AbsorbExclusions — 유효한 관측 반영 제외와 지금의 판단(순번 순).
 	AbsorbExclusions []ExclusionStatus
 	// UnmigratedEdges · UnmigratedRemovals · Held — 옛 통신 키(v0.40.0까지)를 새 키로 옮기지 못한 검출과 유효한 제거, 그리고 옮기지
@@ -217,6 +220,12 @@ func Compute(rows *Rows, keys Keys) *Merged {
 	results := map[SourceID]ResultRecord{}
 	for _, r := range rows.Results {
 		results[r.Source] = r
+		if len(r.NodeNames) > 0 {
+			if m.ResultNames == nil {
+				m.ResultNames = map[string][][]string{}
+			}
+			m.ResultNames[r.NodeID] = append(m.ResultNames[r.NodeID], slices.Clone(r.NodeNames))
+		}
 		for _, n := range r.NodeNames {
 			if m.NodeNames == nil {
 				m.NodeNames = map[string][]string{}

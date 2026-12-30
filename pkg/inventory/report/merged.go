@@ -64,7 +64,7 @@ func MergeTargets(rows *merge.Rows, nodes []decl.Node) []string {
 	}
 	if rows != nil {
 		for _, r := range rows.Results {
-			if _, ok := resolveNode(append([]string{r.NodeID}, r.NodeNames...), nodes); ok {
+			if linksAny(r.NodeID, [][]string{r.NodeNames}, nodes) {
 				add(r.NodeID)
 			}
 		}
@@ -135,7 +135,7 @@ func targetsOnce(rows *merge.Rows, hist TargetHistory, nodes []decl.Node) ([]str
 // upstreamNodeLinks — 상류 노드 id 또는 그 노드 원천 결과의 봉투 이름이 선언 노드에 이어지는가. 출처가 있는 관측의 원천
 // 결과를 다 읽지 못하면 targetChange다.
 func upstreamNodeLinks(hist TargetHistory, id string, nodes []decl.Node) (bool, error) {
-	if _, ok := resolveNode([]string{id}, nodes); ok {
+	if linksAny(id, nil, nodes) {
 		return true, nil
 	}
 	obs, err := hist.Observations(id)
@@ -164,7 +164,7 @@ func upstreamNodeLinks(hist TargetHistory, id string, nodes []decl.Node) (bool, 
 			if full == nil || full.Result == nil {
 				return false, &targetChange{node: id}
 			}
-			if _, ok := resolveNode(append([]string{id}, merge.NodeNames(full.Result)...), nodes); ok {
+			if linksAny(id, [][]string{merge.NodeNames(full.Result)}, nodes) {
 				return true, nil
 			}
 		}
@@ -323,12 +323,8 @@ func FromMerge(v *merge.View, d decl.Declaration) (*Result, error) {
 	m := v.Merged
 	out := &Result{Org: orgName, SeenBy: map[string][]string{}, Uncovered: map[string]bool{}, Nodes: len(d.Scope), Merge: v,
 		Replay: v.Replay()}
-	nodeOf := func(id string) string {
-		if name, ok := resolveNode(append([]string{id}, m.NodeNames[id]...), d.Nodes); ok {
-			return name
-		}
-		return id
-	}
+	nodeOf, conflicts := nodeLinker(v.Nodes, m.ResultNames, d.Nodes)
+	out.NameConflicts = conflicts
 
 	// 노드의 수집기와 계층.
 	covered := map[string]bool{}
@@ -387,13 +383,6 @@ func FromMerge(v *merge.View, d decl.Declaration) (*Result, error) {
 		}
 		latest[u.Latest[0]] = true
 	}
-	// 통신 기록의 관측 노드를 선언 노드로. 상대 노드가 적혀 있으면 그것도 잇는다(비어 있으면 아래 ResolveEdgeDsts가 IP로 잇는다).
-	linkEdge := func(oe *discoveryv1.ObservedEdge) {
-		oe.SrcNodeId = nodeOf(oe.GetSrcNodeId())
-		if oe.GetDstNodeId() != "" {
-			oe.DstNodeId = nodeOf(oe.GetDstNodeId())
-		}
-	}
 
 	// 항목을 관측 · 정책 제외 · 지난 것으로 가른다.
 	var observed []reconcile.Observed
@@ -405,6 +394,7 @@ func FromMerge(v *merge.View, d decl.Declaration) (*Result, error) {
 	}
 	var pastAssets []PastItem
 	var pastEdges []pastEdge
+	var history []reconcile.EdgeHistory // 통신 항목마다의 누적 횟수. 등급에는 쓰지 않는다
 	for _, it := range m.Items {
 		switch it.Kind {
 		case merge.ItemAsset:
@@ -434,12 +424,18 @@ func FromMerge(v *merge.View, d decl.Declaration) (*Result, error) {
 			if err != nil {
 				return nil, err
 			}
-			linkEdge(oe)
+			linkEdgeNodes([]*discoveryv1.ObservedEdge{oe}, nodeOf)
+			history = append(history, reconcile.EdgeHistory{Edge: oe, Total: it.Summary.Count, LastNs: it.LastNs})
 			if it.State != merge.StateDetected {
 				pastEdges = append(pastEdges, pastEdge{it, oe})
 				continue
 			}
-			oe.ObservedCount = it.Summary.Count
+			// 관측으로 넣는 횟수는 자산의 근거처럼 최근 결과의 것뿐이다. 누적은 따로 싣는다(이슈 #18).
+			for _, e := range it.Evidence {
+				if latest[e.Detection.Source] {
+					oe.ObservedCount += e.Detection.Summary.Count
+				}
+			}
 			observedEdges = append(observedEdges, oe)
 		}
 	}
@@ -518,6 +514,9 @@ func FromMerge(v *merge.View, d decl.Declaration) (*Result, error) {
 	edgeWhy := map[reconcile.EdgeKey][]string{}
 	for _, p := range pastEdges {
 		ResolveEdgeDsts([]*discoveryv1.ObservedEdge{p.edge}, d.Nodes)
+	}
+	reconcile.MarkEdgeHistory(org.ID(orgName), out.Edges, history, scope)
+	for _, p := range pastEdges {
 		k, ok := reconcile.EdgeKeyOf(org.ID(orgName), p.edge, scope)
 		if ok && seenEdge[k] {
 			continue

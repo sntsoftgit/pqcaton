@@ -191,7 +191,7 @@ func TestReconcileEdges_serverSideRecord(t *testing.T) {
 	scope := map[string]bool{"web": true, "app": true, "db": true}
 	declared := []EdgeKey{ek("web", "app", 8443, "TLS"), ek("app", "db", 5432, "TLS")}
 	observed := []*discoveryv1.ObservedEdge{
-		// 받은 쪽 기록이 먼저 와도 결과는 같다. 그룹이 빈 연 쪽 기록은 받은 쪽 기록의 그룹으로 채운다.
+		// 받은 쪽 기록이 먼저 와도 결과는 같다. 연 쪽은 그룹을 읽지 못했다: 그 협상은 불명으로 남고 받은 쪽의 그룹으로 채우지 않는다(이슈 #18).
 		withRole(oe("app", "web", "10.0.0.1", 8443, tls, "X25519MLKEM768"), server),
 		withRole(oe("web", "app", "10.0.0.2:8443", 8443, tls, ""), client),
 		// 연 쪽(app)은 이 연결을 놓쳤고 받은 쪽(db)만 보았다: 선언과 맞는 엣지다.
@@ -210,9 +210,9 @@ func TestReconcileEdges_serverSideRecord(t *testing.T) {
 		t.Fatalf("%d edges, want 4: %+v", len(all), all)
 	}
 	both := got[ek("web", "app", 8443, "TLS")]
-	if both.State != Confirmed || !both.SeenByClient || !both.SeenByServer || both.Group != "X25519MLKEM768" ||
-		both.Posture != discoveryv1.QuantumPosture_QUANTUM_POSTURE_PQC_HYBRID {
-		t.Errorf("the edge seen on both nodes is %+v, want one CONFIRMED edge with the negotiated group of the record that has it", both)
+	if both.State != Confirmed || !both.SeenByClient || !both.SeenByServer || len(both.Groups) != 2 ||
+		both.Groups[1].Group != "X25519MLKEM768" || both.Mix() != MixPQCUnknown {
+		t.Errorf("the edge seen on both nodes is %+v, want one CONFIRMED edge with the groups of both records", both)
 	}
 	if _, reversed := got[ek("app", "web", 8443, "TLS")]; reversed {
 		t.Error("the accepting node's record became a reversed edge app → web")

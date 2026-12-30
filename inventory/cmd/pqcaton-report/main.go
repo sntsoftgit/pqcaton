@@ -23,6 +23,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -202,6 +203,7 @@ func printReport(r *report.Result, dotOut string) {
 	}
 	fmt.Printf("\nnodes %d · observed assets %d%s · observed edges %d · declared assets %d · declared edges %d\n\n",
 		r.Nodes, r.ObservedAssets, managed, r.ObservedEdges, r.DeclaredAssets, r.DeclaredEdges)
+	printNameConflicts(os.Stdout, r)
 
 	// ① 관측 - **여기서 시작하는 사람이 있다.** pqcota 데모를 거치지 않고 이 리포트만 보는
 	// 사람에게는 대조 앞에 무엇이 있었는지가 안 보인다. 입력은 이미 있으니 보여 준다.
@@ -281,6 +283,13 @@ func printObservation(r *report.Result) {
 
 func printEdges(recs []reconcile.ReconciledEdge, uncovered map[string]bool) {
 	report.WriteEdges(os.Stdout, recs, uncovered)
+}
+
+// printNameConflicts — 이름이 서로 다른 선언 노드로 이어져 잇지 못한 노드. 아래의 수와 등급을 읽기 전에 알아야 하므로 맨 앞에 적는다.
+func printNameConflicts(w io.Writer, r *report.Result) {
+	for _, c := range r.NameConflicts {
+		fmt.Fprintf(w, "⚠ node name conflict — %s\n\n", c)
+	}
 }
 
 // printUnconfirmed — 역할을 확인하지 못한 기록. 없으면 아무것도 찍지 않는다(없는 것이 보통이다).

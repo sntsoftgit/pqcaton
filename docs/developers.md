@@ -80,6 +80,17 @@ Each communication edge is classified by declared ∩ observed. The deterministi
   the node that observed it, so the accepting node's record (from upstream v0.18.0, `role = SERVER`) is turned around and merged with the
   opening node's record into one edge. A record whose role the collector could not confirm has no known direction or port, so it is not
   reconciled and is shown separately.
+- An observed node is linked to a declared node in this order, the same for a results folder and a merge. An observed id that equals a declared
+  name or an `observed_as` is that node. Otherwise the names from every result of the node are used (FQDN, short host name, machine-id). If they
+  lead to one node, it is that node. **If they lead to different nodes, none is picked and the conflict is reported**
+  (`Result.NameConflicts`); write the observed id in `observed_as` of the right node.
+- **Every group negotiated on an edge is kept** (`Groups`). The grade of the edge (`Posture`) is the weakest of them: classical when PQC and
+  classical were both seen, unknown for PQC and unknown, classical for classical and unknown. `Mix` tells that grades were mixed. The PQC
+  total counts only edges where nothing but PQC was seen.
+- Counts are kept per side. The two sides count the same connections, so they are never added. In a merge the counts of the latest results
+  and the accumulated counts are separate, and **the grade comes from the latest results only.** A negotiation found only in earlier results
+  stays in `Earlier` with the time it was last seen.
+- **Seeing only PQC does not mean the migration is complete.** A classical client that did not connect during the observation is not seen.
 
 **Reconciliation is bound to an organization.** The engine opens for one organization (`reconcile.For`), and if even one asset or edge of
 another organization is mixed into the input, it **stops without reconciling.** Neither pqcota snapshots nor the contract's `Envelope`

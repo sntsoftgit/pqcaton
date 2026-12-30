@@ -56,6 +56,8 @@ type Warning struct {
 const (
 	WarnDeclProblems     = "declaration_has_problems"
 	WarnUnreadableResult = "result_unreadable"
+	// WarnNameConflict — 관측 노드의 이름들이 서로 다른 선언 노드로 이어져 잇지 않았다. Detail은 report.NameConflict.Detail이다.
+	WarnNameConflict = "node_name_conflict"
 )
 
 // English — 명령이 읽는 문장. **여기가 영어의 유일한 자리다.**
@@ -67,6 +69,8 @@ func (w Warning) English() string {
 		return fmt.Sprintf("%d places where the declaration does not add up — `pqcaton-report` names them", w.Count)
 	case WarnUnreadableResult:
 		return "skipped (unreadable): " + w.Detail
+	case WarnNameConflict:
+		return w.Detail + " (" + report.NameConflictAdvice + ")"
 	}
 	return w.Code
 }
@@ -140,6 +144,9 @@ func FromReport(r *report.Result, d decl.Declaration, orgName string) (*Built, e
 	}
 	for _, sk := range r.Skipped {
 		out.Warnings = append(out.Warnings, Warning{Code: WarnUnreadableResult, Detail: sk})
+	}
+	for _, c := range r.NameConflicts {
+		out.Warnings = append(out.Warnings, Warning{Code: WarnNameConflict, Detail: c.Detail()})
 	}
 	autopass, queue := reconcile.BuildReviewQueue(r.Assets)
 

@@ -93,6 +93,10 @@ type Result struct {
 	// 들지 않는다.
 	Past []PastItem
 
+	// NameConflicts — 이름들이 서로 다른 선언 노드로 이어져 잇지 않은 관측 노드(id 순). 자산과 통신이 관측 id 그대로 남아, 한 통신이 등급이 다른
+	// 두 엣지로 나뉠 수 있다. 보고서 · 세션 · 화면이 사람에게 알린다.
+	NameConflicts []NameConflict
+
 	// Skipped — 읽지 못한 결과 파일. **알리지 않고 넘기지 않는다** — 빠진 노드를 모르면
 	// 「관측 안 됨」과 「못 읽음」이 뒤섞인다.
 	Skipped []string
@@ -131,8 +135,9 @@ func BuildWith(dir string, d decl.Declaration, policy *scope.AssetPolicy) (*Resu
 	// 정규화하고 네트워크 결과는 비켜 두었다. 그러면 스냅샷의 모양이 상류와 달라(엣지·완전성이
 	// 없다) 지문이 같을 수 없고, 상류가 따로 저장한 원천 노드 둘을 선언 노드 하나로 합치면 어느
 	// 쪽 지문과도 맞지 않는 스냅샷이 된다. 원천 노드(봉투의 target_node_id)가 묶는 단위이고,
-	// 선언 노드(ResolveAssetNode)는 대조의 이름이다 — 두 축이 다르다.
+	// 선언 노드(아래 nodeOf)는 대조의 이름이다 — 두 축이 다르다.
 	bySource := map[string][]*discoveryv1.CollectionResult{}
+	nodeNames := map[string][][]string{} // 원천 노드 → 그 노드의 결과마다 들고 온 다른 이름
 	var sourceOrder []string
 	for _, res := range results {
 		src := res.GetEnvelope().GetTargetNodeId()
@@ -144,10 +149,14 @@ func BuildWith(dir string, d decl.Declaration, policy *scope.AssetPolicy) (*Resu
 			sourceOrder = append(sourceOrder, src)
 		}
 		bySource[src] = append(bySource[src], res)
+		nodeNames[src] = append(nodeNames[src], merge.NodeNames(res))
 	}
+	// 자산과 통신의 관측 노드를 머지 기반 대조와 같은 규칙으로 선언 노드에 잇는다.
+	nodeOf, conflicts := nodeLinker(sourceOrder, nodeNames, d.Nodes)
+	out.NameConflicts = conflicts
 	for _, src := range sourceOrder {
 		group := bySource[src]
-		node := ResolveAssetNode(group[0], d.Nodes)
+		node := nodeOf(src)
 		for _, res := range group {
 			out.SeenBy[node] = append(out.SeenBy[node], res.GetEnvelope().GetCollectorId())
 			if jcaServicesUnconfirmed(res) && !slices.Contains(out.JCAUnconfirmed, node) {
@@ -194,6 +203,9 @@ func BuildWith(dir string, d decl.Declaration, policy *scope.AssetPolicy) (*Resu
 
 	// 관측 IP → 스코프 노드 잇기(§1.4). 이어지면 CONFIRMED로 잡히고, 안 되면 off-scope다. 기록의 상대 주소를 잇는 것이라
 	// 받은 쪽 기록(상류 v0.18.0부터)에서는 연결을 연 노드가 이어진다.
+	// 관측한 노드의 이름도 먼저 잇는다. 잇지 않으면 연 쪽과 받은 쪽의 기록이 다른 엣지로 나뉘어, 섞인 통신이 PQC만으로 보인다(이슈 #18).
+	// 스냅샷의 지문은 위에서 원천 노드의 이름으로 이미 셌다.
+	linkEdgeNodes(observedEdges, nodeOf)
 	ResolveEdgeDsts(observedEdges, d.Nodes)
 
 	declaredEdges, declaredKeys := declaredEdgesOf(d)
@@ -283,7 +295,20 @@ func (r *Result) Counts() (confirmed, undeclared, unobserved int) {
 	return
 }
 
-// Postures — 엣지 등급 합계(🟢 PQC · 🔴 고전 · ⚪ 불명).
+// MixedEdges — 고전으로 센 엣지 가운데 PQC 협상도 관측된 것의 수(이슈 #18).
+func (r *Result) MixedEdges() int { return mixedEdges(r.Edges) }
+
+func mixedEdges(es []reconcile.ReconciledEdge) (n int) {
+	for _, e := range es {
+		if e.Mix() == reconcile.MixPQCClassical {
+			n++
+		}
+	}
+	return
+}
+
+// Postures — 엣지 등급 합계(🟢 PQC · 🔴 고전 · ⚪ 불명). 엣지마다 대표 등급으로 한 번 센다: PQC에는 PQC만 관측된 엣지만 들어간다. **관측한
+// 동안 접속하지 않은 고전 클라이언트는 보이지 않으므로, PQC만 관측됐다는 것이 전환을 마쳤다는 뜻은 아니다.**
 func (r *Result) Postures() (pqc, classical, unknown int) {
 	for _, e := range r.Edges {
 		switch e.Posture {
@@ -383,70 +408,15 @@ func jcaServicesUnconfirmed(res *discoveryv1.CollectionResult) bool {
 	return false
 }
 
-// ResolveAssetNode — 관측 결과 하나가 **선언의 어느 노드**의 것인가.
-//
-// 자산 대조는 노드 이름이 글자 그대로 같아야 맞는다. 그런데 collector는 자기가 붙인
-// id(`node:<해시>`)나 호스트명으로 보낸다 — 이름이 서로 다르면 선언한 자산은 전부 미관측으로,
-// 관측된 자산은 전부 UNDECLARED로 올라온다. **막히지 않고 그럴듯하게 틀린다.**
-//
-// 그래서 봉투가 들고 온 이름들(대상 노드 id · fqdn · 짧은 호스트명 · machine-id)을 선언의
-// 이름 및 「관측 이름」(`observed_as`)과 맞대 본다. 대소문자는 가리지 않는다 — 호스트명은
-// 오는 길에 대소문자가 곧잘 바뀐다.
-//
-// **어디에도 안 걸리면 관측이 부른 이름을 그대로 쓴다.** 화면이 그 이름으로 UNDECLARED를
-// 올리므로, 사람이 그것을 보고 「관측 이름」에 적어 넣을 수 있다. 여기서 억지로 하나를
-// 고르면 남의 노드 자산이 붙는다.
-func ResolveAssetNode(res *discoveryv1.CollectionResult, nodes []decl.Node) string {
-	id := res.GetEnvelope().GetTargetNodeId()
-	m := res.GetEnvelope().GetMachine()
-	if name, ok := resolveNode([]string{id, m.GetFqdn(), shortHost(m.GetFqdn()), m.GetMachineId(), m.GetSelfAssignedId()}, nodes); ok {
-		return name
-	}
-	return id
-}
-
-// resolveNode — 관측이 부른 이름들(seen, 앞의 것이 먼저)을 선언 노드에 맞댄다. 스냅샷 보고서와 머지 기반 대조가 같은
-// 규칙을 쓴다. 어디에도 안 걸리면 ok가 거짓이다.
-func resolveNode(seen []string, nodes []decl.Node) (string, bool) {
-	// **이름이 관측 이름보다 우선한다.** 그리고 겹친 관측 이름은 먼저 적힌 노드가 가진다 —
-	// 겹친다는 사실 자체는 `decl.Check`가 짚는다(ObservedAsTwice). 여기서 뒤에 적힌
-	// 것으로 뒤집으면 같은 파일이 순서만 바뀌어도 자산이 다른 노드에 붙는다.
-	byName := map[string]string{}
-	claim := func(key, name string) {
-		key = strings.ToLower(strings.TrimSpace(key))
-		if key == "" {
-			return
-		}
-		if _, taken := byName[key]; !taken {
-			byName[key] = name
+// linkEdgeNodes — 통신 기록의 관측 노드를 선언 노드로 바꾼다. 상대 노드가 적혀 있으면 그것도 바꾼다(비어 있으면 [ResolveEdgeDsts]가 IP로
+// 잇는다). 결과 폴더와 머지가 함께 쓴다.
+func linkEdgeNodes(edges []*discoveryv1.ObservedEdge, nodeOf func(string) string) {
+	for _, e := range edges {
+		e.SrcNodeId = nodeOf(e.GetSrcNodeId())
+		if e.GetDstNodeId() != "" {
+			e.DstNodeId = nodeOf(e.GetDstNodeId())
 		}
 	}
-	for _, n := range nodes {
-		claim(n.Name, strings.TrimSpace(n.Name))
-	}
-	for _, n := range nodes {
-		for _, a := range n.ObservedAs {
-			claim(a, strings.TrimSpace(n.Name))
-		}
-	}
-	for _, s := range seen {
-		if s = strings.TrimSpace(s); s == "" {
-			continue
-		}
-		if name, ok := byName[strings.ToLower(s)]; ok {
-			return name, true
-		}
-	}
-	return "", false
-}
-
-// shortHost — `web-gw.corp.example`의 `web-gw`. 선언에는 짧은 이름을 적고 관측은 fqdn으로
-// 오는 것이 흔하다.
-func shortHost(fqdn string) string {
-	if i := strings.Index(fqdn, "."); i > 0 {
-		return fqdn[:i]
-	}
-	return fqdn
 }
 
 func ResolveEdgeDsts(edges []*discoveryv1.ObservedEdge, nodes []decl.Node) {

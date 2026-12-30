@@ -5,11 +5,11 @@ package reconcile
 
 import (
 	"net"
+	"slices"
 	"sort"
 
 	commonv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/common/v1"
 	discoveryv1 "github.com/randyinthedev-hash/pqcota-common/gen/pqcota/discovery/v1"
-	"github.com/randyinthedev-hash/pqcota-common/pkg/kernel/posture"
 	"github.com/randyinthedev-hash/pqcota-common/pkg/org"
 	"github.com/randyinthedev-hash/pqcota-inventory/pkg/inventory/normalize"
 )
@@ -29,8 +29,10 @@ type ReconciledEdge struct {
 	Key             EdgeKey
 	State           State                      // CONFIRMED | UNDECLARED | UNOBSERVED
 	Confidence      float64                    // §3.5 (상태 + 관측 evidence)
-	Posture         discoveryv1.QuantumPosture // 관측 엣지의 양자내성 posture(인벤토리 설계 §6.1). 미관측이면 UNSPECIFIED
-	Group           string                     // 협상된 KEX 그룹(표시용)
+	Posture         discoveryv1.QuantumPosture // 관측 엣지의 대표 등급: 협상된 그룹 가운데 가장 약한 것(고전 → 불명 → PQC). 미관측이면 UNSPECIFIED
+	Group           string                     // 대표 등급의 그룹 가운데 이름순으로 처음 것(표시용). 모두는 Groups에 있다
+	Groups          []EdgeGroup                // 최근 결과에서 협상된 그룹 모두. 약한 등급부터, 같은 등급은 이름순(이슈 #18)
+	Earlier         []EdgeGroup                // 지난 결과에만 있는 협상. 머지 기반 대조에서만 채우고 등급에 넣지 않는다([MarkEdgeHistory])
 	NeedsReview     bool                       // UNDECLARED·UNOBSERVED·off-scope는 사람 판정 필수
 	RescanCandidate bool                       // UNOBSERVED인데 네트워크 계층 갭으로 설명됨(§2.6)
 	OffScopeDst     bool                       // dst가 스코프 마스터 미등재 → "off-scope peer"(§1.4, IC-E3)
@@ -226,10 +228,10 @@ func reconcileEdges(o org.ID, declared []DeclaredEdge, observed []*discoveryv1.O
 	}
 	hasNetGap := containsNetworkGap(gapLayers)
 	var out []ReconciledEdge
-	evidence := map[EdgeKey]string{}
+	evidence := map[EdgeKey][]string{} // 기록마다의 근거 강도
 
-	// 관측을 엣지로 모은다. 연 쪽 기록을 먼저 놓고 받은 쪽 기록을 거기에 합친다. 순서를 정해 두어야 두 기록의 협상 그룹이
-	// 다를 때 결과가 입력 순서에 좌우되지 않는다.
+	// 관측을 엣지로 모은다. 협상한 그룹과 횟수는 모두 남기고(이슈 #18), 대표와 신뢰도는 다 모은 뒤에 정한다. 그래서 결과가 입력 순서에
+	// 좌우되지 않는다.
 	at := map[EdgeKey]int{}
 	for _, side := range []edgeSide{sideClient, sideServer} {
 		for _, oe := range observed {
@@ -237,27 +239,17 @@ func reconcileEdges(o org.ID, declared []DeclaredEdge, observed []*discoveryv1.O
 				continue
 			}
 			key, offSrc, offDst := observedEdgeKey(o, oe, side, scope)
-			if i, ok := at[key]; ok {
-				re := &out[i]
-				re.SeenByClient = re.SeenByClient || side == sideClient
-				re.SeenByServer = re.SeenByServer || side == sideServer
-				if re.Group == "" && oe.GetNegotiatedGroup() != "" {
-					re.Group = oe.GetNegotiatedGroup()
-					re.Posture = posture.Classify(oe.GetNegotiatedGroup(), oe.GetCipher())
-				}
-				continue
+			i, ok := at[key]
+			if !ok {
+				i = len(out)
+				at[key] = i
+				out = append(out, ReconciledEdge{Key: key, OffScopeDst: offDst, OffScopeSrc: offSrc})
 			}
-			at[key] = len(out)
-			evidence[key] = evidenceStr(normalize.EvidenceStrength(oe.GetDetectionMethod()))
-			out = append(out, ReconciledEdge{
-				Key:          key,
-				Posture:      posture.Classify(oe.GetNegotiatedGroup(), oe.GetCipher()),
-				Group:        oe.GetNegotiatedGroup(),
-				OffScopeDst:  offDst,
-				OffScopeSrc:  offSrc,
-				SeenByClient: side == sideClient,
-				SeenByServer: side == sideServer,
-			})
+			re := &out[i]
+			re.SeenByClient = re.SeenByClient || side == sideClient
+			re.SeenByServer = re.SeenByServer || side == sideServer
+			re.Groups = addGroup(re.Groups, oe, side)
+			evidence[key] = append(evidence[key], evidenceStr(normalize.EvidenceStrength(oe.GetDetectionMethod())))
 		}
 	}
 	// 선언만 있고 어느 쪽에서도 관측되지 않은 엣지.
@@ -277,7 +269,13 @@ func reconcileEdges(o org.ID, declared []DeclaredEdge, observed []*discoveryv1.O
 		re.DstResult = sideResult(f.dst, f.either, re.SeenByServer)
 		re.State = rowState(re.SrcResult, re.DstResult)
 		if re.Observed() {
-			re.Confidence = confidence(re.State, evidence[re.Key])
+			// 신뢰도가 가장 높아지는 근거를 쓴다. 기록이 더해져 신뢰도가 내려가지 않는다. 자산의 주 근거를 고르는 순서(evidenceRank)와
+			// 다르다: 신뢰도 계수는 모름이 추정 낮음보다 크다.
+			for _, ev := range evidence[re.Key] {
+				re.Confidence = max(re.Confidence, confidence(re.State, ev))
+			}
+			slices.SortFunc(re.Groups, compareGroups)
+			re.Posture, re.Group = re.Groups[0].Posture, re.Groups[0].Group
 		} else {
 			re.Confidence = ConfidenceFor(Unobserved)
 		}
