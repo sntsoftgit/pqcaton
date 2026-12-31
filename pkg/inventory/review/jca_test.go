@@ -5,6 +5,8 @@ package review_test
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -259,6 +261,68 @@ func TestPlanCheckUsesTheLevelItWillBeGeneratedAt(t *testing.T) {
 	if reason(nil, l3) != "" {
 		t.Error("an empty plan is refused")
 	}
+}
+
+// IC-P61 — **JCA의 설정 변경은 하이브리드 그룹을 켜지 못한다고 알리고 확정은 막지 않는다.** L3에는 활성화 · 재시작 명령이 실행된다는 말을
+// 더한다. 조각을 놓지 않는 L1, OpenSSL, 계획에 넣지 않은 항목에는 알리지 않는다. 지문을 구할 때는 알리지 않고, 지문은 v0.45.0이 구한 값
+// 그대로다.
+func TestJCAConfigOnlyIsNoted(t *testing.T) {
+	config := func(level string, edit func(*review.Item)) review.Session {
+		sf := jcaSession("")
+		it := &sf.Items[0]
+		it.Kind, it.Level, it.TargetAlgorithm = "REMEDIATION_KIND_CONFIG_ONLY", level, "ML-KEM (FIPS 203)"
+		if edit != nil {
+			edit(it)
+		}
+		return sf
+	}
+	const note, commands = "a JCA config-only action does not turn on a hybrid group", "At L3 the activation and restart commands"
+	for name, c := range map[string]struct {
+		sf             review.Session
+		note, commands bool
+	}{
+		"L1":              {config("L1", nil), false, false},
+		"L2":              {config("L2", nil), true, false},
+		"l2, lower case":  {config("l2", nil), true, false},
+		"L3":              {config("L3", nil), true, true},
+		"its own groups":  {config("L2", func(it *review.Item) { it.Config = "jdk.tls.namedGroups=X25519MLKEM768" }), true, false},
+		"OpenSSL":         {config("L2", func(it *review.Item) { it.Runtime = "openssl" }), false, false},
+		"not in the plan": {config("L2", func(it *review.Item) { it.Plan = false }), false, false},
+	} {
+		out, err := stderrOf(t, func() error { _, err := review.Finalize(c.sf); return err })
+		if err != nil {
+			t.Errorf("%s: refused: %v", name, err)
+		}
+		if strings.Contains(out, note) != c.note || strings.Contains(out, commands) != c.commands {
+			t.Errorf("%s: said %q", name, out)
+		}
+	}
+	was := config("L2", nil)
+	was.SessionID, was.RulesetVersion = "00000000-0000-4000-8000-000000000001", "pqcota-enrich/v5+pqcaton-plan/v4"
+	var digest string
+	out, err := stderrOf(t, func() (err error) { digest, err = review.PayloadSHA256(was, "acme", true); return err })
+	if err != nil || out != "" || digest != "13f956b0a28a569641c2637a23eb48d3dba7e7fa47de5254150ba727a7200200" {
+		t.Errorf("payload %q %v, said %q", digest, err, out)
+	}
+}
+
+// stderrOf — f가 표준오류에 적은 것.
+func stderrOf(t *testing.T, f func() error) (string, error) {
+	t.Helper()
+	tmp, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tmp.Close()
+	saved := os.Stderr
+	os.Stderr = tmp
+	defer func() { os.Stderr = saved }()
+	ferr := f()
+	raw, err := os.ReadFile(tmp.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw), ferr
 }
 
 // finalizedByV0442 — v0.44.2가 확정하던 세션: L3 JCA provider 주입에 조각도, 클래스도, 자리의 확인도 없다.

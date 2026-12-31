@@ -14,10 +14,11 @@ grades (pqcota) come **three-state reconciliation against the declaration, the r
 **It does not stop at reconciliation.** The demo goes through judging all the way to `plan.json`. If anything between them were broken,
 it should show here. Before v0.9.0 the demo stopped at reconciliation, and **nobody knew there was no way to judge the observed nodes.**
 
-> **This `plan.json` has two actions, both for auto-passed assets.** The demo applies **the active policy** of the record store when
+> **This `plan.json` has one action, for the OpenSSL of `pay-db`, an auto-passed asset.** The JCA asset of `pay-app` was auto-passed too, but
+> [nothing observed shows which action it needs](../README.md#what-extendsh-does), so it is not planned. That does not mean its migration is done. The demo applies **the active policy** of the record store when
 > it reads, the same policy the upstream demo used. The history is loaded without a policy, so changing the policy needs no new load.
 > Under this policy, no observed asset stays in the review queue, but the assets that match the declaration and are confirmed
-> (auto-passed) go into the plan. **"No one needs to look at it" is not "nothing needs to change."** Before v0.18.0 auto-pass was a
+> (auto-passed) can go into the plan too. **"No one needs to look at it" is not "nothing needs to change."** Before v0.18.0 auto-pass was a
 > list of identifiers with no place in the plan, and this file had no actions.
 >
 > **② shows two mismatch warnings.** The declaration lists `openssl/libcrypto` of `web-gw` and `pay-db` as managed, and the policy

@@ -169,7 +169,7 @@ draft ──▶ in-review ──▶ finalized
 - This judgment history is **the human branch** of the provenance chain (§1.3).
 
 > The schemas (`Decision`, `FinalizedPlan`, `ReconState`) have their SSOT in
-> [pqcota-common's contracts](https://github.com/randyinthedev-hash/pqcota-common/tree/v0.29.0/contracts).
+> [pqcota-common's contracts](https://github.com/randyinthedev-hash/pqcota-common/tree/v0.30.0/contracts).
 > This repository uses that vocabulary as it is and builds only the engine above.
 
 ---
@@ -347,9 +347,27 @@ PQCOTA_APPROVAL_KEYS="reviewer-1=$PQCOTA_VERIFY_KEY" \
 ```
 
 If a plan does not fill every execution field, pqcota still issues the output but **does not end in success** (exit status 3), and the
-warning names what is empty. But it does not get that far: the delegation level and action kind, the target algorithm and the L3
+warning names what is empty. The delegation level and action kind, the target algorithm and the L3
 activation hook are **chosen on our screen, and finalizing is blocked while they are empty.** Stopping it here, before the approval
 signature is added, is better than passing empty values upstream to be caught there.
+
+#### When the generator exits with status 3
+
+**A finalized plan can still end in exit status 3.** The playbook is issued, but placing it as it is does not reach the goal. Upstream v0.30.0
+reads the content of the fragment it places and reports the cases below. pqcaton does not judge the groups of an OpenSSL fragment itself.
+
+| Case | What to do |
+|---|---|
+| A JCA config-only action (`REMEDIATION_KIND_CONFIG_ONLY`) at L2 or above | The setting alone turns on no hybrid group: the JDK's TLS does not read `jdk.tls.namedGroups` from `java.security`. First see what the application's TLS negotiates now, and if needed change the plan to a JDK upgrade or a proxy. `pqcaton-decide close` reports this too when finalizing, and does not refuse it |
+| The `Groups` of an OpenSSL fragment you wrote differs from the target, is commented out, or is missing | Write the target group in the fragment's `Groups` |
+| The fragment you wrote for a JCA provider injection (`REMEDIATION_KIND_PROVIDER_INJECT`) has no registration line, or its class is empty or a placeholder | Fix the registration line. At L3 pqcaton refuses to finalize it |
+
+To correct a fragment or change an action, open a new session and finalize again. `--allow-incomplete` passes over everything, including evidence that
+was not found, so use it only after checking each warning.
+
+**A hybrid connection on a node does not mean the JVM on that node is hybrid.** Another program on the same node may have made it.
+
+#### What one judgment covers
 
 **One judgment goes to every installation under its asset key.** The asset key is `node/runtime/component`, so the same OpenSSL seen at
 another path becomes two installations under one item. The judgment screen shows all paths and asks to confirm "this action applies to
@@ -393,7 +411,8 @@ this order.
    confirm with. Compare them with all the settings from step 1; if they replace no existing provider, write that value in `jca_place_confirmed` and finalize again. A change of the
    fragment or the observed list needs a new confirmation.
 4. **Approve the plan and generate the playbook.** Check that the lines from step 2 are in the playbook as written. Upstream `pqcota-provision`
-   v0.29.0 warns `takes over slot 2` even when the fragment is right. The message alone does not tell whether yours is. Compare the numbers of the
+   v0.30.0 reports that the fragment takes over its slot (`takes over slot 13`) even when that number is free, because it cannot see the node's
+   settings. The message alone does not tell whether yours is right. Compare the numbers of the
    `security.provider` lines in the playbook with the settings from step 1 again, and go on only when none is the number of an existing provider.
 5. **Observe again after the restart to check the registration.** A successful apply means the files were placed and the commands ended, not that
    the provider is registered.

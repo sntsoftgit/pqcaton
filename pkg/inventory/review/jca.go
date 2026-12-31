@@ -18,7 +18,10 @@ import (
 	"github.com/sntsoftgit/pqcaton/pkg/inventory/jcareg"
 )
 
-const kindInject = "REMEDIATION_KIND_PROVIDER_INJECT"
+const (
+	kindInject = "REMEDIATION_KIND_PROVIDER_INJECT"
+	kindConfig = "REMEDIATION_KIND_CONFIG_ONLY"
+)
 
 // JCAPlacement — JCA provider 주입 항목 하나의 등록 자리. 화면이 확인을 받기 전에 이것을 보인다.
 type JCAPlacement struct {
@@ -119,6 +122,9 @@ func (p JCAPlacement) describe() string {
 
 // jcaNotes — 막지 않고 알릴 것. L3 아래에서는 조각의 문제도 여기로 온다.
 func jcaNotes(it Item) []string {
+	if n := jcaConfigNote(it); n != "" {
+		return []string{n}
+	}
 	p, ok := JCAPlacementOf(it)
 	if !ok {
 		return nil
@@ -135,6 +141,23 @@ func jcaNotes(it Item) []string {
 		return append(out, fmt.Sprintf("item %s: %v. It is not blocked below L3, but do not activate this fragment as it is", it.ID, p.Problem))
 	}
 	return append(out, fmt.Sprintf("item %s: compare with the node's java.security before activating: %s", it.ID, p.describe()))
+}
+
+// jcaConfigNote — JCA의 설정 변경만으로는 하이브리드 그룹이 켜지지 않는다. JDK의 TLS는 jdk.tls.namedGroups를 시스템 속성에서 읽고
+// java.security에서는 읽지 않는다(상류 v0.30.0의 실측). 조각을 놓지 않는 L1에는 알리지 않는다. **막지 않고, 계획 · 영수증 · 지문에
+// 적지 않는다**: 이미 확정한 세션의 지문이 그대로 나와야 한다.
+func jcaConfigNote(it Item) string {
+	level := strings.ToUpper(it.Level)
+	if it.Runtime != "jca" || it.Kind != kindConfig || level == "L1" {
+		return ""
+	}
+	n := fmt.Sprintf("item %s: a JCA config-only action does not turn on a hybrid group, because the JDK's TLS does not read jdk.tls.namedGroups "+
+		"from java.security. pqcota-provision v0.30.0 reports it as incomplete (exit 3). Check first what the application's own TLS negotiates; "+
+		"if it needs a hybrid group, plan a JDK upgrade or a proxy", it.ID)
+	if level == "L3" {
+		n += ". At L3 the activation and restart commands of the plan run all the same"
+	}
+	return n
 }
 
 // ErrPlanProvider — 계획의 L3 JCA provider 주입을 그대로 생성하면 provider가 등록되지 않거나 기존 provider가 밀려난다.

@@ -86,6 +86,14 @@ and raising it to `FINALIZED` with `pqcota-approve`. The judge's mark ("demo jud
 the execution approval signature with the registered key. The plan id carries the session id, so the session's judgments can be traced
 back in `/work/judgments.jsonl`.
 
+**The JVM of `pay-app` is observed and judged, but not planned.** A JCA setting alone turns on no hybrid group, and this observation does not show
+which action the JVM needs. The X25519MLKEM768 of `web-gw→pay-app` was negotiated not by the JVM but by the upstream demo's Go program (`pqc-echo`)
+on the same node. The script leaves this reason in the conclusion field of the session. **Not being in the plan does not mean the migration is done.** The evidence
+check, placement and rollback are shown with the OpenSSL action of `pay-db`, and the script checks that the config fragment was placed and is gone after the rollback.
+
+**The demo fails if the plan has no action.** With the policy the demo adopts, it also checks that the OpenSSL action of `pay-db` is there. Only when
+you activated another policy and nothing managed is left does it say so and end normally. `PQCATON_E2E_TRACE=1` needs an action under any policy.
+
 On a host without Go, give prebuilt `pqcaton-report` and `pqcaton-decide` with `PQCATON_BIN_DIR=<dir>`.
 
 There is **a dedicated fixture that measures the trace chain**. Giving `PQCATON_E2E_TRACE=1` removes all assets from the declaration, so

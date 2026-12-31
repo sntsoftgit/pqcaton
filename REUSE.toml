@@ -52,6 +52,13 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2015 Google LLC"
 SPDX-License-Identifier = "OFL-1.1"
 
+# 상류 생성기의 출력을 판마다 모은 것(pqcaton 의 계획을 넣어 만들었다). 바이트 그대로 읽어야 하므로 머리말을 넣지 않는다.
+[[annotations]]
+path = ["pkg/inventory/provrun/testdata/generator/*.json"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 S&T Soft Co., Ltd."
+SPDX-License-Identifier = "BUSL-1.1"
+
 # v0.38.0 이 쓴 세션 파일(호환 시험의 입력). 바이트 그대로 읽어야 하므로 머리말을 넣지 않는다.
 [[annotations]]
 path = ["inventory/cmd/pqcaton-decide/testdata/*.json"]

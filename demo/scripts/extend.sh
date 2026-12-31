@@ -280,7 +280,15 @@ s = json.load(open("/work/session.json"))
 s["reviewer"], s["signature"] = "데모 판정자", "demo-judged"
 for k in s["policy_decisions"]:
     s["policy_decisions"][k] = "PQC 라이브러리로 교체한다"
+# **JCA 자산은 관측과 판정만 하고 계획에 넣지 않는다.** JCA의 설정 변경은 하이브리드 그룹을 켜지 못한다(JDK의 TLS는 java.security의
+# 그룹 설정을 읽지 않는다). 같은 노드의 하이브리드 연결은 JVM이 아니라 상류 데모의 Go 프로그램(pqc-echo)의 것이라, 이 관측으로는
+# JVM에 무엇이 필요한지 정할 수 없다. 계획에 없다는 것만 남으면 전환이 끝난 것으로 읽히므로 사유를 결론에 적는다.
+JCA_REASON = "이 JVM에 필요한 조치를 정할 근거가 부족해 계획에 넣지 않는다. 전환이 끝났다는 뜻이 아니다"
 def pick(it):
+    if it.get("runtime") == "jca":
+        it["conclusion"], it["include_in_plan"] = JCA_REASON, False
+        print("   %s: judged, not planned - nothing observed shows what this JVM needs, and that does not mean it is migrated" % it["id"])
+        return 0
     it["include_in_plan"] = True
     it["remediation_kind"] = "REMEDIATION_KIND_CONFIG_ONLY"
     it["target_algorithm"] = "ML-KEM (FIPS 203)"
@@ -292,15 +300,16 @@ def pick(it):
     ins = sorted({s.get("path") or "finding:" + s["finding_id"] for s in it.get("evidence_sources") or []})
     if len(ins) > 1:
         it["installations_confirmed"] = ins
+    return 1
 n = m = 0
 for it in s["items"]:
     if it["state"] not in ("CONFIRMED", "UNDECLARED") or it.get("managed") == "EXCLUDED_BY_POLICY":
         continue
-    pick(it); n += 1
+    n += pick(it)
 for it in s.get("autopass_candidates") or []:
     if not isinstance(it, dict):
         continue  # an older session lists ids only; those cannot be planned
-    pick(it); m += 1
+    m += pick(it)
 json.dump(s, open("/work/session.json", "w"), ensure_ascii=False, indent=2)
 print("   %d reviewed + %d auto-passed asset(s) go into the plan · session %s" % (n, m, s.get("session_id", "?")))
 PY'
@@ -308,6 +317,25 @@ PY'
 # 확정한 정책 · 항목 · 근거는 기록 저장소에 남는다.
 docker exec -e PQCATON_DSN="$RECORD_DSN" -e PQCOTA_DSN="$UI_DSN" pqcota-ctl bash -lc \
   "pqcaton-decide close /work/session.json -org $JUDGE_ORG -judgments /work/judgments.jsonl -o /work/plan.json"
+# **계획이 비었는데 성공으로 끝나지 않게 한다.** 데모가 채택한 정책 그대로면 pay-db의 OpenSSL 조치가 계획에 있어야 하고, 근거 추적
+# 픽스처는 정책과 상관없이 조치가 있어야 한다. 없으면 관측 · 자동통과 · 별칭 가운데 하나가 끊긴 것이고, 여기서 멈추지 않으면 배치와
+# 되돌림의 검사까지 가지 않는다. 정책을 바꾼 실행에서만 빈 계획을 받는다(아래). 기대 산출물을 덮어쓰기 전에 본다.
+# pay-db가 없는 토폴로지로 바꿔 띄웠으면 조치가 하나라도 있는지만 본다.
+if grep -qx "file $SCOPE_SHA" <<<"$ACTIVE"; then DEMO_POLICY=1; else DEMO_POLICY=; fi
+if [ -n "$DEMO_POLICY" ] || [ -n "${PQCATON_E2E_TRACE:-}" ]; then
+  EXPECT_NODE=pay-db
+  if [ "${E2E_ORIG:-}" = pay-db ]; then EXPECT_NODE="$E2E_ALIAS"; fi
+  docker exec -i pqcota-ctl python3 - "$DEMO_POLICY" "$EXPECT_NODE" <<'PYPLAN'
+import json, sys
+demo_policy, node = sys.argv[1:]
+acts = json.load(open("/work/plan.json")).get("actions") or []
+if not acts:
+    sys.exit("❌ the judged plan has no action, although this run must have one: an observation, an auto-passed item or a node name was lost on the way")
+if demo_policy and node in json.load(open("/work/declaration.json"))["scope"] and \
+        not any(a.get("targetNodeId") == node and a.get("cryptoRuntime") == "CRYPTO_RUNTIME_OPENSSL" for a in acts):
+    sys.exit("❌ the judged plan has no OpenSSL action for %s, although the demo policy keeps it managed" % node)
+PYPLAN
+fi
 docker cp pqcota-ctl:/work/plan.json "$SAMPLE_DIR/plan.json" 2>/dev/null || true
 # **공백과 세션 id를 고른다.** protojson은 콜론 뒤 공백을 일부러 흔들고, 계획 id에는 실행마다
 # 새로 뽑는 세션 UUID가 들어 있다. 그대로 두면 데모를 돌릴 때마다 기대 파일이 더러워져
@@ -353,9 +381,9 @@ if st != "PLAN_STATUS_IN_REVIEW" or sigs or at:
     sys.exit("❌ a judged plan must leave IN_REVIEW with the approval slot and finalized_at empty")
 PY'
 
-# 계획에 조치가 없으면 승인부터는 돌 것이 없다. **실패가 아니다** — 자산 스코프 정책이 관리
-# 대상에서 뺀 것을 빼고 나면 이 환경에는 사람이 판정해 조치할 자산이 남지 않는다는 뜻이고, 그것이
-# 맞는 결과다. 억지로 조치를 만들면 관리하지 않기로 한 자산에 계획을 세우게 된다.
+# 계획에 조치가 없으면 승인부터는 돌 것이 없다. **정책을 바꾼 실행에서만 여기까지 온다**(그 밖에는 4/8에서 실패한다). 바꾼 정책이
+# 관리 대상에서 뺀 것을 빼고 나니 조치할 자산이 남지 않은 것이라 실패가 아니다. 억지로 조치를 만들면 관리하지 않기로 한 자산에
+# 계획을 세우게 된다.
 #
 # v0.18.0 전에는 여기서 드러난 것이 있었다: **자동통과(CONFIRMED·고신뢰)한 자산을 조치로 가져가는 길이 없었다.** 자동통과가
 # 리뷰 큐에 항목으로 들어가지 않아 계획 칸을 들지 못했다. 자동통과는 「사람이 볼 필요가 없다」는
@@ -366,7 +394,7 @@ print(len(json.load(open("/work/plan.json")).get("actions", [])))
 PY' | tr -d '[:space:]')
 if [ "$ACTIONS" = "0" ]; then
   echo
-  echo "ℹ  no action in the judged plan — nothing observed is both managed by the asset-scope policy and selectable."
+  echo "ℹ  no action in the judged plan — under the policy you activated, nothing observed is both managed and selectable."
   echo "   UNOBSERVED is 'not seen', not 'not there' (§2.6); EXCLUDED_BY_POLICY is 'seen, not managed' and cannot be planned."
   echo "   Approval → generation → resolution is exercised by pqcota's own demo (it resolves its evidence against the history of its own organization)."
   echo "   clean up: pqcota/demo/scripts/down.sh"
@@ -421,6 +449,8 @@ docker exec pqcota-ctl bash -lc "$ANS-playbook $INV provision-gov.yml" | grep -E
 host_of() { if [ -n "${E2E_ALIAS:-}" ] && [ "$1" = "$E2E_ALIAS" ]; then echo "$E2E_ORIG"; else echo "$1"; fi; }
 for n in $NODES; do
   docker exec "$(host_of "$n")" sh -lc 'ls -l /etc/pqcota/ 2>/dev/null' | sed "s/^/   $n │ /"
+  docker exec "$(host_of "$n")" sh -c 'test -f /etc/pqcota/openssl-pqc.cnf' \
+    || { echo "❌ the config fragment was not placed on $n"; exit 1; }
 done
 
 # ★ 별칭 사슬(D9)을 값으로 확인한다: 조치는 선언 별칭을 겨누고, 근거는 봉투 이름을 들고,
@@ -457,6 +487,8 @@ docker exec pqcota-ctl bash -lc 'pqcota-provision --level l2 --rollback /work/pl
 docker exec pqcota-ctl bash -lc "$ANS-playbook $INV provision-gov-rollback.yml" | grep -E "ok=|changed=|failed=" | sed 's/^/   /'
 for n in $NODES; do
   docker exec "$(host_of "$n")" sh -lc 'ls /etc/pqcota/ 2>/dev/null | wc -l' | sed "s/^/   $n │ files left: /"
+  docker exec "$(host_of "$n")" sh -c 'test ! -e /etc/pqcota/openssl-pqc.cnf' \
+    || { echo "❌ the config fragment is still on $n after the rollback"; exit 1; }
 done
 
 echo

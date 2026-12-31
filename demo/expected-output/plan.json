@@ -5,30 +5,6 @@
   "actions": [
     {
       "id": "a1",
-      "targetNodeId": "pay-app",
-      "findingId": "8b5f71ec44b8f86655356fb4272a742ec0ac0d5d3bf9e441422969912a9ded92",
-      "cryptoRuntime": "CRYPTO_RUNTIME_JCA",
-      "kind": "REMEDIATION_KIND_CONFIG_ONLY",
-      "automationLevel": "DEPLOY_AUTOMATION_LEVEL_L2_STAGE_INSTALL",
-      "targetAlgorithm": "ML-KEM (FIPS 203)",
-      "providerChoice": "BouncyCastle",
-      "rollbackNote": "remove the staged config fragment",
-      "evidenceSources": [
-        {
-          "findingId": "8b5f71ec44b8f86655356fb4272a742ec0ac0d5d3bf9e441422969912a9ded92",
-          "snapshot": {
-            "sourceNodeId": "pay-app",
-            "content": {
-              "formatVersion": "pqcota-snapshot-content/v1",
-              "digest": "0000000000000000000000000000000000000000000000000000000000000000",
-              "rulesetVersion": "pqcota-enrich/v5"
-            }
-          }
-        }
-      ]
-    },
-    {
-      "id": "a2",
       "targetNodeId": "pay-db",
       "findingId": "81c4b8b825628340c6bbda69ca8c02874606a34b6404e9920493f070c447690e",
       "cryptoRuntime": "CRYPTO_RUNTIME_OPENSSL",

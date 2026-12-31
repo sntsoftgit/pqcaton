@@ -311,6 +311,7 @@
 | [IC-P58](../pkg/inventory/jcareg/jcareg_test.go) ✅ | 앞자리에 provider를 동적으로 더한 JVM · 정적 관측 · 목록을 보지 못한 관측에서 2번 자리 | **밀려날 provider는 추정으로 보인다.** JVM마다 다르면 모두 보이고 실행 중 목록인지 밝힌다. 목록을 보지 못했으면 추정하지 않았다고 알린다 |
 | [IC-P59](../pkg/inventory/jcareg/jcareg_test.go) ✅ | 적용 전과 다시 관측한 뒤의 배포본 열네 가지: 모두 등록 · 일부만 재시작 · 기존 provider가 빠짐 · JVM 수가 다름 · 정적 관측 · 클래스 모름 · 다른 JAVA_HOME | **등록은 확인됨 · 어긋남 · 확인하지 못함으로 답한다.** 모든 JVM을 실행 중에 읽었고 새 provider가 있고 기존 provider가 그대로일 때만 확인됨이다. 일부 JVM의 성공을 확인으로 적지 않고, 배포본마다 따로 답한다 |
 | [IC-P60](../pkg/inventory/review/jca_test.go) ✅ | 수준이 없는 조치를 L2와 L3 기본값으로 · 모르는 provider · 같은 노드의 기본 조각 · 겹친 조치 id | **서명 · 생성 검사는 실제로 생성할 수준으로 본다.** 수준이 없으면 부르는 쪽의 기본 수준을 따른다. 같은 노드의 다른 JCA 조치가 기본 조각을 쓰거나 조치 id가 겹쳐도 막는다 |
+| [IC-P61](../pkg/inventory/review/jca_test.go) ✅ | JCA의 설정 변경을 L1 · L2 · L3로, 그룹을 직접 적은 조각으로 · OpenSSL · 계획에 넣지 않은 항목 · 지문만 구함 | **하이브리드 그룹이 켜지지 않는다고 알리고 확정은 막지 않는다.** L3에는 활성화 · 재시작 명령이 실행된다는 말을 더한다. L1과 다른 항목에는 알리지 않는다. 지문은 v0.45.0이 구한 값과 같다 |
 
 > IC-P34 ~ IC-P39(04 화면은 이 작업 폴더에서 확정한 계획에만 서명한다)는 화면이 재므로 화면 리포의 케이스 표에 있습니다.
 
@@ -625,6 +626,7 @@ SHA256SUMS)와, 증명 묶음이 파일의 다이제스트에 묶인 것을 흉�
 | [IC-PR20](../pkg/inventory/provrun/jca_test.go) ✅ | 계획이나 플레이북의 조각 · 경로 · 모듈 · 모듈의 원본 파일 이름과 변수 · 해시 확인(읽는 파일 · 결과를 담는 변수 · 견주는 식) · 더 적은 인자 · 노드가 하나씩 다른 스물여섯 가지 · 영숫자가 아닌 글자가 든 provider 이름 · 조각이 둘인 노드 | **플레이북이 놓는 조각과 모듈이 계획과 정확히 같아야 한다.** 끝 줄바꿈만 다른 것은 같고, 줄 안의 공백은 다르다. 더 있어도 덜 있어도 거절한다. 모듈은 원본 파일 이름 · 목적지 · 원본 변수 · SHA-256 변수가 모두 같고, 놓은 바로 뒤에 해시를 확인해야 같다 |
 | [IC-PR21](../pkg/inventory/provrun/jca_test.go) ✅ | 확인한 뒤 명령 · 훅 · 기본 수준이 바뀜 · 계획이 없음 · 확인은 그대로인데 돌리는 플레이북의 조각 · 명령 · 모듈 · 주석이 바뀜(저장했다 읽은 것도) · JAR의 내용이 바뀜 | **확인은 계획 · 수준 · 플레이북의 내용에 묶인다.** 하나라도 바뀌면 다시 막힌다. 돌리거나 판정하는 플레이북은 확인받은 것과 원문까지 같아야 한다. JAR은 묶음에 넣는 모듈의 해시로 드러난다 |
 | [IC-PR22](../pkg/inventory/provrun/jca_test.go) ✅ | L3 명령과 provider가 함께 있는 플레이북 둘(JCA · OpenSSL)을 v0.44.2가 읽어 쓴 JSON과 그 실제 미리 보기 · 적용 기록 · 같은 플레이북을 다시 읽은 것 | **앞 판이 저장한 기록은 플레이북을 다시 읽기 전까지 완료로 판정하지 않는다.** 그 판은 모듈이 JCA의 것인지 적지 않았으므로 원문이 필요한 노드로 알리고, 저장한 플레이북으로도 열리지 않는다. 다시 읽으면 OpenSSL은 전처럼 완료이고 JCA는 확인까지 있어야 한다 |
+| [IC-PR23](../pkg/inventory/provrun/generator_test.go) ✅ | 상류 생성기 v0.29.0과 v0.30.0이 같은 계획 열여섯에서 낸 적용 · 되돌리기 플레이북: BouncyCastle · BC-FJA, 잘못된 조각 셋, 기본 조각, 한 노드의 조각 둘, 수준이 다르거나 없는 조치, JCA 설정 변경, OpenSSL 조각 넷 | **두 판의 플레이북을 같게 판정한다.** 바른 L3 주입은 확인하면 열리고, 잘못된 조각과 기본 조각은 그 까닭으로 막힌다. L3 주입이 없으면 확인받을 것이 없다. 되돌리기는 모두 읽힌다. 생성기의 종료 상태와 경고는 재지 않는다 |
 
 > **구현 위치**: 이 리포에는 엣지 대조 `pkg/inventory/reconcile/edge.go`와 토폴로지 DOT `pkg/inventory/reconcile/topology.go`가 있습니다. 등급 분류 pqcota-common의 `pkg/kernel/posture/`, 저장 pqcota-inventory의 `pkg/inventory/history`(Snapshot.Edges, Postgres `edges` JSONB), 관측 엣지 스키마 pqcota-common 계약의 `ObservedEdge`(CollectionResult.observed_edges)는 pqcota에 있습니다. 이 계약을 채우는 **network-collector(디스커버리 설계 §2.3, AF_PACKET)가 라이브 관측을 공급합니다**(대조 엔진은 합성 데이터로도 검증됩니다).
 
