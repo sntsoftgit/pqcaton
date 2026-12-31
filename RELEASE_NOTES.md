@@ -74,6 +74,83 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 ---
 
+## v0.46.0: Upstream pqcota v0.30.0, and a runner that also sends JVM results and keeps the ones it could not send (2026-12-31)
+
+**Apache-2.0 conversion: 2030-12-31** (four years from the release date)
+
+**Goal**: use the generator of upstream pqcota v0.30.0, and fix two defects of the runner. It left JVM results out
+([#21](https://github.com/sntsoftgit/pqcaton/issues/21)), and its log did not show results the receiving side had taken but not yet loaded
+([#22](https://github.com/sntsoftgit/pqcaton/issues/22)).
+
+### What changes for the receiving side
+
+- **Used with `pqcota: v0.30.0`** ([compatibility table](docs/compatibility.md)). Take all five upstream repositories at v0.30.0 together. **The store
+  is not converted and no observation is loaded again.** Upstream changed only the generator; the ruleset, plan ruleset, fingerprint rules and the
+  tables of the record store are the same as v0.45.0. Coming straight from v0.43.0 or earlier, follow "When upgrading to v0.44.0" in [the
+  journey](docs/journey.md) with the commands of v0.46.0.
+- **Change the collectors to v0.30.0 too.** `pqcaton-collectors` now fetches that version. A screen on the v0.46.0 core does not start an observation
+  with collectors of another version.
+- **A JCA config-only action does not turn on a hybrid group.** The JDK's TLS does not read `jdk.tls.namedGroups` from `java.security`. With a JCA
+  config-only action at L2 or above, `pqcaton-decide close` reports this on standard error. **It does not refuse to finalize**, and at L3 the
+  activation and restart commands run all the same. First see what the application's TLS negotiates now, and if needed change the plan to a JDK
+  upgrade or a proxy. The digests and receipts of sessions already finalized stay valid.
+- **The upstream generator may end a finalized plan with exit status 3.** The playbook is issued, but placing it as it is does not reach the goal.
+  Upstream v0.30.0 also gives this status for the JCA config-only action above, and when a fragment you wrote lacks the target group or the provider
+  registration. Check whether a script that calls `pqcota-provision` takes only 0 as success and stops. What to do in each case is in the [developer
+  guide](docs/developers.md#when-the-generator-exits-with-status-3). Use `--allow-incomplete` only after checking each warning.
+- **The generator's default JCA fragment changed.** A playbook holding it differs from the one an earlier version made. Before upgrading upstream,
+  keep the rollback playbooks of plans already applied.
+- **If you use the runner, check its results directory before upgrading** ([runner guide](saas/runner/README.md), in Korean).
+  - **Every `.jsonl` left there is picked up for sending on the first run.** A broken file is not sent and goes to `bad/`. Up to v0.45.0 the runner
+    did not read these files, so they stayed there. They may include old results of nodes you no longer observe. Move what should not be sent
+    elsewhere before the first run.
+  - **With a playbook set, results that could not be sent are moved to `unsent/` before the next observation, and are never deleted automatically.**
+    Without a playbook they stay in the results directory. When the server is out of reach for long they grow with every run, so watch the disk. A
+    round the server refuses for its content (400, 413, 422) stays there, and runs end with an error until someone checks it and moves it away.
+  - The log has `results` (how many results were sent) and `pending` (how many were taken and not yet loaded). "results sent" appears once per
+    request, so a run may have several, and "done" has the totals of the run. **"done" appears only for a run that ended without an error.** When one
+    round is refused with 413 and the next one is sent, "results sent" appears, but the run ends with "the run failed" and exit status 1, without
+    "done". Check any program that reads the log.
+
+### What was built
+
+- **The limit of a JCA config-only action is reported when finalizing** (IC-P61). `review.Finalize` writes it to standard error as a `note:`, and not
+  in the plan or the receipt.
+- **The runner keeps results it could not send** (RUN-27, RUN-31 to RUN-36). Before running the playbook it moves them to `unsent/<time>/`, and sends
+  them oldest first, one request per round. A backlog does not stop new observations. If the results cannot be moved, the playbook is not run and the
+  run ends with an error. Delayed rounds go to `sent/<time>/` once sent, and unreadable files in them to `bad/<time>/`. Results of the current run go
+  directly under `sent/` and `bad/` as before.
+- **The demo fails when the plan has no action, if it runs with the default policy or as the evidence trace test.** With the default policy it also
+  checks for the OpenSSL action of `pay-db`. An ordinary run with another policy activated reports the reason and ends normally. The JVM of `pay-app`
+  is left out of the plan because the evidence is not enough to decide an action, and the reason is kept in its conclusion.
+
+### What was learned
+
+- **A hybrid connection on a node does not mean the JVM on that node is hybrid.** In the demo, the X25519MLKEM768 of `web-gw→pay-app` was negotiated
+  by a Go program on the same node, not by the JVM.
+- **pqcaton judges the playbooks of the new generator the same.** The apply and rollback playbooks that v0.29.0 and v0.30.0 made from the same sixteen
+  plans get the same judgment (IC-PR23). That test does not measure the generator's exit status or warnings. The exit status 3 described above was
+  checked separately, by running the v0.30.0 generator.
+
+### What was fixed
+
+- **The runner did not send JVM results** ([#21](https://github.com/sntsoftgit/pqcaton/issues/21)). Since v0.1.0. It read only files whose name ends
+  in `.json`, while the upstream reference playbook writes JVM results as `.jsonl`. **What came out wrong**: only the JVM results were missing on the
+  receiving side, and with nothing in the log it looked as if there were no JVM assets. Both are now read and told apart by content. If one line is
+  broken, nothing in that file is sent, and the file and line number are reported.
+- **The next observation overwrote results that had failed to send.** Since v0.1.0. The playbook always writes a node's results under the same name,
+  and the runner left unsent files in place while running it. **What came out wrong**: an observation that failed to send was replaced by the new
+  result on the next run and was never sent again. When no playbook is set and another tool places the results, the runner still cannot keep them;
+  that tool must not overwrite them.
+- **Without a results directory the runner worked on files in the current directory.** Since v0.1.0. **What came out wrong**: an `enroll/*.json` there
+  was sent as a connectivity check, and files past their retention period were deleted from `sent/` and `bad/`. Without the setting it now neither
+  reads nor deletes anything.
+- **The copy of a long-delayed result could be deleted at once.** Since v0.1.0. Retention was counted from when the file was made, so a file older
+  than that was deleted in the same run that moved it to `sent/` or `bad/`. It is now counted from the move. The results sent were not wrong.
+- **The log did not show results that were taken but not yet loaded** ([#22](https://github.com/sntsoftgit/pqcaton/issues/22)). Since v0.1.0. With a
+  server that loads results later, after a check, all four numbers were 0 even for results it had taken. Nothing was sent wrongly; it was only missing
+  from the log. It now appears as `pending`, which is 0 for a server that does not give it.
+
 ## v0.45.0: Every negotiation of a mixed edge is shown, an L3 JCA provider injection is confirmed first, and JVMs of ordinary accounts are observed (2026-12-30)
 
 **Apache-2.0 conversion: 2030-12-30** (four years from the release date)
