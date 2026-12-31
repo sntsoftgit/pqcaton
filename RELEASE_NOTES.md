@@ -86,8 +86,8 @@ Not a direction but **a boundary**, written so nobody waits for them.
 
 - **Used with `pqcota: v0.30.0`** ([compatibility table](docs/compatibility.md)). Take all five upstream repositories at v0.30.0 together. **The store
   is not converted and no observation is loaded again.** Upstream changed only the generator; the ruleset, plan ruleset, fingerprint rules and the
-  tables of the record store are the same as v0.45.0. Coming straight from v0.43.0 or earlier, follow "When upgrading to v0.44.0" in [the
-  journey](docs/journey.md) with the commands of v0.46.0.
+  tables of the record store are the same as v0.45.0. Coming straight from v0.43.0 or earlier, follow "When upgrading to v0.44.0" in
+  [the journey](docs/journey.md) with the commands of v0.46.0.
 - **Change the collectors to v0.30.0 too.** `pqcaton-collectors` now fetches that version. A screen on the v0.46.0 core does not start an observation
   with collectors of another version.
 - **A JCA config-only action does not turn on a hybrid group.** The JDK's TLS does not read `jdk.tls.namedGroups` from `java.security`. With a JCA
@@ -96,8 +96,8 @@ Not a direction but **a boundary**, written so nobody waits for them.
   upgrade or a proxy. The digests and receipts of sessions already finalized stay valid.
 - **The upstream generator may end a finalized plan with exit status 3.** The playbook is issued, but placing it as it is does not reach the goal.
   Upstream v0.30.0 also gives this status for the JCA config-only action above, and when a fragment you wrote lacks the target group or the provider
-  registration. Check whether a script that calls `pqcota-provision` takes only 0 as success and stops. What to do in each case is in the [developer
-  guide](docs/developers.md#when-the-generator-exits-with-status-3). Use `--allow-incomplete` only after checking each warning.
+  registration. Check whether a script that calls `pqcota-provision` takes only 0 as success and stops. What to do in each case is in the
+  [developer guide](docs/developers.md#when-the-generator-exits-with-status-3). Use `--allow-incomplete` only after checking each warning.
 - **The generator's default JCA fragment changed.** A playbook holding it differs from the one an earlier version made. Before upgrading upstream,
   keep the rollback playbooks of plans already applied.
 - **If you use the runner, check its results directory before upgrading** ([runner guide](saas/runner/README.md), in Korean).
