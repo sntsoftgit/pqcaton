@@ -14,12 +14,14 @@ package runner
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,7 +30,7 @@ import (
 // Version — 러너 버전. 컨트롤 플레인이 옛 러너를 거를 때 본다.
 const Version = "0.1.0"
 
-// 결과 디렉터리 아래 두 자리. 성격이 반대라 보존 기간도 다르다.
+// 결과 디렉터리 아래 세 자리. sent와 bad는 성격이 반대라 보존 기간도 다르다.
 const (
 	// sentDir — 올린 것. 정말 들어갔는지의 **원본 근거는 컨트롤 플레인에 있다**(적재됐거나
 	// 거절 사유가 남는다). 여기 사본은 며칠짜리 확인용이라 짧게 둔다.
@@ -36,7 +38,20 @@ const (
 	// badDir — 못 올린 것. 올라간 적이 없어 **여기 사본이 유일한 증거다** — 왜 깨졌는지
 	// 보려면 그것이 남아 있어야 한다. 그래서 더 길게 둔다.
 	badDir = "bad"
+	// unsentDir — 아직 못 보낸 것. 실행마다 `unsent/<시각>/`에 따로 둔다. **보존 기간이 없다** —
+	// 어디에도 올라간 적이 없으므로 도구가 지우지 않는다.
+	unsentDir = "unsent"
 )
+
+// roundLayout — 회차 디렉터리의 이름. UTC이고 자릿수가 고정이라 이름순이 시간순이다.
+const roundLayout = "20060102T150405.000000000Z"
+
+// isRound — 러너가 만든 회차 디렉터리의 이름인가. **아니면 읽지도 지우지도 않는다** — 사람이
+// 따로 둔 디렉터리일 수 있고, 거기 든 것을 밖으로 보내라고 한 사람은 없다.
+func isRound(name string) bool {
+	t, err := time.Parse(roundLayout, name)
+	return err == nil && t.Format(roundLayout) == name
+}
 
 // 보존 기간 기본값(일). 0이면 지우지 않는다.
 const (
@@ -191,9 +206,11 @@ func (c *Config) check() error {
 // Report — 한 번 돈 결과.
 type Report struct {
 	Files    int  // 올린 결과 파일 수
+	Results  int  // 올린 결과 수. 한 파일에 여럿이 들 수 있어 Files와 다를 수 있다
 	Bad      int  // 읽을 수 없어 치운 파일 수
 	Played   bool // 플레이북을 돌렸나
 	Accepted int  // 컨트롤 플레인이 적재한 수
+	Pending  int  // 컨트롤 플레인이 받아들였고 아직 적재하지 않은 수
 
 	// 연결확인. 올린 수와 그 판정이다(§6.3).
 	Enrollments int
@@ -223,64 +240,159 @@ func RunOnce(c Config, cl *Client, log *slog.Logger) (Report, error) {
 
 	var playErr error
 	if c.Playbook != "" {
-		if playErr = runPlaybook(c, log); playErr == nil {
+		// 못 보낸 결과가 밀려 있어도 **새 관측은 계속한다.** 전송이 막혔다고 관측까지 멈추면
+		// 그동안의 상태는 나중에도 알 수 없다. 다만 밀린 것을 지킬 수 없으면 돌리지 않는다.
+		if err := setAsideUnsent(c, log); err != nil {
+			playErr = fmt.Errorf("the playbook was not run — it would overwrite results that were not sent yet: %w", err)
+			log.Error("could not set aside unsent results", "err", err)
+		} else if playErr = runPlaybook(c, log); playErr == nil {
 			rep.Played = true
 		}
 		// 실패해도 계속한다. **반쯤 나온 결과라도 올린다** — 버리면 그 관측은 사라지고,
 		// 무엇이 왜 안 됐는지는 컨트롤 플레인의 완전성 맵에서 봐야 한다.
 	}
 
+	if c.ResultsDir == "" {
+		// **읽을 자리를 정해 주지 않았으면 아무것도 읽지 않는다.** 빈 값에 하위 이름을 이어
+		// 붙이면 현재 작업 디렉터리의 `unsent`·`enroll`이 되어, 정하지 않은 자리의 파일이 나간다.
+		return rep, playErr
+	}
 	if err := sendEnrollments(c, cl, &rep, log); err != nil {
 		log.Error("could not send the connectivity check — the next run will send it again", "err", err)
 	}
 	if err := sendResults(c, cl, &rep, log); err != nil {
-		return rep, err
+		return rep, errors.Join(err, playErr)
 	}
 	return rep, playErr
 }
 
-// sendResults — 관측 결과를 올리고 옮긴다.
+// setAsideUnsent — 아직 보내지 못한 결과를 `unsent/<시각>/`으로 옮긴다. **플레이북을 돌리기
+// 전에** 부른다.
+//
+// 플레이북은 같은 노드의 결과를 늘 같은 이름으로 쓴다. 지난 실행에서 못 보낸 파일을 그
+// 자리에 두면 새 관측이 덮어써, 다시 보낼 것이 없어진다. 실행이 도중에 죽어 남은 파일도 같다.
+func setAsideUnsent(c Config, log *slog.Logger) error {
+	files, err := resultFiles(c.ResultsDir)
+	if err != nil || len(files) == 0 {
+		return err
+	}
+	dst := filepath.Join(c.ResultsDir, unsentDir, time.Now().UTC().Format(roundLayout))
+	if err := moveTo(dst, files); err != nil {
+		return err
+	}
+	log.Info("set aside results that were not sent yet, so the playbook does not overwrite them",
+		"files", len(files), "dir", dst)
+	return nil
+}
+
+// sendResults — 관측 결과를 올리고 옮긴다. 지난 실행이 못 보낸 것을 오래된 회차부터, 새 것을 끝에.
+//
+// **회차마다 따로 보낸다.** 한 요청에 모으면 밀릴수록 커져, 받는 쪽의 본문 상한을 넘는 날부터
+// 하나도 못 올린다. 실패하면 거기서 멈춘다 — 뒤 회차를 먼저 보내면 순서가 뒤집힌다. 다만 그
+// 회차의 **내용** 때문에 거절된 것이면 남겨 두고 다음으로 간다. 다시 보내도 같은 답이라, 멈추면
+// 새 관측이 영영 못 올라간다.
 func sendResults(c Config, cl *Client, rep *Report, log *slog.Logger) error {
-	files, err := jsonFiles(c.ResultsDir)
+	rounds, err := unsentRounds(c.ResultsDir)
+	var errs []error
 	if err != nil {
-		return fmt.Errorf("results directory: %w", err)
+		// 밀린 회차를 읽지 못해도 지금 있는 결과는 보낸다. 오류는 끝에서 함께 알린다.
+		errs = append(errs, fmt.Errorf("unsent results: %w", err))
+	}
+	for _, dir := range append(rounds, c.ResultsDir) {
+		stop, err := sendRound(c, cl, dir, rep, log)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if stop {
+			break
+		}
+		if dir != c.ResultsDir {
+			_ = os.Remove(dir) // 비었을 때만 지워진다
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// unsentRounds — 아직 못 보낸 회차들을 오래된 차례로. 러너가 만든 이름만 본다. 이름이 시각이라 이름순이 곧 시간순이다.
+func unsentRounds(dir string) ([]string, error) {
+	base := filepath.Join(dir, unsentDir)
+	entries, err := os.ReadDir(base)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() && isRound(e.Name()) {
+			out = append(out, filepath.Join(base, e.Name()))
+		}
+	}
+	return out, nil
+}
+
+// sendRound — 한 디렉터리의 결과를 한 요청으로 올린다. stop이면 뒤 회차도 보내지 않는다.
+func sendRound(c Config, cl *Client, dir string, rep *Report, log *slog.Logger) (stop bool, err error) {
+	files, err := resultFiles(dir)
+	if err != nil {
+		return false, fmt.Errorf("results directory: %w", err)
+	}
+	// 회차마다 파일 이름이 같으므로 `sent/<시각>/`처럼 회차를 나눠 옮긴다. 이름 앞에 시각을
+	// 붙이면 긴 이름이 파일시스템의 상한을 넘어 옮기지 못하고, 매번 다시 보내게 된다.
+	round := ""
+	if dir != c.ResultsDir {
+		round = filepath.Base(dir)
 	}
 	payloads, good, bad := read(files)
 	if len(bad) > 0 {
 		// **하나가 깨졌다고 나머지를 버리지 않는다.** 다만 알리지 않고 넘기지도 않는다 —
 		// 그대로 두면 다음 실행마다 같은 파일에 걸려 그 디렉터리가 영영 안 올라간다.
 		rep.Bad += len(bad)
+		paths := make([]string, 0, len(bad))
+		for _, b := range bad {
+			// 몇 번째 줄인지까지만 알린다. **내용은 찍지 않는다** — 관측 결과가 로그에 남는다.
+			log.Warn("nothing in this result file was sent", "file", b.path, "line", b.line, "reason", b.reason)
+			paths = append(paths, b.path)
+		}
 		log.Warn("setting aside an unreadable result — someone has to look at why it is broken",
-			"files", bad, "moved_to", filepath.Join(c.ResultsDir, badDir))
-		if err := move(c.ResultsDir, badDir, bad); err != nil {
+			"files", paths, "moved_to", filepath.Join(c.ResultsDir, badDir))
+		if err := moveTo(filepath.Join(c.ResultsDir, badDir, round), paths); err != nil {
 			log.Error("could not set it aside — the next run will trip on it again", "err", err)
 		}
 	}
 	if len(payloads) == 0 {
-		return nil
+		return false, nil
 	}
 
 	res, err := cl.SendResults(c.RunnerID, payloads)
 	if err != nil {
 		// **파일을 그대로 둔다.** 다음 실행이 다시 올린다 — 같은 결과는 멱등이 접는다.
-		return fmt.Errorf("sending results: %w", err)
+		return !refusedContent(err), fmt.Errorf("sending results from %s: %w", dir, err)
 	}
-	rep.Files, rep.Accepted = len(good), res.Accepted
+	rep.Files += len(good)
+	rep.Results += len(payloads)
+	rep.Accepted += res.Accepted
+	rep.Pending += res.Pending
 
 	// 올린 것은 옮긴다. 안 옮기면 매번 다시 올리게 되고, 멱등이 접어 주더라도
 	// 그만큼 러너와 경계가 헛일을 한다.
-	if err := move(c.ResultsDir, sentDir, good); err != nil {
+	if err := moveTo(filepath.Join(c.ResultsDir, sentDir, round), good); err != nil {
 		log.Error("could not move a sent result — it will be sent again on the next run", "err", err)
 	}
 	// **`off_scope`를 함께 찍는다.** 이 값이 없으면 `accepted:0`만 보이고, 왜 안
 	// 들어왔는지는 컨트롤 플레인 DB를 열어야 안다 — 운영자 눈에는 아무 일도 안 일어난
 	// 것으로 보인다.
 	//
+	// `pending`도 같은 까닭이다. 확인을 거쳐 나중에 적재하는 쪽은 정상으로 받고도 나머지
+	// 값을 모두 0으로 준다. 그 줄만 보면 결과가 사라진 것과 구분되지 않는다.
+	//
 	// `unverified`는 찍지 않는다. 서명을 요구하지 않으므로 **전부 미검증으로 세어져**
 	// 늘 결과 수와 같다 — 늘 켜져 있는 경고등은 아무것도 알리지 못한다.
-	log.Info("results sent", "files", rep.Files, "accepted", rep.Accepted,
+	log.Info("results sent", "files", len(good), "results", len(payloads),
+		"accepted", res.Accepted, "pending", res.Pending,
 		"duplicate", res.Duplicate, "rejected", res.Rejected, "off_scope", res.OffScope)
-	return nil
+	return false, nil
 }
 
 // sendEnrollments — 연결확인을 올리고 옮긴다.
@@ -320,25 +432,70 @@ func sendEnrollments(c Config, cl *Client, rep *Report, log *slog.Logger) error 
 	return nil
 }
 
+// badFile — 보내지 않고 치울 파일. line은 JSON이 아닌 첫 줄(1부터)이고, 파일 전체의 문제면 0이다.
+type badFile struct {
+	path   string
+	line   int
+	reason string
+}
+
 // read — 파일을 읽어 보낼 것과 치울 것으로 가른다.
 //
 // 러너는 **내용을 해석하지 않는다.** JSON인지만 본다 — 계약을 아는 쪽은 collector와 수신
 // API이고, 러너가 중간에서 해석하면 버전이 어긋날 때 러너가 먼저 깨진다.
-func read(files []string) (payloads []json.RawMessage, good, bad []string) {
+//
+// **파일이 단위다.** 한 줄이라도 깨졌으면 그 파일에서는 아무것도 보내지 않는다. 일부만
+// 보내면 그 노드에서 나머지 JVM이 없어진 것으로 보인다.
+func read(files []string) (payloads []json.RawMessage, good []string, bad []badFile) {
 	for _, f := range files {
 		raw, err := os.ReadFile(f)
-		if err != nil || !json.Valid(raw) {
-			bad = append(bad, f)
+		if err != nil {
+			bad = append(bad, badFile{path: f, reason: err.Error()})
 			continue
 		}
-		payloads = append(payloads, json.RawMessage(raw))
+		items, line, reason := splitResults(raw)
+		if reason != "" {
+			bad = append(bad, badFile{path: f, line: line, reason: reason})
+			continue
+		}
+		payloads = append(payloads, items...)
 		good = append(good, f)
 	}
 	return payloads, good, bad
 }
 
-// jsonFiles — 그 디렉터리의 `*.json`. 하위 디렉터리는 보지 않는다(`sent`·`bad`·`enroll`이 거기 있다).
-func jsonFiles(dir string) ([]string, error) {
+// splitResults — 파일 하나에 든 결과들. **확장자가 아니라 내용으로 가른다**(pqcota의
+// resultio.Decode와 같은 차례다). 파일 전체를 먼저 보아야 들여쓴 결과 하나를 줄로 쪼개지 않는다.
+//
+// 못 읽으면 reason을 채운다. line은 빈 줄까지 센 실제 줄 번호다. bufio.Scanner를 쓰지 않는
+// 것은 한 줄이 64KiB를 넘으면 멈추기 때문이다.
+func splitResults(raw []byte) (items []json.RawMessage, line int, reason string) {
+	if json.Valid(raw) {
+		return []json.RawMessage{raw}, 0, ""
+	}
+	for i, l := range bytes.Split(raw, []byte("\n")) {
+		if len(bytes.TrimSpace(l)) == 0 {
+			continue
+		}
+		if !json.Valid(l) {
+			return nil, i + 1, "not valid JSON"
+		}
+		items = append(items, json.RawMessage(l))
+	}
+	if len(items) == 0 {
+		return nil, 0, "no result in it"
+	}
+	return items, 0, ""
+}
+
+// resultFiles — 관측 결과 파일. JVM 결과는 한 줄에 하나씩 `*.jsonl`로 온다.
+func resultFiles(dir string) ([]string, error) { return filesIn(dir, ".json", ".jsonl") }
+
+// jsonFiles — 그 디렉터리의 `*.json`. 연결확인은 파일 하나에 노드 하나라 이것만 본다.
+func jsonFiles(dir string) ([]string, error) { return filesIn(dir, ".json") }
+
+// filesIn — 그 확장자의 파일을 이름순으로. 하위 디렉터리는 보지 않는다(`sent`·`bad`·`enroll`이 거기 있다).
+func filesIn(dir string, exts ...string) ([]string, error) {
 	if dir == "" {
 		return nil, nil
 	}
@@ -351,7 +508,7 @@ func jsonFiles(dir string) ([]string, error) {
 	}
 	var out []string
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+		if e.IsDir() || !slices.Contains(exts, filepath.Ext(e.Name())) {
 			continue
 		}
 		out = append(out, filepath.Join(dir, e.Name()))
@@ -360,14 +517,24 @@ func jsonFiles(dir string) ([]string, error) {
 }
 
 func move(dir, sub string, files []string) error {
-	dst := filepath.Join(dir, sub)
+	return moveTo(filepath.Join(dir, sub), files)
+}
+
+// moveTo — 파일을 이름 그대로 dst로 옮긴다.
+//
+// 수정 시각을 옮긴 때로 바꾼다. [sweep]이 그 시각으로 보존 기간을 재므로, 그대로 두면 오래
+// 밀려 있던 결과가 `sent`·`bad`로 가자마자 지워진다.
+func moveTo(dst string, files []string) error {
 	if err := os.MkdirAll(dst, 0o755); err != nil {
 		return err
 	}
 	for _, f := range files {
-		if err := os.Rename(f, filepath.Join(dst, filepath.Base(f))); err != nil {
+		to := filepath.Join(dst, filepath.Base(f))
+		if err := os.Rename(f, to); err != nil {
 			return err
 		}
+		now := time.Now()
+		_ = os.Chtimes(to, now, now) // 못 바꿔도 옮긴 것은 옮긴 것이다
 	}
 	return nil
 }
@@ -375,13 +542,38 @@ func move(dir, sub string, files []string) error {
 // sweepBoth — 두 자리를 각자의 보존 기간으로 청소한다. **등재 쪽도 같이 본다** —
 // 빠뜨리면 그 디렉터리만 표시 없이 쌓여 디스크가 찬다.
 func sweepBoth(c Config, log *slog.Logger) {
+	if c.ResultsDir == "" {
+		return // 현재 작업 디렉터리의 `sent`·`bad`를 지우지 않는다
+	}
 	for _, base := range []string{c.ResultsDir, filepath.Join(c.ResultsDir, enrollDir)} {
 		sweep(filepath.Join(base, sentDir), c.SentKeepDays, log)
 		sweep(filepath.Join(base, badDir), c.BadKeepDays, log)
 	}
+	// 회차 디렉터리는 관측 결과에만, 한 단계만 만든다. 청소도 딱 거기까지다.
+	sweepRounds(filepath.Join(c.ResultsDir, sentDir), c.SentKeepDays, log)
+	sweepRounds(filepath.Join(c.ResultsDir, badDir), c.BadKeepDays, log)
 }
 
-// sweep — 보존 기간이 지난 것을 지운다. 0이면 지우지 않는다.
+// sweepRounds — dir 바로 아래 회차 디렉터리들을 청소하고, 비면 지운다.
+func sweepRounds(dir string, keepDays int, log *slog.Logger) {
+	if keepDays <= 0 {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return // 아직 없다. 오류가 아니다
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !isRound(e.Name()) {
+			continue
+		}
+		sub := filepath.Join(dir, e.Name())
+		sweep(sub, keepDays, log)
+		_ = os.Remove(sub) // 비었을 때만 지워진다
+	}
+}
+
+// sweep — 보존 기간이 지난 것을 지운다. 0이면 지우지 않는다. **바로 아래 파일만** 본다.
 //
 // **지운 사실을 남긴다.** 표시 없이 사라지면, 나중에 그 결과를 찾는 사람이 *"올라가지 않았나"*와
 // *"보존 기간이 지났나"*를 구분할 수 없다.

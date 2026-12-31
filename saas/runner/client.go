@@ -6,6 +6,7 @@ package runner
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -69,6 +70,8 @@ type Results struct {
 	Accepted  int `json:"accepted"`
 	Duplicate int `json:"duplicate"`
 	Rejected  int `json:"rejected"`
+	// Pending — 받아들였고 아직 적재하지 않은 수. 선택 필드라 주지 않는 서버에서는 0이다.
+	Pending int `json:"pending"`
 	// Unverified — pqcota가 「확인 못 했다」로 센 수. 서명을 요구하지 않으므로 늘 전부다.
 	Unverified int      `json:"unverified"`
 	OffScope   int      `json:"off_scope"`
@@ -149,7 +152,33 @@ func (c *Client) request(method, path string, body io.Reader) (*http.Request, er
 // 그 성질이 유지되는지는 케이스가 지킨다.
 func statusError(resp *http.Response) error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-	return fmt.Errorf("the control plane answered %d: %s", resp.StatusCode, serverMessage(raw))
+	return &answerError{code: resp.StatusCode, msg: serverMessage(raw)}
+}
+
+// answerError — 200이 아닌 답. 상태 코드로 다시 보낼 만한지를 가른다.
+type answerError struct {
+	code int
+	msg  string
+}
+
+func (e *answerError) Error() string {
+	return fmt.Sprintf("the control plane answered %d: %s", e.code, e.msg)
+}
+
+// refusedContent — **보낸 내용 때문에** 거절됐나. 같은 것을 다시 보내도 같은 답이다.
+//
+// 토큰이나 계약(401·402·403), 과부하(429), 서버 고장(5xx), 끊긴 연결은 어느 회차를 보내도
+// 같으므로 여기 들지 않는다.
+func refusedContent(err error) bool {
+	var a *answerError
+	if !errors.As(err, &a) {
+		return false
+	}
+	switch a.code {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		return true
+	}
+	return false
 }
 
 // serverMessage — 컨트롤 플레인이 보낸 사유를 **사람이 읽는 문장으로** 꺼낸다.
